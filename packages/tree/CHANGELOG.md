@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.1
+
+- Fix: a `BuildOwner.mountRoot` that throws mid-mount leaves nothing mounted. Every element the mount had attached is unmounted before the error propagates, children before parents, so each `State.dispose` that is owed runs once and each value a provider created is disposed. The error then propagates unchanged, with its own stack trace; the owner holds no root, and a later `mountRoot` is accepted. An error thrown by a teardown during that unwind is dropped, so the caller always sees the mount error. Only a root mount unwinds: a throw during an update or a flush behaves as before.
+
 ## 0.6.0
 
 Stable promotion of `0.6.0-dev.1`: the same content, published on the stable
