@@ -1,25 +1,120 @@
 #!/usr/bin/env bash
+# Checks the publish scrub: tool/publish_scrub.txt's shape, that its pattern
+# refuses known internal references and lets clean text (and its exemption)
+# through, tool/publish_scrub.sh's exit 0/1/2 cases, that the pattern has one
+# copy in the repository, and that docs/publishing.md points at the file rather than
+# carrying a literal grep.
 set -euo pipefail
 
-publishing_doc='docs/publishing.md'
-pattern='ADR-?[0-9]|\b(the[[:space:]]+register|decision(-|[[:space:]]+)register)\b|\bA[0-9]{1,2}\b|spike'
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+patterns="$repo_root/tool/publish_scrub.txt"
+runner="$repo_root/tool/publish_scrub.sh"
+publishing_doc="$repo_root/docs/publishing.md"
 
-if ! grep -Fq "grep -rniE \"${pattern}\" \\" "${publishing_doc}"; then
-  echo 'publishing scrub expression differs from the required narrow pattern' >&2
+fail() {
+  echo "test_publishing_scrub: not ok - $1" >&2
   exit 1
+}
+
+# 1. The pattern file holds two non-empty lines: the pattern, then A2UI.
+[ -f "$patterns" ] || fail 'tool/publish_scrub.txt exists'
+line_count="$(awk 'END { print NR }' "$patterns")"
+[ "$line_count" -eq 2 ] || fail "tool/publish_scrub.txt holds 2 lines, not $line_count"
+pattern="$(sed -n 1p "$patterns")"
+exemption="$(sed -n 2p "$patterns")"
+[ -n "$pattern" ] || fail 'tool/publish_scrub.txt line 1 (the pattern) is non-empty'
+[ "$exemption" = 'A2UI' ] || fail "tool/publish_scrub.txt line 2 is A2UI, not '$exemption'"
+
+# strip_exemption <line>: the line with every case-insensitive exemption removed.
+strip_exemption() {
+  awk -v e="$exemption" '
+    {
+      s = $0
+      ex = tolower(e)
+      out = ""
+      while ((i = index(tolower(s), ex)) > 0) {
+        out = out substr(s, 1, i - 1)
+        s = substr(s, i + length(ex))
+      }
+      print out s
+    }
+  ' <<<"$1"
+}
+
+# 2. Known bad lines match.
+for bad in 'see ADR-0003' 'ADR3' 'per the register' 'the decision register' \
+  'a decision-register entry' 'register A21' 'spike 3 evidence'; do
+  grep -iqE -- "$pattern" <<<"$bad" || fail "the pattern matches '$bad'"
+done
+
+# 3. Good lines do not match once the exemption is removed.
+for good in 'A2UI' 'registerServiceExtension' 'a clean line'; do
+  if grep -iqE -- "$pattern" <<<"$(strip_exemption "$good")"; then
+    fail "the pattern does not match '$good' once the exemption is removed"
+  fi
+done
+
+# 4. The runner's exit cases, in a scratch directory.
+work="$(mktemp -d "${TMPDIR:-/tmp}/test_publishing_scrub.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+
+mkdir -p "$work/clean/lib" "$work/dirty"
+printf '%s\n' '/// A2UI surface.' >"$work/clean/lib/x.dart"
+printf '%s\n' '- A2UI per ADR-0003' >"$work/dirty/CHANGELOG.md"
+printf '%s\n' 'only one line' >"$work/one_line.txt"
+
+run() {
+  set +e
+  "$@" >"$work/stdout" 2>"$work/stderr"
+  status=$?
+  set -e
+}
+
+run bash "$runner" "$work/clean"
+[ "$status" -eq 0 ] || fail "a package naming only A2UI passes (exit $status)"
+
+run bash "$runner" "$work/dirty"
+[ "$status" -eq 1 ] || fail "a package citing an ADR beside A2UI is refused (exit $status)"
+grep -Fxq -- "$work/dirty/CHANGELOG.md:1: - A2UI per ADR-0003" "$work/stdout" ||
+  fail 'the refusal names the file, line and text'
+
+run bash "$runner" "$work/missing"
+[ "$status" -eq 2 ] || fail "a missing package directory is a usage error (exit $status)"
+grep -Fq -- 'publish_scrub: usage: no package directory at' "$work/stderr" ||
+  fail 'a missing package directory prints a usage line'
+
+run env PUBLISH_SCRUB_PATTERNS="$work/one_line.txt" bash "$runner" "$work/clean"
+[ "$status" -eq 2 ] || fail "a one-line pattern file is a usage error (exit $status)"
+grep -Fq -- 'publish_scrub: usage:' "$work/stderr" ||
+  fail 'a one-line pattern file prints a usage line'
+
+# 5. The pattern has exactly one copy in the repository. In a git checkout the
+# files are those `git ls-files` lists, plus untracked files git does not
+# ignore (so a copy not yet committed counts too); in an export with no
+# repository of its own, every file outside .git and .dart_tool.
+repo_physical="$(cd "$repo_root" && pwd -P)"
+git_root="$(git -C "$repo_root" rev-parse --show-toplevel 2>/dev/null || true)"
+if [ -n "$git_root" ] && [ "$(cd "$git_root" && pwd -P)" = "$repo_physical" ]; then
+  copies="$(cd "$repo_root" &&
+    git ls-files -z --cached --others --exclude-standard |
+    xargs -0 grep -lsF -- "$pattern" | LC_ALL=C sort -u || true)"
+else
+  copies="$(cd "$repo_root" &&
+    find . \( -name .git -o -name .dart_tool \) -prune -o -type f -print0 |
+    xargs -0 grep -lsF -- "$pattern" | sed 's|^\./||' | LC_ALL=C sort -u || true)"
+fi
+[ "$copies" = 'tool/publish_scrub.txt' ] ||
+  fail "the pattern occurs only in tool/publish_scrub.txt (found: ${copies:-nothing})"
+
+# 6. The doc points at the file and its runner, and holds no literal grep.
+for wanted in 'tool/publish_scrub.txt' 'bash tool/publish_scrub.sh packages/' \
+  '`scrub` check' 'Publish scrub' \
+  'the scrub finds no internal reference in its shipped text'; do
+  grep -Fq -- "$wanted" "$publishing_doc" ||
+    fail "docs/publishing.md holds '$wanted'"
+done
+if grep -Fq -- 'grep -rniE' "$publishing_doc"; then
+  fail 'docs/publishing.md holds no literal grep -rniE'
 fi
 
-if ! grep -Fq 'README.md CHANGELOG.md lib example 2>/dev/null | grep -viE "A2UI"' "${publishing_doc}"; then
-  echo 'publishing scrub file set or A2UI exclusion changed' >&2
-  exit 1
-fi
-
-if printf '%s\n' 'registerServiceExtension' | grep -qE "${pattern}"; then
-  echo 'registerServiceExtension must pass the publishing scrub' >&2
-  exit 1
-fi
-
-if ! printf '%s\n' '// internal decision register reference' | grep -qE "${pattern}"; then
-  echo 'decision register must fail the publishing scrub' >&2
-  exit 1
-fi
+echo 'test_publishing_scrub: passed'

@@ -39,14 +39,18 @@ the 1.0 boundary; this doc governs the releases in between.)
 2. **The scrub gate:** nothing the archive ships or pub.dev renders carries
    internal references — no ADR/register numbers, no spike/evidence names, no
    sibling-repo domain nouns. Covers `README.md`, `CHANGELOG.md`, all `lib/`
-   doc comments, and `example/`. Check from the package dir:
+   doc comments, and `example/`. The pattern and its one exemption (`A2UI`)
+   live in `tool/publish_scrub.txt`. The publish guard's `scrub` check refuses
+   a tag whose package carries a hit, and CI's `Publish scrub` step runs the
+   scrub over every publishable package on each pull request. To run it by
+   hand from the repository root:
 
    ```bash
-   grep -rniE "ADR-?[0-9]|\b(the[[:space:]]+register|decision(-|[[:space:]]+)register)\b|\bA[0-9]{1,2}\b|spike" \
-     README.md CHANGELOG.md lib example 2>/dev/null | grep -viE "A2UI"
+   bash tool/publish_scrub.sh packages/<dir>
    ```
 
-   (Expect no output. `A2UI` is the one sanctioned false positive.)
+   (Expect `publish_scrub: passed 1 package(s)`. The exemption removes the
+   word from a line, not the line.)
 3. **No internal working docs inside the package dir.** Handoffs, scratch,
    and design notes ship in the archive if they live under `packages/<p>/` —
    their home is `docs/evidence/` (precedent: the tmux build handoff).
@@ -71,8 +75,10 @@ the 1.0 boundary; this doc governs the releases in between.)
    and are what lets `melos version` take over bumping later. The publish
    workflow's `guard` job runs `tool/publish_guard.sh` and refuses the tag
    unless the pubspec at the tagged commit reads the tag's version, the
-   CHANGELOG has a heading for it, and pub.dev lists the declared version of
-   every sibling in `dependencies` — so a dependent's tag waits on its
+   CHANGELOG has a heading for it,
+   the scrub finds no internal reference in its shipped text,
+   and pub.dev lists the declared version of every sibling in
+   `dependencies` — so a dependent's tag waits on its
    dependency's release.
 2. Push `main`.
 3. Verify the version resolves via the API, and spot-check the rendered
