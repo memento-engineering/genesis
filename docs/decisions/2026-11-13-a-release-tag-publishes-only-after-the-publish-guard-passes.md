@@ -18,7 +18,8 @@ register:
   obsoletes: []
   updates: []
   obsoleted-by: null
-  updated-by: []
+  updated-by:
+    - a-release-tag-publishes-only-when-its-shipped-text-passes-the-scrub
   bead: genesis-nat
   legacy-id: null
 ---

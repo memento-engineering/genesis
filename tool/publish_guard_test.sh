@@ -31,7 +31,7 @@ unset no_proxy NO_PROXY
 stdout="$work/stdout"
 stderr="$work/stderr"
 pub_dev='https://pub.dev/api/packages'
-checks='version changelog sibling-dependency'
+checks='version changelog scrub sibling-dependency'
 passed=0
 case_name=''
 status=0
@@ -98,7 +98,7 @@ expect_only_refused() {
 }
 
 expect_no_pass_line() {
-  if grep -Fq -- 'passed version, changelog and sibling-dependency checks' "$stdout"; then
+  if grep -Fq -- 'passed version, changelog, scrub and sibling-dependency checks' "$stdout"; then
     fail 'printed the pass line'
   fi
 }
@@ -108,7 +108,7 @@ ok() {
   passed=$((passed + 1))
 }
 
-pass_line='publish_guard: genesis_alpha-v1.2.0 passed version, changelog and sibling-dependency checks'
+pass_line='publish_guard: genesis_alpha-v1.2.0 passed version, changelog, scrub and sibling-dependency checks'
 
 run_guard pass-explicit-dir genesis_alpha-v1.2.0 packages/alpha
 expect_status 0
@@ -173,6 +173,30 @@ grep -Fq -- "publish_guard: usage: packages/beta/pubspec.yaml names 'genesis_bet
   fail 'stderr does not name the pubspec name mismatch'
 expect_only_refused
 expect_no_pass_line
+expect_curl_log
+ok
+
+run_guard scrub-register genesis_scrubbed-v1.0.0
+expect_status 1
+expect_stderr_line 'publish_guard: refused: scrub: packages/scrubbed/CHANGELOG.md:5: - Lands per the register.'
+expect_only_refused scrub
+expect_no_pass_line
+expect_curl_log
+ok
+
+run_guard scrub-exemption-is-no-shield genesis_mixed-v1.0.0
+expect_status 1
+expect_stderr_line 'publish_guard: refused: scrub: packages/mixed/lib/mixed.dart:1: /// Renders A2UI surfaces, as ADR-0003 rules.'
+expect_only_refused scrub
+expect_no_pass_line
+expect_curl_log
+ok
+
+run_guard scrub-a2ui-passes genesis_mentions-v1.0.0
+expect_status 0
+expect_stdout_line 'publish_guard: genesis_mentions-v1.0.0 passed version, changelog, scrub and sibling-dependency checks'
+expect_only_refused
+[ ! -s "$stderr" ] || fail 'stderr is not empty'
 expect_curl_log
 ok
 

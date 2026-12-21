@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Checks, as plain text, that .github/workflows/publish.yml gates `publish` on
 # a `guard` job running tool/publish_guard.sh at the tag, and that
-# .github/workflows/ci.yml runs the guard's tests. Comment lines are dropped
+# .github/workflows/ci.yml runs the guard's tests and the publish scrub, and
+# that the register records both. Comment lines are dropped
 # before any assertion, so a commented-out line never satisfies one, and each
 # expected line is matched whole, after its indentation.
 set -euo pipefail
@@ -72,6 +73,10 @@ has_line "$ci_lines" '- name: Publish guard tests' ||
   fail 'ci.yml has a Publish guard tests step'
 has_line "$ci_lines" 'run: bash tool/publish_guard_test.sh && bash tool/publish_workflow_test.sh' ||
   fail 'ci.yml runs bash tool/publish_guard_test.sh and bash tool/publish_workflow_test.sh'
+has_line "$ci_lines" '- name: Publish scrub' ||
+  fail 'ci.yml has a Publish scrub step'
+has_line "$ci_lines" 'run: bash tool/publish_scrub.sh && bash tool/test_publishing_scrub.sh' ||
+  fail 'ci.yml runs bash tool/publish_scrub.sh and bash tool/test_publishing_scrub.sh'
 
 publishing_doc="$repo_root/docs/publishing.md"
 grep -Fq -- 'tool/publish_guard.sh' "$publishing_doc" ||
@@ -87,5 +92,35 @@ for rule in D1 D2 D3 D4; do
   grep -q -- "^\*\*$rule\.\*\* " "$entry" ||
     fail "the register entry has decision $rule"
 done
+
+# The register entry recording the scrub's rulings, as an update of the guard
+# entry: its file, slug, decision headings and the guard entry's backlink.
+scrub_slug='a-release-tag-publishes-only-when-its-shipped-text-passes-the-scrub'
+scrub_entries=()
+for candidate in "$repo_root"/docs/decisions/*-"$scrub_slug".md; do
+  [ ! -f "$candidate" ] || scrub_entries+=("$candidate")
+done
+[ "${#scrub_entries[@]}" -eq 1 ] ||
+  fail "the register carries exactly one $scrub_slug (found ${#scrub_entries[@]})"
+scrub_entry="${scrub_entries[0]}"
+grep -Exq -- "  slug: \"?$scrub_slug\"?" "$scrub_entry" ||
+  fail "the register entry's slug is $scrub_slug"
+for rule in D1 D2 D3 D4; do
+  grep -q -- "^\*\*$rule\.\*\* " "$scrub_entry" ||
+    fail "the scrub register entry has decision $rule"
+done
+awk -v want="$scrub_slug" '
+  /^  updated-by:/ { in_list = 1; next }
+  in_list && /^    - / {
+    item = $0
+    sub(/^    - /, "", item)
+    gsub(/"/, "", item)
+    if (item == want) found = 1
+    next
+  }
+  in_list { in_list = 0 }
+  END { exit found ? 0 : 1 }
+' "$entry" ||
+  fail "the guard register entry's updated-by names $scrub_slug"
 
 echo 'publish_workflow_test: passed'
