@@ -1,0 +1,2 @@
+ADR-?[0-9]|\b(the[[:space:]]+register|decision(-|[[:space:]]+)register)\b|\bA[0-9]{1,2}\b|spike
+A2UI

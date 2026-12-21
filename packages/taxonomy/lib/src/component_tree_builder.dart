@@ -26,7 +26,7 @@ class ComponentInstance {
   });
 
   /// Stable component id — becomes the `Component` key (the reconciliation
-  /// identity; tree keys == A2UI component ids, ADR-0003).
+  /// identity; tree keys == A2UI component ids).
   final String id;
 
   /// Wire type name (the `component` discriminator).
@@ -86,7 +86,7 @@ Component buildComponentTree(
     visiting.removeLast();
     // Component id becomes the Component key — the reconciliation identity. The
     // wire id (a String) is wrapped in a ValueKey<String> at this one bridge
-    // seam, so "tree key == A2UI component id" (ADR-0003) now holds as a typed
+    // seam, so "tree key == A2UI component id" now holds as a typed
     // key: id-keyed children reconcile by value, and a key-based lookup
     // compares against `ValueKey(id)` (see consent's router).
     return registry.buildComponent(
