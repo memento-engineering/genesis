@@ -40,6 +40,9 @@ jobs:
       - name: Publish guard tests
         run: bash tool/publish_guard_test.sh && bash tool/publish_workflow_test.sh
 
+      - name: Publish scrub
+        run: bash tool/publish_scrub.sh && bash tool/test_publishing_scrub.sh
+
       - name: Test (all packages via melos)
         run: |
           dart pub global activate melos
