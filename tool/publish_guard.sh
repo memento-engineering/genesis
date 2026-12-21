@@ -5,6 +5,10 @@
 # commit:
 #   version            - the package's pubspec `version` equals the tag's;
 #   changelog          - the package's CHANGELOG.md has a heading for it;
+#   scrub              - the package's README.md, CHANGELOG.md, lib/ and
+#                        example/ carry no internal reference, as
+#                        tool/publish_scrub.sh judges them against
+#                        tool/publish_scrub.txt (one refusal per line hit);
 #   sibling-dependency - pub.dev lists the version every sibling package named
 #                        in the pubspec's `dependencies` declares here.
 #
@@ -128,6 +132,28 @@ elif ! changelog_has_heading "$changelog" "$version"; then
   refuse changelog "no heading for $version in $changelog"
 fi
 
+# Check `scrub`. The runner reads only local files; each hit is one stdout line
+# `<file>:<line number>: <text>`.
+scrub_stderr="$(mktemp "${TMPDIR:-/tmp}/publish_guard_scrub.XXXXXX")"
+trap 'rm -f "$scrub_stderr"' EXIT
+set +e
+scrub_hits="$(bash "$(dirname "${BASH_SOURCE[0]}")/publish_scrub.sh" "$directory" 2>"$scrub_stderr")"
+scrub_status=$?
+set -e
+case "$scrub_status" in
+  0) ;;
+  1)
+    while IFS= read -r hit; do
+      [ -z "$hit" ] || refuse scrub "$hit"
+    done <<<"$scrub_hits"
+    ;;
+  *)
+    cat "$scrub_stderr" >&2
+    echo "publish_guard: usage: scrub runner failed (exit $scrub_status)" >&2
+    exit 2
+    ;;
+esac
+
 # Check `sibling-dependency`. Siblings are the packages/*/pubspec.yaml files,
 # identified by their declared name; the map is "<name> <version>" lines.
 siblings=''
@@ -168,4 +194,4 @@ if [ "$refused" -ne 0 ]; then
   exit 1
 fi
 
-echo "publish_guard: $tag passed version, changelog and sibling-dependency checks"
+echo "publish_guard: $tag passed version, changelog, scrub and sibling-dependency checks"
