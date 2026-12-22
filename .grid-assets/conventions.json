@@ -1,0 +1,19 @@
+{
+  "language": "Dart",
+  "gate": "tool/gate.sh",
+  "format": "dart format --output=none --set-exit-if-changed .",
+  "test": "dart test",
+  "analyze": "dart analyze",
+  "tests": {
+    "suffix": "_test.dart",
+    "directory": "test"
+  },
+  "counterparts": {
+    "sources": "lib",
+    "tests": "test",
+    "extension": ".dart",
+    "suffix": "_test.dart",
+    "inner": "src"
+  },
+  "lint": "analysis_options.yaml"
+}
