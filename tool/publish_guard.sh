@@ -27,25 +27,7 @@ usage() {
   exit 2
 }
 
-# Prints the value of the top-level `<key>:` line of a YAML file, with any
-# trailing comment and one pair of surrounding quotes removed. Prints nothing
-# when the file has no such line.
-top_level_value() {
-  awk -v key="$2" -v sq="'" '
-    index($0, key ":") == 1 {
-      v = substr($0, length(key) + 2)
-      sub(/[ \t]+#.*$/, "", v)
-      gsub(/^[ \t]+|[ \t]+$/, "", v)
-      first = substr(v, 1, 1)
-      last = substr(v, length(v), 1)
-      if (length(v) >= 2 && first == last && (first == "\"" || first == sq)) {
-        v = substr(v, 2, length(v) - 2)
-      }
-      print v
-      exit
-    }
-  ' "$1"
-}
+source "$(dirname "${BASH_SOURCE[0]}")/publish_pubspec.sh"
 
 # Prints each key of the pubspec's top-level `dependencies:` block, one per
 # line. Nested keys (a multi-line entry's `hosted:`/`version:`) are skipped.

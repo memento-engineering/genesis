@@ -2,8 +2,9 @@
 # Checks the publish scrub: tool/publish_scrub.txt's shape, that its pattern
 # refuses known internal references and lets clean text (and its exemption)
 # through, tool/publish_scrub.sh's exit 0/1/2 cases, that the pattern has one
-# copy in the repository, and that docs/publishing.md points at the file rather than
-# carrying a literal grep.
+# copy in the repository, that docs/publishing.md points at the file rather than
+# carrying a literal grep, and that the runner's no-argument scan skips exactly
+# the packages whose pubspec says `publish_to: none`.
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -116,5 +117,57 @@ done
 if grep -Fq -- 'grep -rniE' "$publishing_doc"; then
   fail 'docs/publishing.md holds no literal grep -rniE'
 fi
+
+# 7. The no-argument scan, with a scratch repository as the working directory.
+scan="$work/scan"
+reference='- Lands per ADR-0003'
+
+# write_package <dir> <changelog line> [<publish_to line>]
+write_package() {
+  mkdir -p "$scan/packages/$1"
+  printf '%s\n' "name: $1" ${3+"$3"} >"$scan/packages/$1/pubspec.yaml"
+  printf '%s\n' "$2" >"$scan/packages/$1/CHANGELOG.md"
+}
+
+# scrub_in_scan [<package directory>...]: the runner, from the scratch repository.
+scrub_in_scan() {
+  (cd "$scan" && bash "$runner" "$@")
+}
+
+write_package clean '- A clean line.'
+write_package plain "$reference" 'publish_to: none'
+write_package single "$reference" "publish_to: 'none'"
+write_package double "$reference" 'publish_to: "none"'
+write_package commented "$reference" 'publish_to: none # never published'
+
+run scrub_in_scan
+[ "$status" -eq 0 ] ||
+  fail "the no-argument scan skips every publish_to: none package (exit $status)"
+[ "$(cat "$work/stdout")" = 'publish_scrub: passed 1 package(s)' ] ||
+  fail 'the no-argument scan counts only the publishable package'
+
+# Named as an argument, each skipped package is scanned, and refused.
+for skipped in plain single double commented; do
+  run scrub_in_scan "packages/$skipped"
+  [ "$status" -eq 1 ] ||
+    fail "packages/$skipped named as an argument is refused (exit $status)"
+  grep -Fxq -- "packages/$skipped/CHANGELOG.md:1: $reference" "$work/stdout" ||
+    fail "the refusal of packages/$skipped names the file, line and text"
+done
+
+write_package leaky "$reference"
+run scrub_in_scan
+[ "$status" -eq 1 ] ||
+  fail "the no-argument scan refuses a leaking publishable package (exit $status)"
+[ "$(cat "$work/stdout")" = "packages/leaky/CHANGELOG.md:1: $reference" ] ||
+  fail 'the no-argument scan names the leaking package and no skipped one'
+
+# YAML needs whitespace before a comment, so `none#x` is not `none`.
+write_package odd "$reference" 'publish_to: none#x'
+run scrub_in_scan
+[ "$status" -eq 1 ] ||
+  fail "the no-argument scan refuses a publish_to: none#x package (exit $status)"
+grep -Fxq -- "packages/odd/CHANGELOG.md:1: $reference" "$work/stdout" ||
+  fail 'the no-argument scan scans a publish_to: none#x package'
 
 echo 'test_publishing_scrub: passed'
