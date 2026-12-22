@@ -12,13 +12,15 @@
 # never clears the whole line.
 #
 # With no arguments, scans every packages/*/ (relative to the working
-# directory) whose pubspec.yaml has no top-level `publish_to: none` line.
+# directory) whose pubspec's top-level `publish_to` is not `none`, as
+# tool/publish_pubspec.sh reads it.
 #
 # Each hit is one stdout line `<dir>/<path>:<line number>: <line>`.
 # Exit 0: no hit. Exit 1: at least one hit. Exit 2: a usage error.
 set -euo pipefail
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$script_dir/publish_pubspec.sh"
 patterns="${PUBLISH_SCRUB_PATTERNS:-$script_dir/publish_scrub.txt}"
 
 usage() {
@@ -57,8 +59,7 @@ if [ "$#" -eq 0 ]; then
   for candidate in packages/*/; do
     candidate="${candidate%/}"
     [ -f "$candidate/pubspec.yaml" ] || continue
-    if grep -Eq "^publish_to:[[:space:]]*[\"']?none[\"']?[[:space:]]*(#.*)?$" \
-      "$candidate/pubspec.yaml"; then
+    if [ "$(top_level_value "$candidate/pubspec.yaml" publish_to)" = none ]; then
       continue
     fi
     directories+=("$candidate")
