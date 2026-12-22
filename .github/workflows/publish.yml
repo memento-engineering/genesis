@@ -10,6 +10,13 @@ name: Publish to pub.dev
 # page (repository memento-engineering/genesis, tag pattern
 # `<pub-name>-v{{version}}`).
 #
+# A run that fails with "publishing from github is not enabled" or
+# "Authentication failed!" (exit 65) means that package's automated-publishing
+# toggle is off. Only an uploader can turn the toggle on, so the failure goes
+# to the owner instead of being retried. Once the toggle is on,
+# `gh run rerun <id>` reruns the failed run; the pushed tag stays valid and is
+# not pushed again.
+#
 # Push ONE tag per `git push` — GitHub fires no workflows for a push
 # containing more than three tags, and dependency ordering needs per-tag
 # pushes anyway.
