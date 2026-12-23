@@ -990,11 +990,9 @@ void main() {
       await pumpEventQueue();
 
       expect(stage.frames, hasLength(2));
-      expect(
-        stage.frames.last.repainted,
-        {c.rect},
-        reason: 'only the unreached descendant stayed queued',
-      );
+      expect(stage.frames.last.repainted, {
+        c.rect,
+      }, reason: 'only the unreached descendant stayed queued');
       expect(log.painted.sublist(mark), [c]);
       expect(errors, hasLength(1), reason: 'the thrower is not retried');
     });

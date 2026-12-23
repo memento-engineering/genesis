@@ -14,7 +14,8 @@ register:
   obsoletes: []
   updates: []
   obsoleted-by: null
-  updated-by: []
+  updated-by:
+    - genesis-moves-to-flutter-3-50-3-with-its-ci-and-its-format
   bead: "genesis-m8y"
   legacy-id: null
 ---
