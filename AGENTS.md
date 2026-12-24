@@ -40,6 +40,9 @@ human faculties/crafts/achievements, never agent-nouns (`typesetting`, not
 
 ## THE REGISTER RULE
 
+This repository keeps a decision register in `docs/decisions/`: run `decisions prime` before deciding
+or changing anything.
+
 Decisions land directly as entries in the decision register
 ([`docs/decisions/`](docs/decisions/)), per the format specified by
 `engineering.memento/decisions`'s `SPEC.md` — which now carries the rule the
