@@ -72,6 +72,46 @@ class NodeElement extends Element {
   }
 }
 
+/// Shows [initial] until its state is told to show something else.
+class Host extends StatefulComponent {
+  const Host(this.initial, this.onCreate);
+  final Component initial;
+  final void Function(HostState state) onCreate;
+  @override
+  State<Host> createState() {
+    final state = HostState();
+    onCreate(state);
+    return state;
+  }
+}
+
+/// State of [Host].
+class HostState extends State<Host> {
+  Component? _shown;
+  void show(Component next) => setState(() => _shown = next);
+  @override
+  Component build(BuildContext context) => _shown ?? component.initial;
+}
+
+/// A component whose build throws `StateError('bomb')`.
+class Bomb extends StatelessComponent {
+  const Bomb();
+  @override
+  Component build(BuildContext context) => throw StateError('bomb');
+}
+
+/// Every element of the subtree at [root] that satisfies [test], in tree order.
+List<Element> elementsWhere(Element root, bool Function(Element e) test) {
+  final found = <Element>[];
+  void walk(Element e) {
+    if (test(e)) found.add(e);
+    e.visitChildren(walk);
+  }
+
+  walk(root);
+  return found;
+}
+
 /// Takes [element] and its subtree down outside any reconcile, as the owner
 /// does for a dropped subtree: deactivate parent before child, then unmount
 /// children before parents. Rethrows the first teardown error.

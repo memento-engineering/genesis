@@ -15,8 +15,8 @@ The factoring mirrors Flutter's widget → element → render pipeline exactly:
 | `RenderComponent` | `RenderObjectWidget` | immutable config for a render-bearing node |
 | `RenderElement` | `RenderObjectElement` + `RenderObject` (collapsed) | mounted node owning geometry (`rect`) and paint; one type, because a cell grid needs no separate retained render node |
 | render element paint-in-rebuild | `RenderObject.paint` via `RenderObjectElement` | `performRebuild` marks needing paint; the same frame pass paints the rect |
-| `RenderElement.renderParent` | `RenderObject.parent` | typesetting's own render-tree threading, linked at mount across intervening component elements |
-| `RenderParentLink` + mount-time ancestor walk | `RenderObjectElement._findAncestorRenderObjectElement()` / `attachRenderObject` | how a mounting render element finds its enclosing render parent |
+| `RenderElement.renderParent` | `RenderObject.parent` | typesetting's own render-tree threading, linked at mount and at activation across intervening component elements |
+| `RenderParentLink` + ancestor walk | `RenderObjectElement._findAncestorRenderObjectElement()` / `attachRenderObject` | how a mounting or activated render element finds its enclosing render parent |
 | `adoptRenderChild` / `dropRenderChild` | `RenderObject.adoptChild` / `dropChild` | parent-pointer + owner propagation + relayout marking |
 | `Stage` / `StageElement` | `RenderView` (+ the root binding) | the root surface; owns dimensions, the byte sink, and the binding |
 | `BuildOwner` | `BuildOwner` | dirty set + depth-ordered flush (package `genesis_tree`) |
@@ -68,12 +68,17 @@ thread slots — so the `attachRenderObject` climb is realized with the one
 public ancestor walk the tree ships: render containers wrap each child component
 in an `InheritedComponent<RenderParentLink>` carrying one identity-stable link to
 their element, and a mounting render element resolves
-`dependOnInheritedValueOfExactType<RenderParentLink>()` and attaches to the
+`getInheritedValueOfExactType<RenderParentLink>()` and attaches to the
 nearest link. Watch/Stateless/Inherited wrappers — and perception's `Node` —
 between two render elements compose transparently, exactly as component
 widgets do between `RenderObjectWidget`s, including the dynamic case where a
 component rebuild deep in the tree replaces its render child and the
 replacement re-attaches with no container reconcile on the call stack.
+
+A dropped render element leaves its render parent when it is deactivated, and is
+not laid out or painted after that. One that a `GlobalKey` moves keeps its
+element and attaches to the render parent above its new place when it is
+activated.
 
 ## Geometry: dart:ui-shaped, VM-pure
 

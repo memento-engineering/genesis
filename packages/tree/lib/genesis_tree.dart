@@ -18,7 +18,7 @@ export 'src/element.dart'
         InheritedBranchBase,
         InheritedElementBase,
         deactivateRecursively,
-        debugCheckNoLookupAtDisposal,
+        inactiveElementError,
         debugParentOf,
         mountOrderOf,
         unmountRecursively;

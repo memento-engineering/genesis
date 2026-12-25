@@ -1,6 +1,6 @@
 // The first-class Key value-type: equality/hashCode that keyed reconcile
 // relies on, ObjectKey's identity semantics, the `Key(String)` ergonomic
-// factory, and the deliberate absence of any cross-tree (Global) key.
+// factory, and the three global kinds.
 //
 // Equality is load-bearing: `Component.canUpdate` and `Element.updateChildren` match
 // new config to mounted elements by `runtimeType` + key equality, so these

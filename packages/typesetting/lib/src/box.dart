@@ -59,6 +59,16 @@ class BoxElement extends RenderElement {
     }
   }
 
+  @override
+  void forgetChild(Element child) {
+    // A new list: a reconcile may be reading the old one.
+    _children = [
+      for (final held in _children)
+        if (!identical(held, child)) held,
+    ];
+    super.forgetChild(child);
+  }
+
   /// Border rows plus the flow of the content lines.
   @override
   int get flowHeight {
@@ -97,12 +107,6 @@ class BoxElement extends RenderElement {
       title: _box.title,
       fg: _box.accent,
     );
-  }
-
-  @override
-  void unmount() {
-    _children = updateChildren(_children, const []);
-    super.unmount();
   }
 }
 

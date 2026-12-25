@@ -308,37 +308,81 @@ void main() {
     );
   });
 
-  test('a context lookup in State.dispose throws StateError', () {
-    final owner = BuildOwner();
-    owner.mountRoot(
-      InheritedComponent<int>(value: 7, child: const _ReadAtDispose()),
+  test('one GlobalKey placed by a second parent in a flush throws '
+      'StateError', () {
+    const key = GlobalValueKey('second');
+    late HostState host;
+    Component tree(List<Component> right) => Node(
+      'root',
+      children: [
+        const Node('left', children: [Leaf('a', key: key)]),
+        Node('right', children: right),
+      ],
     );
+    final owner = BuildOwner()
+      ..mountRoot(Host(tree(const []), (state) => host = state));
+
+    host.show(tree(const [Leaf('a', key: key)]));
     expect(
-      owner.unmountRoot,
+      owner.flush,
       throwsA(
         isA<StateError>().having(
           (error) => error.message,
           'message',
-          contains('while a State is being disposed'),
+          allOf(contains('Duplicate GlobalKey'), contains("'second'")),
         ),
       ),
     );
   });
+
+  // A provider above, so that a lookup that was allowed would find a value.
+  for (final (name, lookup) in <(String, void Function(BuildContext))>[
+    (
+      'getInheritedValueOfExactType',
+      (context) => context.getInheritedValueOfExactType<int>(),
+    ),
+    (
+      'dependOnInheritedValueOfExactType',
+      (context) => context.dependOnInheritedValueOfExactType<int>(),
+    ),
+    ('read', (context) => context.read<int>()),
+    ('watch', (context) => context.watch<int>()),
+  ]) {
+    test('context.$name in State.dispose throws StateError', () {
+      final owner = BuildOwner();
+      owner.mountRoot(
+        InheritedComponent<int>(
+          value: 7,
+          child: Provider<int>.value(7, child: _LookupAtDispose(lookup)),
+        ),
+      );
+      expect(
+        owner.unmountRoot,
+        throwsA(
+          isA<StateError>().having(
+            (error) => error.message,
+            'message',
+            contains('while a State is being disposed'),
+          ),
+        ),
+      );
+    });
+  }
 }
 
-class _ReadAtDispose extends StatefulComponent {
-  const _ReadAtDispose();
+class _LookupAtDispose extends StatefulComponent {
+  const _LookupAtDispose(this.lookup);
+
+  final void Function(BuildContext context) lookup;
 
   @override
-  State<_ReadAtDispose> createState() => _ReadAtDisposeState();
+  State<_LookupAtDispose> createState() => _LookupAtDisposeState();
 }
 
-class _ReadAtDisposeState extends State<_ReadAtDispose> {
+class _LookupAtDisposeState extends State<_LookupAtDispose> {
   @override
   Component build(BuildContext context) => const Leaf('x');
 
   @override
-  void dispose() {
-    context.getInheritedValueOfExactType<int>();
-  }
+  void dispose() => component.lookup(context);
 }

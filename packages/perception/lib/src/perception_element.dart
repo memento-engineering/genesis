@@ -50,7 +50,10 @@ abstract class PerceptionElement extends Element {
 
   /// Marks this element dirty so the next `PerceptionOwner.flushHarvest`
   /// re-runs its rebuild hook — delegates to the tree rebuild-marking
-  /// ([Element.markNeedsRebuild]).
+  /// ([Element.markNeedsRebuild]). On an inactive element nothing is
+  /// scheduled, but the mark is kept, and the element is filed for harvest if
+  /// another parent takes it by its [GlobalKey]. On an unmounted element it
+  /// does nothing.
   void markNeedsHarvest() => super.markNeedsRebuild();
 
   @override

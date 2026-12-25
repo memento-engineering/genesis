@@ -13,6 +13,7 @@ register:
   updates: []
   obsoleted-by: null
   updated-by:
+    - element-takes-flutters-inactive-lifecycle
     - lifecycle-phase-guard-is-public-tree-api
   bead: null
   legacy-id: "A31"

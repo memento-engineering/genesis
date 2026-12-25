@@ -11,7 +11,7 @@ import 'stage.dart';
 /// A render container provides one canonical link instance to its child
 /// subtrees (via [RenderElement.renderScopeFor]); a mounting render element
 /// finds the nearest link with the tree's public ancestor walk
-/// (`dependOnInheritedValueOfExactType<RenderParentLink>()`) and attaches to
+/// (`getInheritedValueOfExactType<RenderParentLink>()`) and attaches to
 /// `link.element` — typesetting's analog of Flutter's
 /// `RenderObjectElement._findAncestorRenderObjectElement()`, which climbs
 /// `Element._parent` past intervening component elements:
@@ -32,8 +32,8 @@ import 'stage.dart';
 /// `RenderObjectWidget`s.
 ///
 /// Links are compared by identity and are stable for the lifetime of their
-/// element, so re-providing the same link on every rebuild never notifies
-/// dependents (`InheritedComponent.updateShouldNotify` sees an identical value).
+/// element, so a render element reads the link without subscribing to it, and
+/// looks it up again only when it is activated at a new place.
 class RenderParentLink {
   RenderParentLink._(this.element);
 
@@ -71,7 +71,9 @@ abstract class RenderComponent extends Component {
 /// Render-tree threading is typesetting's own (`RenderObject.parent` analog):
 /// [renderParent] is linked at mount via [RenderParentLink], across any
 /// intervening component elements; [renderChildren] is the downward
-/// adjacency, derived from the live tree in tree order.
+/// adjacency, derived from the live tree in tree order. An element leaves the
+/// render tree when it is deactivated, and joins it again, under the render
+/// parent above its new place, when it is activated by a `GlobalKey` move.
 ///
 /// Layout v1 is minimal flow: the parent assigns [rect]
 /// top-down via [layout]; a child reports the rows it occupies via
@@ -86,8 +88,8 @@ abstract class RenderElement extends Element {
   RenderElement? _renderParent;
 
   /// The enclosing render element in the render tree, or null for the render
-  /// root (the stage) — the `RenderObject.parent` analog. Linked at mount by
-  /// [attachRenderParent]; cleared at unmount.
+  /// root (the stage) — the `RenderObject.parent` analog. Linked at mount and
+  /// at activation by [attachRenderParent]; cleared at deactivation.
   RenderElement? get renderParent => _renderParent;
 
   StageBinding? _binding;
@@ -157,16 +159,36 @@ abstract class RenderElement extends Element {
     performRebuild();
   }
 
+  @override
+  @mustCallSuper
+  void activate() {
+    super.activate();
+    attachRenderParent();
+    // The new rect may equal the old one, which [layout] would not repaint.
+    markNeedsPaint();
+  }
+
+  @override
+  @mustCallSuper
+  void deactivate() {
+    // Out of the render tree from this moment: not painted or laid out again
+    // unless activated. The depth that orders the dirty-paint set may change
+    // before that, so the entry goes now.
+    _binding?.cancelRepaint(this);
+    _renderParent?.dropRenderChild(this);
+    super.deactivate();
+  }
+
   /// Finds the enclosing render parent and attaches to it — the
   /// `RenderObjectElement.attachRenderObject` analog (`_ancestorRenderObject
   /// Element = _findAncestorRenderObjectElement()` + `insertRenderObject
-  /// Child`). Called at mount, AFTER the tree parent is in place, so the
-  /// ancestor walk sees the fully mounted chain — including the dynamic
+  /// Child`). Called at mount and at activation, AFTER the tree parent is in
+  /// place, so the ancestor walk sees the fully mounted chain — including the dynamic
   /// case, where a component rebuild deep in the tree replaces its render
   /// child and the replacement must re-attach without the container's help.
   @protected
   void attachRenderParent() {
-    final link = dependOnInheritedValueOfExactType<RenderParentLink>();
+    final link = getInheritedValueOfExactType<RenderParentLink>();
     link?.element.adoptRenderChild(this);
   }
 
@@ -187,7 +209,8 @@ abstract class RenderElement extends Element {
   }
 
   /// Unlinks [child] — the `RenderObject.dropChild` analog. Called by the
-  /// child's [unmount].
+  /// child's [deactivate]. Schedules relayout, and repaints this element when
+  /// the child had cells to vacate.
   @protected
   void dropRenderChild(RenderElement child) {
     assert(
@@ -197,6 +220,7 @@ abstract class RenderElement extends Element {
     child._renderParent = null;
     child._binding = null;
     markNeedsLayout();
+    if (!child._rect.isEmpty) markNeedsPaint();
   }
 
   /// Attaches this element DIRECTLY to [binding]. Only the stage element calls
@@ -283,12 +307,6 @@ abstract class RenderElement extends Element {
         grid.set(x, y, Cell.blank);
       }
     }
-  }
-
-  @override
-  void unmount() {
-    _renderParent?.dropRenderChild(this);
-    super.unmount();
   }
 }
 

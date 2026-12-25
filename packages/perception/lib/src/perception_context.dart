@@ -6,7 +6,8 @@ import 'package:genesis_tree/genesis_tree.dart';
 /// The domain layers its capabilities onto the separate handle — exactly what
 /// the separate-handle design is for. A `PerceptionContext` is never
 /// the mounted element itself; like its [BuildContext] base, every member
-/// except [mounted] throws [StateError] once the bound element unmounts, so a
+/// except [mounted] throws [StateError] while the bound element is inactive
+/// (dropped by its parent, the flush not yet ended) and once it unmounts, so a
 /// handle held across an async gap fails loudly instead of acting on a stale
 /// node.
 ///
@@ -19,14 +20,16 @@ abstract class PerceptionContext implements BuildContext {
   /// Domain alias of [BuildContext.elementId]: the stable id of the bound
   /// element, issued at mount.
   ///
-  /// Throws [StateError] after the bound element unmounts.
+  /// Throws [StateError] while the bound element is inactive and after it
+  /// unmounts.
   String get perceptionId;
 
   /// Domain alias of [BuildContext.markNeedsRebuild]: marks the bound element
   /// dirty so the next `PerceptionOwner.flushHarvest` re-runs its rebuild
   /// hook.
   ///
-  /// Throws [StateError] after the bound element unmounts.
+  /// Throws [StateError] while the bound element is inactive and after it
+  /// unmounts.
   void markNeedsHarvest();
 }
 
@@ -40,7 +43,7 @@ PerceptionContext createPerceptionContext(BuildContext inner) =>
 
 /// The private domain handle (the layered capability handle): delegates every
 /// [BuildContext] member to the wrapped tree handle — inheriting its
-/// throw-after-unmount protection — and maps the harvest vocabulary onto it.
+/// throw-when-inactive-or-unmounted protection — and maps the harvest vocabulary onto it.
 class _PerceptionHandle implements PerceptionContext {
   _PerceptionHandle(this._inner);
 

@@ -182,13 +182,17 @@ void main() {
 
     test('leaf unmount removes it from provider dependents (no leak)', () {
       expect(ip.dependents, contains(leaf));
-      leaf.unmount();
+      ip.updateChild(leaf, null, 0);
+      testOwner.finalizeTree();
+      expect(leaf.mounted, isFalse);
       expect(ip.dependents, isNot(contains(leaf)));
     });
 
     test('leaf unmount clears its own dependencies (no leak)', () {
       expect(leaf.dependencies, contains(ip));
-      leaf.unmount();
+      ip.updateChild(leaf, null, 0);
+      testOwner.finalizeTree();
+      expect(leaf.mounted, isFalse);
       expect(leaf.dependencies, isEmpty);
     });
   });
@@ -212,14 +216,18 @@ void main() {
       'provider unmount removes itself from dependent dependencies (no leak)',
       () {
         expect(leaf.dependencies, contains(ip));
-        ip.unmount();
+        root.updateChild(ip, null, 0);
+        testOwner.finalizeTree();
+        expect(ip.mounted, isFalse);
         expect(leaf.dependencies, isNot(contains(ip)));
       },
     );
 
     test('provider unmount clears its own dependents (no leak)', () {
       expect(ip.dependents, contains(leaf));
-      ip.unmount();
+      root.updateChild(ip, null, 0);
+      testOwner.finalizeTree();
+      expect(ip.mounted, isFalse);
       expect(ip.dependents, isEmpty);
     });
   });

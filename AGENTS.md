@@ -126,9 +126,23 @@ publishing under the `memento.engineering` verified publisher, then tag
   keyed reconcile + dirtiness + one abstract rebuild hook. Never add
   render/gesture/`addPostFrameCallback`/timer/listener machinery to `Branch` —
   build, state, effects, and scheduling live in composition subclasses
-  (`ComponentBranch`/`State`/`Sprout`) or domains. Inherited-value propagation
-  is the one sanctioned base exception (a structural query, lazily allocated).
+  (`ComponentBranch`/`State`/`Sprout`) or domains. The base carries two
+  sanctioned exceptions: inherited-value propagation (a structural query,
+  lazily allocated), and the element lifecycle (`deactivate`, `activate`,
+  `deactivateChild`, `forgetChild`), which lets an element move by a
+  `GlobalKey` (`genesis#element-takes-flutters-inactive-lifecycle`).
   The seam word from spike 5 holds: actions live on the element, not in `tree`.
+- **Element lifecycle (`genesis#element-takes-flutters-inactive-lifecycle`):**
+  reconcile deactivates what it drops and the end of the flush unmounts it. An
+  element that owns children drops one with `deactivateChild`, overrides
+  `forgetChild`, and never unmounts its children in `unmount`. A test that
+  drives an element by hand calls `owner.finalizeTree()` before it asserts a
+  disposal.
+- **Kept handles
+  (`genesis#a-kept-handle-is-watched-and-nothing-is-looked-up-at-disposal`):**
+  a `State` that keeps something from its context takes it with `watch` in
+  `didChangeDependencies` and calls the stored handle from `dispose`; `read`
+  is for a call made now. Nothing is looked up from `dispose`.
 
 ## Where things live
 

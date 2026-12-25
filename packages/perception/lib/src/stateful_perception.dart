@@ -32,7 +32,8 @@ abstract class PerceptionState<T extends StatefulPerception> extends State<T> {
 
   /// The owning element's capability handle, upgraded to
   /// [PerceptionContext]: a separate object, never the element itself;
-  /// throws [StateError] when used after unmount (except `mounted`).
+  /// throws [StateError] when used while the element is inactive or after it
+  /// unmounts (except `mounted`).
   @override
   PerceptionContext get context => super.context as PerceptionContext;
 

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:collection';
 
 import 'package:genesis_tree/genesis_tree.dart';
+import 'package:meta/meta.dart';
 
 import 'ansi_encoder.dart';
 import 'cell_grid.dart';
@@ -100,11 +101,12 @@ class StageElement extends RenderElement {
 
   /// Claims the binding role instead of attaching to a render parent: the
   /// stage IS the render root. Asserts it is not nested inside another
-  /// render scope and that this owner's flush callback is unclaimed.
+  /// render scope and that this owner's flush callback is unclaimed. A stage
+  /// that is activated again keeps its binding and claims the callback anew.
   @override
   void attachRenderParent() {
     assert(
-      dependOnInheritedValueOfExactType<RenderParentLink>() == null,
+      getInheritedValueOfExactType<RenderParentLink>() == null,
       'Stage must be the render root; it cannot be mounted inside another '
       'render element.',
     );
@@ -114,7 +116,7 @@ class StageElement extends RenderElement {
       'BuildOwner.onNeedsFlush is already claimed; a Stage must be the only '
       'flush driver on its owner.',
     );
-    final binding = StageBinding._(
+    final binding = _ownedBinding ??= StageBinding._(
       stage: this,
       owner: owner,
       width: _stage.width,
@@ -122,9 +124,8 @@ class StageElement extends RenderElement {
       sink: _stage.sink,
       onFrame: _stage.onFrame,
     );
-    _ownedBinding = binding;
     attachBinding(binding);
-    owner.onNeedsFlush = binding._onOwnerNeedsFlush;
+    binding._attach();
   }
 
   @override
@@ -153,6 +154,16 @@ class StageElement extends RenderElement {
   }
 
   @override
+  void forgetChild(Element child) {
+    // A new list: a reconcile may be reading the old one.
+    _children = [
+      for (final held in _children)
+        if (!identical(held, child)) held,
+    ];
+    super.forgetChild(child);
+  }
+
+  @override
   int get flowHeight => _stage.height;
 
   /// Layout v1 flow: stacks render children top-to-bottom, full-width, each
@@ -171,11 +182,13 @@ class StageElement extends RenderElement {
   @override
   void paint(CellGrid grid) => clearRect(grid);
 
+  /// Releases `BuildOwner.onNeedsFlush` as soon as the stage leaves the tree,
+  /// so a stage that replaces this one in the same flush can claim it.
   @override
-  void unmount() {
+  @mustCallSuper
+  void deactivate() {
     _ownedBinding?._detach();
-    _children = updateChildren(_children, const []);
-    super.unmount();
+    super.deactivate();
   }
 }
 
@@ -187,6 +200,12 @@ class StageElement extends RenderElement {
 /// -> flow relayout if anything changed shape -> repaint exactly the dirty
 /// render elements' rects -> `CellGrid.swap()` -> minimal ANSI to the sink,
 /// recorded as a [FrameRecord]. Events arriving before the pass coalesce.
+///
+/// `owner.flush()` ends by disposing what its build pass dropped. A dropped
+/// render element has left the render tree by then, at its deactivation, and
+/// is neither laid out nor painted again unless a `GlobalKey` takes it back.
+/// Work a disposal raises is not part of that flush, so it gets the follow-up
+/// pass.
 ///
 /// The paint pass is the `PipelineOwner.flushPaint` analog — it drains the
 /// dirty set in depth order and paints each still-attached element's subtree
@@ -218,7 +237,8 @@ class StageElement extends RenderElement {
 /// painting on its own or inside an ancestor's subtree paint — counts as
 /// attempted and is not retried. Nothing is retried automatically.
 ///
-/// Once the stage unmounts, the binding ignores every request.
+/// Once the stage leaves the tree, the binding ignores every request, until
+/// the stage is activated again.
 ///
 /// Constructed only by [StageElement] at mount; consumers reach it through
 /// the stage element's instrumentation getters.
@@ -265,7 +285,7 @@ class StageBinding {
   /// A frame request arrived while a pass was running.
   bool _requestedInPass = false;
 
-  /// The owner reported new dirty work after the last `flush()` returned.
+  /// The owner reported dirty work that no `flush()` build pass will drain.
   bool _ownerNeedsFlush = false;
 
   /// Bumped by a throwing pass; a queued pass from an older generation is
@@ -281,7 +301,7 @@ class StageBinding {
 
   /// Adds [element] to the dirty-paint set and requests a frame pass. Called
   /// by [RenderElement.markNeedsPaint].
-  /// Ignored once the stage has unmounted.
+  /// Ignored while the stage is out of the tree.
   void scheduleRepaint(RenderElement element) {
     if (_detached) return;
     _needsPaint.add(element);
@@ -289,9 +309,15 @@ class StageBinding {
     _requestFrame();
   }
 
+  /// Takes [element] out of the dirty-paint set. Called by
+  /// [RenderElement.deactivate].
+  void cancelRepaint(RenderElement element) {
+    _needsPaint.remove(element);
+  }
+
   /// Flags the stage-rooted flow relayout and requests a frame pass. Called
-  /// by [RenderElement.markNeedsLayout]. Ignored once the stage has
-  /// unmounted.
+  /// by [RenderElement.markNeedsLayout]. Ignored while the stage is out of the
+  /// tree.
   void scheduleRelayout() {
     if (_detached) return;
     _needsLayout = true;
@@ -334,7 +360,13 @@ class StageBinding {
   /// The owner's dirty-set edge: notes owner work, then requests a frame.
   void _onOwnerNeedsFlush() {
     if (_detached) return;
-    _ownerNeedsFlush = true;
+    // The build pass of the flush this binding is running drains what it
+    // raises itself. A disposal at the end of that flush does not, and
+    // neither does a build made outside it, such as a direct update.
+    if (!_flushingOwner ||
+        _owner.lifecyclePhaseGuard.phase != TreeLifecyclePhase.building) {
+      _ownerNeedsFlush = true;
+    }
     _requestFrame();
   }
 
@@ -357,6 +389,9 @@ class StageBinding {
     });
   }
 
+  /// True while this binding runs the owner's flush.
+  bool _flushingOwner = false;
+
   /// Whether dirty work remains that no pass has served yet.
   bool get _hasOutstandingWork =>
       _ownerNeedsFlush || _needsPaint.isNotEmpty || _needsLayout;
@@ -374,6 +409,10 @@ class StageBinding {
       // next request schedules a pass normally.
       _passGeneration++;
       _passScheduled = false;
+      // The owner announces work once and then waits for a flush. Whatever
+      // it announced to this pass is not retried, so it must announce the
+      // next mark, or no later setState would ever reach this binding.
+      if (!_detached) _owner.onNeedsFlush = _onOwnerNeedsFlush;
       return;
     }
     if (requested && _hasOutstandingWork) _requestFrame();
@@ -386,9 +425,20 @@ class StageBinding {
     _requestedInPass = false;
     var completed = false;
     try {
-      final rebuilt = _owner.flush();
-      // Owner work raised during the flush was rebuilt by that flush.
+      // This flush drains the owner work raised so far.
       _ownerNeedsFlush = false;
+      final List<Element> rebuilt;
+      _flushingOwner = true;
+      try {
+        rebuilt = _owner.flush();
+      } finally {
+        _flushingOwner = false;
+      }
+      // The flush may have dropped the stage itself.
+      if (_detached) {
+        completed = true;
+        return;
+      }
       if (rebuilt.isEmpty && _needsPaint.isEmpty && !_needsLayout) {
         // A spurious wakeup (e.g. the pass scheduled during mount, already
         // consumed by frame 0): nothing to do, record nothing.
@@ -458,7 +508,7 @@ class StageBinding {
       for (final element in dirty) {
         if (painted.contains(element)) continue;
         if (!_needsPaint.contains(element)) continue;
-        if (!element.mounted || !identical(element.binding, this)) {
+        if (!element.active || !identical(element.binding, this)) {
           _needsPaint.remove(element);
           continue;
         }
@@ -503,6 +553,14 @@ class StageBinding {
       if (served.contains(a)) return true;
     }
     return false;
+  }
+
+  /// Claims the owner's flush callback: at the stage's mount, and again if
+  /// the stage is activated after a move.
+  void _attach() {
+    _detached = false;
+    _needsLayout = true;
+    _owner.onNeedsFlush = _onOwnerNeedsFlush;
   }
 
   void _detach() {

@@ -17,7 +17,7 @@ hit-tested action after which the tree re-measures (the action half is
   elements are thin subclasses of the tree composition elements that only
   upgrade the handle.
 - **`PerceptionContext`** — a capability extension of `BuildContext` (adds
-  `perceptionId` + `markNeedsHarvest`; inherits throw-after-unmount); the seam
+  `perceptionId` + `markNeedsHarvest`; inherits throw-when-inactive-or-unmounted); the seam
   where the token budget lands.
 - **`PerceptionOwner extends BuildOwner`** — `flushHarvest()` returns the
   rebuilt list.

@@ -82,6 +82,8 @@ void main() {
         ),
       ];
       root.update(buildComponentTree(componentRegistry, v2));
+      // A direct update drops; the end of a flush, or this, unmounts.
+      owner.finalizeTree();
 
       // Same element instance for the surviving id, at its new index, with
       // the new config visible; the removed id unmounted; the inserted id

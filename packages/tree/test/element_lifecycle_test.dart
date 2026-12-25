@@ -443,15 +443,21 @@ void main() {
       expect(() => context.elementId, throwsStateError);
     });
 
-    test('an inactive element ignores markNeedsRebuild', () {
+    test('a mark on an inactive element builds nothing and announces '
+        'nothing', () {
       final root = mount(_Logged('a', log)) as StatefulElement;
       final dropped = shown(root);
-      switcher.afterBuild = dropped.markNeedsRebuild;
+      var announced = 0;
+      switcher.afterBuild = () {
+        owner.onNeedsFlush = () => announced++;
+        dropped.markNeedsRebuild();
+      };
 
       switcher.show(null);
-      owner.flush();
+      final rebuilt = owner.flush();
 
-      expect(dropped.dirty, isFalse);
+      expect(rebuilt, isNot(contains(dropped)));
+      expect(announced, 0);
       expect(log, ['deactivate a', 'dispose a']);
     });
 

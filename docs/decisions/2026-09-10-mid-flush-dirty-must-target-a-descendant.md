@@ -13,7 +13,8 @@ register:
   obsoletes: []
   updates: []
   obsoleted-by: null
-  updated-by: []
+  updated-by:
+    - element-takes-flutters-inactive-lifecycle
   bead: genesis-gic
   legacy-id: null
 ---

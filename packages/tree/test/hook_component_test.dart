@@ -379,11 +379,12 @@ void main() {
 
         root.update(const _TwoEffects('y')); // key change -> both re-run
         await Future<void>.delayed(Duration.zero);
-        expect(
-          effectLog,
-          ['cleanA', 'cleanB', 'runA', 'runB'],
-          reason: 'cleanups (both) precede effects (both), not interleaved',
-        );
+        expect(effectLog, [
+          'cleanA',
+          'cleanB',
+          'runA',
+          'runB',
+        ], reason: 'cleanups (both) precede effects (both), not interleaved');
       },
     );
 

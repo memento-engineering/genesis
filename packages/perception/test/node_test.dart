@@ -127,6 +127,7 @@ void main() {
       el.update(
         Node('root', children: [const _Tagged('a', key: ValueKey('ka'))]),
       );
+      owner.finalizeTree();
 
       expect(el.children.length, equals(1));
       expect(removed.mounted, isFalse);
@@ -198,6 +199,7 @@ void main() {
 
       final removed = el.children[1];
       el.update(Node('root', children: [const _Tagged('a')]));
+      owner.finalizeTree();
 
       expect(el.children.length, equals(1));
       expect(removed.mounted, isFalse);

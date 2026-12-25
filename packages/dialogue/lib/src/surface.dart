@@ -62,6 +62,16 @@ final class DialogueSurface {
   String? get surfaceId => _surfaceId;
   String? _surfaceId;
 
+  /// The message the mounted tree was last built from, or null before
+  /// [mount].
+  ///
+  /// It changes when the tree has taken a message, which is before [apply]
+  /// unmounts what that message removed. A caller that keeps its own record
+  /// of the applied message reads this when [apply] throws: a disposal that
+  /// throws leaves the tree on the new message.
+  UpdateComponents? get appliedMessage => _appliedMessage;
+  UpdateComponents? _appliedMessage;
+
   /// Mounts [message] as the initial tree: deserializes the flat components
   /// into a keyed `Component` tree (root by `id == "root"`) through the registry,
   /// roots it on the owner, and returns the mounted root [Element].
@@ -83,6 +93,7 @@ final class DialogueSurface {
     );
     final element = owner.mountRoot(rootComponent);
     _surfaceId = message.surfaceId;
+    _appliedMessage = message;
     return _rootElement = element;
   }
 
@@ -95,8 +106,14 @@ final class DialogueSurface {
   /// element updates in place, reconciling its children by key. Kept ids keep
   /// their `Element` instances (reordered at their new index, deep into moved
   /// subtrees); a prop-changed id keeps its instance with the new component;
-  /// removed ids are unmounted (`.mounted == false`); inserted ids are
-  /// mounted fresh.
+  /// removed ids are unmounted (`.mounted == false`) before this returns;
+  /// inserted ids are mounted fresh. When the update leaves an element
+  /// dirty, the removed ids are unmounted by the flush that builds it.
+  ///
+  /// When the update throws part way, what it had already removed is
+  /// unmounted before the error propagates, and [appliedMessage] keeps the
+  /// earlier message. When a disposal throws after the tree took the
+  /// message, the error propagates with [appliedMessage] on the new one.
   ///
   /// Honest limit (the reconcile fast path): the fast path skips only on
   /// `identical()` seeds, and freshly *deserialized* seeds are never
@@ -128,9 +145,22 @@ final class DialogueSurface {
         'type, or build a new surface.',
       );
     }
-    root.update(newRootComponent);
+    try {
+      root.update(newRootComponent);
+    } catch (_) {
+      // Nothing takes this update up again, so what it removed before it
+      // threw is unmounted now. The update's own error is the one reported.
+      try {
+        owner.finalizeTree();
+      } catch (_) {}
+      rethrow;
+    }
     // Committed only after a successful update: a throwing update must not
     // leave the surface metadata describing a message the tree never took.
     _surfaceId = message.surfaceId;
+    _appliedMessage = message;
+    // This reconcile ran outside a flush, so it ends its own work: what the
+    // message removed is unmounted now, not at some later flush.
+    owner.finalizeTree();
   }
 }

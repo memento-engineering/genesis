@@ -14,6 +14,7 @@ register:
   obsoleted-by: null
   updated-by:
     - element-and-build-context-stay-separate-under-their-new-names
+    - element-takes-flutters-inactive-lifecycle
   bead: null
   legacy-id: "ADR-0001"
 ---

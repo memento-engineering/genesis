@@ -90,7 +90,7 @@ void main() {
       final el = owner.mountRoot(_SimpleP()) as StatelessPerceptionElement;
       final child = el.child!;
 
-      el.unmount();
+      owner.unmountRoot();
 
       expect(child.mounted, isFalse);
       expect(el.mounted, isFalse);

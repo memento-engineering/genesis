@@ -15,7 +15,9 @@ register:
     - a36-dialogue-surface-root-type-is-immutable-across-apply-con
     - a38-domain-authoring-rule-a-component-s-build-must-not-key-a
   obsoleted-by: null
-  updated-by: []
+  updated-by:
+    - a-global-key-moves-an-element-and-finds-none
+    - a-kept-handle-is-watched-and-nothing-is-looked-up-at-disposal
   bead: genesis-7ob
 ---
 ## (2026-09-03) — The three tree corruption guards throw in release, not only under assertions · decider: Nico

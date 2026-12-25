@@ -31,11 +31,43 @@ identity carries intent and type-safety:
 - `ObjectKey(value)` — identity equality, to tell apart two objects that are
   equal by `==`.
 
-`Key` is **open** — define your own kinds by extending it. There is
-**deliberately no `GlobalKey`**: cross-tree lookup is refused so the tree stays
-one-way (cross-boundary references pass handles down through the parent, never
-through a global registry). A genuine global-lookup need would be a separate,
-explicit, opt-in mechanism — never the default key.
+- `GlobalKey()`, `GlobalValueKey<T>(value)`, `GlobalObjectKey(value)` — a key
+  that is unique in the whole tree of one `BuildOwner`. A component that
+  carries one and leaves one parent for another in the same flush keeps its
+  `Element`, its `State` and its subtree.
+
+`Key` is **open** — define your own kinds by extending it.
+
+**A global key moves an element; it does not find one.** A key has no member
+that returns the element, the context or the state it names, so the tree stays
+one-way: a value is reached by an inherited lookup, and a cross-boundary
+reference is a handle passed down through the parent. One key names one place:
+a key used at two places at once throws a `StateError`, in release builds too.
+
+## Element lifecycle
+
+An element is mounted once and is then **active**. When its parent drops it,
+it becomes **inactive**: out of the tree, and still mounted. Before the flush
+ends, either another parent takes it by its `GlobalKey` and it is active
+again, or `BuildOwner` unmounts it. So:
+
+- `State.dispose` runs when the flush ends, after the states beneath it.
+  `State.deactivate` runs when the element leaves the tree, and
+  `State.activate` if a `GlobalKey` puts it back.
+- `Element.mounted` (and `BuildContext.mounted`) stays true while the element
+  is inactive; `Element.active` says whether it is in the tree. An inactive
+  element's `BuildContext` throws on every member but `mounted`.
+- A reconcile made outside a flush (a direct `Element.update`) drops elements
+  too; `BuildOwner.finalizeTree()` unmounts them without waiting for the next
+  flush.
+- An element that owns children drops one with `deactivateChild`, overrides
+  `forgetChild`, and does not unmount its children in `unmount`.
+
+**A handle that is kept is watched.** A `State` that keeps something it found
+through its context takes it with `watch` in `didChangeDependencies`, replaces
+what it stored when that runs again, and calls the stored handle from
+`dispose`. `read` is for a call made now. An element that has left the tree
+looks nothing up: a lookup from `dispose` throws a `StateError`.
 
 ## Composition layer (experimental)
 
@@ -63,12 +95,14 @@ before 1.0:
 
 ## Element purity invariant
 
-`Element` stays exactly **identity + keyed reconcile + dirtiness + one abstract
-rebuild hook**. It refuses the accretion that bloated Flutter's `Element` — no
-rendering, gestures, `addPostFrameCallback`-shaped lifecycle callbacks, timers,
-or listeners on the base. Build, state, effects, and scheduling live in
-composition subclasses or domains. (Inherited-value propagation is the one
-sanctioned base exception — a structural tree-query, lazily allocated.)
+`Element` stays exactly **identity + lifecycle + keyed reconcile + dirtiness +
+one abstract rebuild hook**. It refuses the accretion that bloated Flutter's
+`Element` — no rendering, gestures, `addPostFrameCallback`-shaped callbacks,
+timers, or listeners on the base. Build, state, effects, and scheduling live
+in composition subclasses or domains. The base carries two sanctioned
+exceptions: inherited-value propagation (a structural tree-query, lazily
+allocated) and the lifecycle above (`deactivate`, `activate`,
+`deactivateChild`, `forgetChild`), without which an element cannot move.
 
 ## The artifact layer — deliberately not shipped
 

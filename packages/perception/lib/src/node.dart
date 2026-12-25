@@ -59,9 +59,27 @@ class NodeElement extends PerceptionElement {
     }
   }
 
+  /// The owner has already unmounted the children. The list is emptied so
+  /// that a reference kept to this element reports none, not the last tree
+  /// it held.
   @override
   void unmount() {
-    _children = updateChildren(_children, const []);
+    _children = const [];
     super.unmount();
+  }
+
+  /// Drops the reference to [child], which another parent is taking by its
+  /// [GlobalKey], or which a reconcile dropped before it threw. The tree
+  /// unmounts whatever is still a child of this element when this element is
+  /// unmounted, so nothing is torn down here.
+  @override
+  void forgetChild(Element child) {
+    if (_children.contains(child)) {
+      _children = [
+        for (final held in _children)
+          if (!identical(held, child)) held,
+      ];
+    }
+    super.forgetChild(child);
   }
 }

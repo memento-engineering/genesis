@@ -13,7 +13,8 @@ register:
   updates:
     - a31-branch-purity-invariant-lazy-dependent-set-decider-nico
   obsoleted-by: null
-  updated-by: []
+  updated-by:
+    - a-kept-handle-is-watched-and-nothing-is-looked-up-at-disposal
   bead: genesis-xwi
 ---
 ## (2026-09-10) — The lifecycle phase guard is public tree API · decider: Governor

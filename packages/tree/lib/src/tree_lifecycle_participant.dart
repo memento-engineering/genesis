@@ -65,6 +65,7 @@ mixin TreeLifecycleParticipant {
     TreeDependencyScope scope,
   ) {}
 
-  /// Runs when an owning lifecycle driver leaves the tree.
+  /// Runs when an owning lifecycle driver is unmounted: at the end of the
+  /// flush that dropped it, unless a `GlobalKey` took it to another place.
   void dispose() {}
 }

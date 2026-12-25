@@ -121,8 +121,8 @@ class InheritedElement<T> extends InheritedElementBase {
   void update(Component newComponent) {
     assert(
       Component.canUpdate(component, newComponent),
-      'update() called with a Component that fails canUpdate; '
-      'use unmount() + mount() for type/key changes.',
+      'update() called with a Component that fails canUpdate; a change of '
+      'type or key takes a new element.',
     );
     final old = _typed;
     // Flutter ProxyElement order: notify dependents BEFORE the base update

@@ -64,10 +64,12 @@ class StateCell<T> {
   T get value => _value;
 
   /// Sets the value and marks the owning element for rebuild. Always schedules
-  /// a rebuild (no equality gate), matching `State.setState`. A no-op once the
-  /// element has unmounted (`markNeedsRebuild` guards on `mounted` — the same
-  /// post-unmount silence as `setState`, deliberately *not* the context
-  /// handle's throw, since a late async callback should not crash).
+  /// a rebuild (no equality gate), matching `State.setState`. The value is
+  /// stored and nothing is scheduled once the element has unmounted — the
+  /// same post-unmount silence as `setState`, deliberately *not* the context
+  /// handle's throw, since a late async callback should not crash. While the
+  /// element is inactive the mark is kept, and it builds with the new value
+  /// if another parent takes it by a `GlobalKey`.
   set value(T next) {
     assert(
       !_element._debugInBuild,
@@ -131,11 +133,15 @@ class HookElement extends BuildableElement {
       _debugInBuild = true;
       return true;
     }());
-    final child = (component as HookComponent).build(_hookContext);
-    assert(() {
-      _debugInBuild = false;
-      return true;
-    }());
+    final Component child;
+    try {
+      child = (component as HookComponent).build(_hookContext);
+    } finally {
+      assert(() {
+        _debugInBuild = false;
+        return true;
+      }());
+    }
     // Under-count (fewer hooks than registered) would silently misbind slots
     // on the next build, so it throws always — over-count and type drift
     // already throw in _slotAt.
@@ -153,6 +159,14 @@ class HookElement extends BuildableElement {
   @override
   void performRebuild() {
     super.performRebuild(); // build() fills _pendingEffects; child reconciles.
+    _scheduleEffects();
+  }
+
+  @override
+  void activate() {
+    super.activate();
+    // Effects that were waiting when the element was dropped run now that it
+    // is back in the tree.
     _scheduleEffects();
   }
 
@@ -290,19 +304,46 @@ class HookElement extends BuildableElement {
     scheduleMicrotask(() {
       // Skip if unmounted before the microtask drained (teardown already ran).
       if (!mounted) return;
+      if (!active) {
+        // Dropped, and not yet unmounted or taken back. An effect does not
+        // run on an element that is out of the tree: keep it for [activate].
+        _pendingEffects = [...pending, ...?_pendingEffects];
+        return;
+      }
+      // A cleanup or an effect is user code and may take this element out
+      // of the tree. Once it is unmounted, its teardown has run and nothing
+      // more runs here; while it is only dropped, what has not run waits for
+      // [activate].
+      bool stopped() {
+        if (!mounted) return true;
+        if (active) return false;
+        _pendingEffects = [...pending, ...?_pendingEffects];
+        return true;
+      }
+
       // Two-phase (React order): run ALL previous cleanups, then ALL effects,
       // so a cleanup that releases a resource runs before any effect that
       // re-acquires it.
       for (final hook in pending) {
         if (hook.pendingEffect == null) continue;
-        hook.cleanup?.call();
+        if (stopped()) return;
+        final cleanup = hook.cleanup;
         hook.cleanup = null;
+        cleanup?.call();
       }
       for (final hook in pending) {
         final effect = hook.pendingEffect;
         if (effect == null) continue;
+        if (stopped()) return;
         hook.pendingEffect = null;
-        hook.cleanup = effect();
+        final cleanup = effect();
+        if (mounted) {
+          hook.cleanup = cleanup;
+        } else {
+          // The effect unmounted its own element: the teardown that would
+          // have run this cleanup is over.
+          cleanup?.call();
+        }
       }
     });
   }

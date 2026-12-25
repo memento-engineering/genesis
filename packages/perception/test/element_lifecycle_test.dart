@@ -68,7 +68,7 @@ void main() {
       final owner = PerceptionOwner();
       addTearDown(owner.dispose);
       final el = owner.mountRoot(_P()) as _E;
-      el.unmount();
+      owner.unmountRoot();
       expect(el.mounted, isFalse);
       expect(el.calls, equals(['mount', 'unmount']));
     });
@@ -140,6 +140,7 @@ void main() {
     test('null perception: unmounts child and returns null', () {
       final child = _E(_P())..mount(root, 0);
       expect(root.updateChild(child, null, 0), isNull);
+      testOwner.finalizeTree();
       expect(child.mounted, isFalse);
       expect(child.calls, containsAllInOrder(['mount', 'unmount']));
     });
@@ -165,6 +166,7 @@ void main() {
     test('canUpdate=false (key mismatch): unmounts old, mounts new', () {
       final child = _P(key: ValueKey('x')).createElement()..mount(root, 0);
       final result = root.updateChild(child, _P(key: ValueKey('y')), 0);
+      testOwner.finalizeTree();
       expect(result, isNot(same(child)));
       expect(child.mounted, isFalse);
       expect(result!.mounted, isTrue);
@@ -215,6 +217,7 @@ void main() {
         _P(key: ValueKey('k-a')),
         _P(key: ValueKey('k-c')),
       ]);
+      testOwner.finalizeTree();
 
       expect(result[0], same(els[0]));
       expect(result[1], isNot(same(els[1])));
@@ -228,6 +231,7 @@ void main() {
         _P(key: ValueKey('k-b')),
       ]);
       final result = root.updateChildren(els, [_P(key: ValueKey('k-a'))]);
+      testOwner.finalizeTree();
 
       expect(result.length, equals(1));
       expect(result[0], same(els[0]));

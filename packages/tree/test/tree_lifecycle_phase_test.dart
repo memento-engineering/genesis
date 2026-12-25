@@ -282,19 +282,21 @@ void main() {
       });
     }
 
-    test('an element that is not the one being disposed cannot look up '
-        'either', () {
-      // The lookup is made through another, still active, element's own
-      // lookup method while a State.dispose runs under the same owner.
+    test('an element that is still in the tree can read while another '
+        'State is disposed', () {
+      // A dispose that stops a service may be heard, synchronously, by a
+      // listener in a State that is still in the tree. That one reads as it
+      // always could.
       final owner = BuildOwner();
       late Element sibling;
+      int? seen;
       final root =
           owner.mountRoot(
                 InheritedComponent<int>(
                   value: 7,
                   child: _Pair(
                     _LookupAtDispose(
-                      (_) => sibling.getInheritedValueOfExactType<int>(),
+                      (_) => seen = sibling.getInheritedValueOfExactType<int>(),
                     ),
                   ),
                 ),
@@ -304,7 +306,63 @@ void main() {
       sibling = pair.children[1];
 
       pair.update(_Pair(null));
+      owner.finalizeTree();
+      expect(seen, 7);
+      owner.dispose();
+    });
+
+    test('an element that is still in the tree cannot register a dependency '
+        'while another State is disposed', () {
+      final owner = BuildOwner();
+      late BuildContext sibling;
+      final root =
+          owner.mountRoot(
+                InheritedComponent<int>(
+                  value: 7,
+                  child: _Pair(
+                    _LookupAtDispose(
+                      (_) => sibling.dependOnInheritedValueOfExactType<int>(),
+                    ),
+                    second: _CaptureContext((context) => sibling = context),
+                  ),
+                ),
+              )
+              as InheritedElement<int>;
+      final pair = root.childElement as MultiChildElement;
+
+      pair.update(
+        _Pair(null, second: _CaptureContext((context) => sibling = context)),
+      );
       expect(owner.finalizeTree, throwsStateError);
+      owner.dispose();
+    });
+
+    test('a raw lookup on an inactive element throws, outside a dispose '
+        'too', () {
+      final owner = BuildOwner();
+      final root =
+          owner.mountRoot(
+                InheritedComponent<int>(
+                  value: 7,
+                  child: _Pair(const _PhaseRecordingComponent()),
+                ),
+              )
+              as InheritedElement<int>;
+      final pair = root.childElement as MultiChildElement;
+      final dropped = pair.children.first;
+
+      pair.update(_Pair(null));
+      expect(dropped.mounted, isTrue);
+      expect(
+        () => dropped.getInheritedValueOfExactType<int>(),
+        throwsA(
+          isA<StateError>().having(
+            (error) => error.message,
+            'message',
+            contains('inactive'),
+          ),
+        ),
+      );
       owner.dispose();
     });
   });
@@ -327,11 +385,27 @@ final class _LookupAtDisposeState extends State<_LookupAtDispose> {
 }
 
 final class _Pair extends MultiChildComponent {
-  _Pair(Component? first)
+  _Pair(Component? first, {Component? second})
     : super(
         children: [
           ?first,
-          const _PhaseRecordingComponent(key: ValueKey('kept')),
+          second ?? const _PhaseRecordingComponent(key: ValueKey('kept')),
         ],
       );
+}
+
+final class _CaptureContext extends StatefulComponent {
+  const _CaptureContext(this.onContext) : super(key: const ValueKey('kept'));
+  final void Function(BuildContext context) onContext;
+
+  @override
+  State<_CaptureContext> createState() => _CaptureContextState();
+}
+
+final class _CaptureContextState extends State<_CaptureContext> {
+  @override
+  Component build(BuildContext context) {
+    component.onContext(context);
+    return const _PhaseRecordingComponent();
+  }
 }

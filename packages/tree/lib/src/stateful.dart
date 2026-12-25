@@ -169,8 +169,12 @@ class StatefulElement extends BuildableElement {
 
   @override
   void deactivate() {
-    _state.deactivate();
-    super.deactivate();
+    // The element leaves the tree even when the state's deactivate throws.
+    try {
+      _state.deactivate();
+    } finally {
+      super.deactivate();
+    }
   }
 
   @override

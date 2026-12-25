@@ -626,11 +626,7 @@ void main() {
       final events = <String>[];
       late _HostState host;
       final owner = BuildOwner();
-      // Deliberately NO owner.dispose teardown: a failed mid-flush reconcile
-      // leaves the host's child slot pointing at the element it already
-      // unmounted (the assignment was skipped), so a root unmount cascade
-      // would trip the substrate's double-unmount assert. The exactly-once
-      // claim is carried by the events list instead.
+      addTearDown(owner.dispose);
 
       owner.mountRoot(
         _Host(onCreate: (state) => host = state, describe: () => const _Leaf()),
@@ -650,6 +646,12 @@ void main() {
         ),
       );
       expect(owner.flush, throwsA(isA<_Boom>()));
+      // The tree let go of what the failed mount had attached. Like anything
+      // a flush drops, it is unmounted when a flush next ends.
+      expect(events, ['create']);
+      owner.flush();
+      expect(events, ['create', 'dispose']);
+      owner.unmountRoot();
       expect(events, ['create', 'dispose']);
     });
 

@@ -121,8 +121,9 @@ abstract class _ProviderComponentBase<R extends Object>
 /// **Lifecycle.** A create-provider runs [ProviderCreate] exactly once per
 /// mount, in `initState`; the tree owns the created value and disposes it at
 /// unmount through [ProviderDispose] — AFTER the subtree is fully down, so
-/// teardown reads see a live value and a [Nest] chain disposes
-/// inner-before-outer. A [Provider.value] provider ADOPTS an
+/// a handle that a descendant `State` kept is still live in its `dispose`,
+/// and a [Nest] chain disposes inner-before-outer. A [Provider.value]
+/// provider ADOPTS an
 /// instance held by another owner and never disposes it (`docs/STYLE.md` rule
 /// 2). The build is pure: it projects the value over the child as an
 /// [InheritedComponent] and does nothing else (`docs/STYLE.md` rule 1).
@@ -144,9 +145,10 @@ abstract class _ProviderComponentBase<R extends Object>
 /// nullable when asked: `watch<T>()` throws [StateError] when no provider of
 /// `T` is in scope, `watch<T?>()` returns null, which is how a caller declares
 /// absence a designed posture (`docs/STYLE.md` rules 3-4).
-/// Mount and unmount are announced to the enclosing [ProviderScope] so
-/// availability notification is bidirectional; delivery is deferred past the
-/// announcing flush pass (see [ProviderScope] for the scheduling contract).
+/// Its arrival in the tree and its unmount are announced to the enclosing
+/// [ProviderScope] so availability notification is bidirectional; delivery
+/// is deferred past the announcing flush pass (see [ProviderScope] for the
+/// scheduling contract).
 final class Provider<T extends Object> extends _ProviderComponentBase<T> {
   /// A provider whose value the TREE creates and owns: [create] runs once per
   /// mount and [dispose] (if any) runs at unmount with the created value.
@@ -231,8 +233,11 @@ abstract class _ProxyProviderBase<R extends Object>
 /// input of [ProxyProvider2] through [ProxyProvider6].
 /// The optional [create] runs once at mount and seeds the first update's
 /// `previous`; without it, the first update receives null. Every distinct
-/// created or updated [R] is tree-owned and disposed when replaced or after
-/// descendant teardown. There is deliberately no `.value` form: adoption
+/// created or updated [R] is tree-owned and disposed after it is replaced or
+/// after descendant teardown. A replaced value is disposed when the flush
+/// that replaced it ends, after the states that flush dropped: a descendant
+/// that kept the old value can still call it from `didChangeDependencies`
+/// and from `dispose`. There is deliberately no `.value` form: adoption
 /// remains [Provider.value].
 final class ProxyProvider<T, R extends Object> extends _ProxyProviderBase<R> {
   /// Creates a one-input proxy provider.
@@ -463,12 +468,12 @@ final class ProxyProvider6<T1, T2, T3, T4, T5, T6, R extends Object>
 ///
 /// [ProviderBuildContext.watch] resolves through the normal inherited ancestor
 /// walk (nearest provider shadows); on a MISS it registers the calling element
-/// here, keyed by the missed type. A [Provider] announces its mount and
-/// unmount to this scope, and the scope notifies the affected dependents
+/// here, keyed by the missed type. A [Provider] announces its arrival and
+/// its unmount to this scope, and the scope notifies the affected dependents
 /// (`dependencyChanged` through the owner's rebuild scheduling — never
 /// re-entering a build).
 ///
-/// **Scheduling.** A provider mounts and unmounts MID-FLUSH (inside some
+/// **Scheduling.** A provider mounts and leaves MID-FLUSH (inside some
 /// ancestor's rebuild), and the substrate forbids re-dirtying a element that
 /// was already built in the in-progress flush pass
 /// (`BuildOwner.scheduleRebuildFor`). Notification is therefore DEFERRED: the
@@ -477,18 +482,20 @@ final class ProxyProvider6<T1, T2, T3, T4, T5, T6, R extends Object>
 /// ride the owner's next flush (the kernel schedules one off the
 /// `onNeedsFlush` edge; tests pump the microtask queue and flush again).
 ///
-/// **What each direction observably does on THIS substrate.** genesis_tree
-/// has no reparenting, so a live dependent of a provider is always a
-/// DESCENDANT of it and unmounts with it. Consequently: the mount-side drain
-/// of pending dependents is the load-bearing direction (a parked watcher
-/// rebuilds and re-resolves — still null when the new provider is not its
-/// ancestor, the value when a remount placed it under one); the unmount-side
-/// ping is contract-mandated bidirectional notification whose recipients are,
-/// today, always torn down with the provider before delivery — a surviving
-/// dependent (should reparenting ever exist) would rebuild, observe the null
-/// posture, and re-register pending through its own watch miss. Value
-/// transitions across a provider boundary otherwise ride unmount + remount of
-/// the dependent subtree by ordinary substrate reconcile rules.
+/// **What each direction observably does.** A live dependent of a provider
+/// is always a DESCENDANT of it, so it leaves the tree with it. The
+/// arrival-side drain of pending dependents is the load-bearing direction: a
+/// parked watcher rebuilds and re-resolves — still null when the new
+/// provider is not its ancestor, the value when it is. A provider that a
+/// `GlobalKey` moves announces its arrival at the new place.
+///
+/// The unmount-side ping is sent when the provider is unmounted, to the
+/// dependents it had when it left the tree that are not back in it. Those
+/// have been unmounted too, so delivery skips them: the direction is kept
+/// for the contract and reaches nobody. A dependent that a `GlobalKey` took
+/// to another place needs no ping, because the tree itself re-resolves it
+/// there: its `didChangeDependencies` runs once for the move, and a watch
+/// that now misses parks again.
 final class ProviderScope extends SingleChildStatefulComponent {
   /// Creates the registry over [child] (null when placed in a [Nest]).
   const ProviderScope({super.child, super.key});
@@ -532,7 +539,8 @@ extension ProviderBuildContext on BuildContext {
       // `watch<X?>()` share one bucket. The registration rides the
       // substrate's own addDependent path (see _RegistryElement): the
       // registry element never notifies (its value is scope-lifetime stable),
-      // and the dependency edge auto-releases when this element unmounts.
+      // and the dependency edge auto-releases when this element leaves the
+      // tree.
       final registry = getInheritedValueOfExactType<AvailabilityRegistry?>();
       // Debug guard, release behavior unchanged: a scope-less miss is almost
       // always a composition mistake — the registration cannot park
@@ -592,13 +600,28 @@ final class _ProviderValueOwner<R extends Object> {
   final ProviderDispose<R>? _disposeValue;
   R? _value;
 
+  /// The inherited element that projects [value] now. A proxy that loses its
+  /// inputs and finds them again builds a second one over this same owner
+  /// while the first may still be waiting to be unmounted; only the current
+  /// one disposes.
+  Object? _projection;
+
   R? get value => _value;
 
-  void _replace(R value) {
+  /// Installs [value]. A distinct previous value is disposed through
+  /// [after], which runs the disposal once the flush has unmounted what it
+  /// dropped; with no [after] it is disposed at once.
+  void _replace(R value, {void Function(VoidCallback work)? after}) {
     final previous = _value;
     if (identical(previous, value)) return;
     _value = value;
-    if (previous != null) _disposeValue?.call(previous);
+    final dispose = _disposeValue;
+    if (previous == null || dispose == null) return;
+    if (after == null) {
+      dispose(previous);
+    } else {
+      after(() => dispose(previous));
+    }
   }
 
   void _dispose() {
@@ -616,6 +639,9 @@ abstract class _ProviderStateBase<
     extends SingleChildState<S> {
   _ProviderValueOwner<R>? _owner;
 
+  /// The tree's owner, set by [_ProviderElement] before every build.
+  BuildOwner? _treeOwner;
+
   @override
   void initState() {
     if (!component._treeOwnsValues) return;
@@ -628,14 +654,11 @@ abstract class _ProviderStateBase<
   /// still missing at least one dependency.
   R? valueForBuild(BuildContext context);
 
-  /// The failed-mount unwind (see [_ProviderElement]). The same owner later
-  /// carried by [_ProviderInherited] makes this single-shot.
-  void _disposeOwnedForFailedMount() => _owner?._dispose();
-
-  /// Final-disposal fallback for a proxy whose dependencies never resolved,
-  /// so it never built the [_ProviderInherited] that normally disposes after
-  /// descendant teardown. For every projected value this is a no-op because
-  /// that inherited element has already cleared the same stable owner.
+  /// Final-disposal fallback for a value that no [_ProviderInherited]
+  /// projects when the provider unmounts: a proxy whose dependencies never
+  /// resolved, or lost them again, and a provider whose first build threw.
+  /// For a projected value this is a no-op, because that inherited element
+  /// has already cleared the same stable owner.
   void _disposeOwnedAfterSubtree() => _owner?._dispose();
 
   @override
@@ -683,61 +706,30 @@ final class _ProxyProviderState<R extends Object>
     final owner = _owner!;
     final value = component._derive(context, owner.value);
     if (value == null) return null;
-    owner._replace(value);
+    // A state this flush drops kept the previous value and calls it from its
+    // dispose, which runs when the flush ends: dispose the value after that.
+    owner._replace(value, after: _treeOwner?.runAfterFinalize);
     return owner.value;
   }
 }
 
-/// The provider's element: a [SingleChildStatefulElement] that additionally
-/// carries the FAILED-MOUNT unwind.
+/// The provider's element: a [SingleChildStatefulElement] that hands the
+/// tree's owner to its state and disposes a value that was never projected.
 ///
-/// **Substrate unwind semantics** (genesis_tree, investigated at 0.2.0): when
-/// a mount throws mid-reconcile, `updateChild` propagates the error BEFORE the
-/// caller's child-slot assignment, at every level of the failing spine. Every
-/// element mounted within the failed reconcile call is left orphaned — still
-/// `mounted == true` and unreachable from the root. No reconcile ever calls its
-/// `unmount()`; [BuildOwner.mountRoot]'s unwind reaches it only when the
-/// failure happened under a root mount. For providers that means the disposal
-/// site ([_ProviderInheritedElement.unmount]) may be unreachable: an owned
-/// value created before the failure would be STRANDED, never disposed.
-///
-/// The unwind therefore rides the exception's own propagation: the mount-time
-/// [performRebuild] frame of a provider encloses its `create` call AND the
-/// mount of its entire subtree, so catching there and disposing the owned
-/// value covers (a) the failing provider itself (its `create` threw — nothing
-/// created, nothing to do), (b) every earlier link of the same [Nest] chain
-/// (chain links nest, so each earlier "sibling" is a structural ancestor of
-/// the failure — they dispose innermost-first, reverse creation order, the old
-/// ProviderScope contract), and (c) any provider ancestor elsewhere up the
-/// spine. The error then rethrows unchanged.
-///
-/// Known extent: a provider subtree that fully mounted under a NON-provider
-/// multi-child container before a LATER sibling of that container failed is
-/// orphaned by an assignment skipped ABOVE any provider frame; no provider
-/// code is on that stack, so its disposal is out of this seam's reach. During
-/// a root mount, [BuildOwner.mountRoot]'s unwind tears that subtree down and
-/// its value disposes through the normal unmount path. During a rebuild inside
-/// a flush it stays out of reach. The multi-provider composition surface is
-/// [Nest] (which nests, and is fully covered), so that shape has no production
-/// author today.
+/// A provider needs no unwind of its own for a mount that fails beneath it.
+/// The tree lets go of every element whose mount threw, with what it had
+/// mounted, and unmounts them when the flush ends (at once under
+/// [BuildOwner.mountRoot]). The owned value is then disposed where it always
+/// is: by the projecting element's unmount, after the states beneath it, or
+/// by this element's unmount when nothing was projected. Across a [Nest]
+/// chain that is still inner-before-outer.
 final class _ProviderElement extends SingleChildStatefulElement {
   _ProviderElement(_ProviderComponentBase<Object> super.component);
 
-  /// True until the first (mount-pass) build completes or fails. Rebuilds of
-  /// an ATTACHED provider must not run the unwind: a failure there leaves the
-  /// element attached, its value live, and its normal unmount disposal intact.
-  bool _mountBuild = true;
-
   @override
   void performRebuild() {
-    if (!_mountBuild) return super.performRebuild();
-    _mountBuild = false;
-    try {
-      super.performRebuild();
-    } catch (error, stackTrace) {
-      (state as _ProviderStateBase)._disposeOwnedForFailedMount();
-      Error.throwWithStackTrace(error, stackTrace);
-    }
+    (state as _ProviderStateBase)._treeOwner = owner;
+    super.performRebuild();
   }
 
   @override
@@ -748,7 +740,8 @@ final class _ProviderElement extends SingleChildStatefulElement {
 }
 
 /// The provider's projection over its child: a plain [InheritedComponent] whose
-/// element additionally announces mount/unmount to the availability registry.
+/// element additionally announces its arrival and its unmount to the
+/// availability registry.
 ///
 /// [T] is always the nullable spelling of the provided type (`X?` for a
 /// `Provider<X>`); the value itself is never null.
@@ -770,9 +763,13 @@ final class _ProviderInherited<T> extends InheritedComponent<T> {
 final class _ProviderInheritedElement<T> extends InheritedElement<T> {
   _ProviderInheritedElement(_ProviderInherited<T> super.component);
 
-  /// The registry captured at mount — the unmount announcement must not
-  /// re-walk a tree that is already coming down.
+  /// The registry captured at mount and at each activation — the unmount
+  /// announcement must not re-walk a tree that is already coming down.
   AvailabilityRegistry? _registry;
+
+  /// The dependents this element had when it left the tree. Kept until it is
+  /// unmounted, which announces them, or put back, which forgets them.
+  List<Element>? _departed;
 
   /// Live dependents, mirrored through the addDependent/removeDependent
   /// chokepoints (the base class set is a test-only surface).
@@ -797,6 +794,7 @@ final class _ProviderInheritedElement<T> extends InheritedElement<T> {
     // super.mount reconciles the child subtree first: descendants that watch
     // this type register live against THIS element (it is mounted before they
     // build); only then are the scope's parked dependents notified.
+    (component as _ProviderInherited<T>).owner?._projection = this;
     super.mount(parent, slot);
     final registry = _registry =
         getInheritedValueOfExactType<AvailabilityRegistry?>();
@@ -805,22 +803,19 @@ final class _ProviderInheritedElement<T> extends InheritedElement<T> {
 
   @override
   void deactivate() {
-    // Announce as this provider leaves the tree, BEFORE its subtree is
-    // deactivated: the live dependents are still registered. Delivery is
-    // deferred (see AvailabilityRegistry). Every live dependent is beneath
-    // this element and leaves the tree with it, so by the time the
-    // notification microtask runs each one is either unmounted, and skipped
-    // by its own `mounted` guard, or active again at the place a GlobalKey
-    // took this subtree to, where it rebuilds and files its interests anew.
-    _registry?.providerUnmounted(T, List.of(_live));
-    _registry = null;
-    _live.clear();
+    // Collected BEFORE the subtree is deactivated, while the live dependents
+    // are still registered: each one releases its dependency as it leaves
+    // the tree. Nothing is announced yet. A GlobalKey may take this element,
+    // or a dependent, to another place before the flush ends, and the tree
+    // re-resolves what it moves.
+    _departed = List.of(_live);
     super.deactivate();
   }
 
   @override
   void activate() {
     super.activate();
+    _departed = null;
     // Taken by a GlobalKey, with the subtree: the scope above the new place
     // may be another one.
     final registry = _registry =
@@ -831,14 +826,29 @@ final class _ProviderInheritedElement<T> extends InheritedElement<T> {
   @override
   void unmount() {
     final owner = (component as _ProviderInherited<T>).owner;
+    final departed = _departed;
+    _departed = null;
+    if (departed != null) {
+      // A dependent that is back in the tree was re-resolved when it was
+      // activated, and is not told twice.
+      _registry?.providerUnmounted(T, [
+        for (final dependent in departed)
+          if (!dependent.active) dependent,
+      ]);
+    }
+    _registry = null;
     super.unmount();
     // Dispose an OWNED value only now, with the subtree fully down: a
     // descendant state that kept a handle to it could still call it from its
     // own dispose, and across a Nest chain this element's subtree contained
     // every inner provider — disposal therefore runs inner-before-outer,
     // reverse creation order (an inner value built from an outer one goes
-    // down before its dependency).
-    owner?._dispose();
+    // down before its dependency). An element that the provider replaced
+    // with another projection of the same owner leaves the value alone.
+    if (owner != null && identical(owner._projection, this)) {
+      owner._projection = null;
+      owner._dispose();
+    }
   }
 }
 
@@ -870,8 +880,8 @@ final class _RegistryComponent
 /// The registry's element: the substrate's addDependent path doubles as the
 /// pending-registration chokepoint. A watcher that misses depends on THIS
 /// element (see [ProviderBuildContext.watch]); the interception below files it
-/// under the missed type, and the substrate's unmount bookkeeping calls
-/// [removeDependent], auto-releasing the parked registration.
+/// under the missed type, and the substrate calls [removeDependent] when the
+/// watcher leaves the tree, auto-releasing the parked registration.
 final class _RegistryElement extends InheritedElement<AvailabilityRegistry?> {
   _RegistryElement(_RegistryComponent super.component);
 
@@ -895,12 +905,11 @@ final class _RegistryElement extends InheritedElement<AvailabilityRegistry?> {
 /// The pending-dependents-by-type map ([ProviderScope]'s only possession).
 ///
 /// Public ONLY as a test seam (`@visibleForTesting`): the unmount-side
-/// notification has no observable end-to-end effect on this no-reparent
-/// substrate (every live dependent of an unmounting provider is a descendant
-/// and unmounts with it), so its receive-side contract behavior is pinned by
-/// direct unit tests against this class, and the provider element's transmit
-/// side through [debugNotifying]. Production code composes [ProviderScope]
-/// and never names the registry.
+/// notification has no observable end-to-end effect (every dependent it is
+/// sent for has been unmounted with the provider), so its receive-side
+/// contract behavior is pinned by direct unit tests against this class, and
+/// the provider element's transmit side through [debugNotifying]. Production
+/// code composes [ProviderScope] and never names the registry.
 ///
 /// **Release semantics.** A parked registration (per element, per type,
 /// idempotent) is released by exactly three events:
@@ -913,9 +922,10 @@ final class _RegistryElement extends InheritedElement<AvailabilityRegistry?> {
 ///    rebuild the ping triggers re-files the element's CURRENT interests, so a
 ///    type the element stopped watching does not linger past its next
 ///    notification.
-/// 3. **Unmount** — the substrate's own dependency release
+/// 3. **Leaving the tree** — the substrate's own dependency release
 ///    ([_RegistryElement.removeDependent], riding the registry-element edge the
-///    watch miss registered) drops the element from every bucket.
+///    watch miss registered) drops the element from every bucket when it is
+///    deactivated. One that a `GlobalKey` puts back rebuilds and files again.
 ///
 /// A mounted element that rebuilds WITHOUT issuing any watch keeps its prior
 /// registrations until the next of these events — there is no substrate hook
@@ -1017,13 +1027,13 @@ final class AvailabilityRegistry {
     _notifyDeferred(waiting);
   }
 
-  /// A [Provider] of [type] unmounted: its live [dependents] are notified
+  /// A [Provider] of [type] unmounted: its [dependents] are notified
   /// (deferred, like the mount side). They are deliberately NOT re-parked
-  /// here: a dependent that unmounts with the provider's subtree — on this
-  /// no-reparent substrate, all of them — must not be retained by the
-  /// registry, and a surviving one re-registers pending through its own
-  /// rebuild's watch miss, which rides the [_RegistryElement] dependency path
-  /// that IS released on unmount.
+  /// here: a dependent that unmounted with the provider's subtree must not be
+  /// retained by the registry, and a surviving one re-registers pending
+  /// through its own rebuild's watch miss, which rides the
+  /// [_RegistryElement] dependency path that IS released when it leaves the
+  /// tree.
   void providerUnmounted(Type type, Iterable<Element> dependents) {
     _notifyDeferred(dependents);
   }
@@ -1042,9 +1052,8 @@ final class AvailabilityRegistry {
   /// The elements queued for the next delivery microtask — a read-only test
   /// probe. Pins the TRANSMIT side of the unmount announcement end-to-end:
   /// the provider element's mirrored live-dependent set has no other
-  /// observable outlet on this no-reparent substrate (every recipient is
-  /// down before delivery), so tests read the queue between the announcing
-  /// flush and the delivery microtask.
+  /// observable outlet (every recipient is down before delivery), so tests
+  /// read the queue between the announcing flush and the delivery microtask.
   @visibleForTesting
   Set<Element> get debugNotifying => Set.unmodifiable(_notifying);
 }

@@ -72,9 +72,16 @@ final class ConsentRouter {
   /// Reconciles [message] onto the mounted tree by key and records the new
   /// emission (union into the ever-seen set; replace the current id → type
   /// map). Forwards to [DialogueSurface.apply].
+  ///
+  /// The emission is recorded whenever the tree took [message], also when
+  /// [DialogueSurface.apply] then throws from a disposal: routing follows
+  /// the tree that is mounted.
   void apply(UpdateComponents message) {
-    surface.apply(message);
-    _record(message);
+    try {
+      surface.apply(message);
+    } finally {
+      if (identical(surface.appliedMessage, message)) _record(message);
+    }
   }
 
   /// The mounted root element, or null before [mount].

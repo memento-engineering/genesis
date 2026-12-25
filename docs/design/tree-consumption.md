@@ -20,13 +20,17 @@ must repeat the read and replace the cached value. Use
 later changes must not rebuild the reader. Never initialize a reactive cache
 once and leave it detached from its source.
 
-**Enforcement:** Code-enforced — debug-mode asserts at
-`packages/tree/lib/src/stateful.dart:100-122` directly guard this
-cache-and-track rule. They reject dependency-watching reads during `initState`
-and `dispose`, direct one-shot reads to `getInheritedValueOfExactType()`, and
-direct cache-and-track reads to `didChangeDependencies()`. The same range shows
-`dependencyChanged()` marking the lifecycle callback and rebuild for another
-pass.
+**Enforcement:** Code-enforced — the lifecycle phase guard
+(`packages/tree/lib/src/tree_lifecycle_phase.dart`, called from
+`StatefulElement.dependOnInheritedValueOfExactType` in
+`packages/tree/lib/src/stateful.dart`) directly guards this cache-and-track
+rule. A dependency-watching read during `initState` fails a debug-mode assert;
+one during `dispose` throws a `StateError` in every build mode. The messages
+direct one-shot reads to `getInheritedValueOfExactType()` and cache-and-track
+reads to `didChangeDependencies()`. A state that is being disposed looks
+nothing up at all, because its element has left the tree: it calls the handle
+it kept. `StatefulElement.dependencyChanged()` marks the lifecycle callback
+and the rebuild for another pass.
 
 ## Rule 2 — Never synchronously read reactive state without subscribing
 

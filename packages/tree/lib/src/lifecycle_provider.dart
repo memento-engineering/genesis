@@ -128,29 +128,9 @@ final class _LifecycleProviderElement<T extends TreeLifecycleParticipant>
     (state as _LifecycleProviderState<T>)._guard = () =>
         owner!.lifecyclePhaseGuard;
   }
-
-  bool _mountBuild = true;
-
-  @override
-  void performRebuild() {
-    if (!_mountBuild) {
-      super.performRebuild();
-      return;
-    }
-    _mountBuild = false;
-    try {
-      super.performRebuild();
-    } catch (error, stackTrace) {
-      try {
-        owner!.lifecyclePhaseGuard.runInPhase<void>(
-          TreeLifecyclePhase.dispose,
-          (state as _LifecycleProviderState<T>)._disposeLifecycle,
-        );
-      } finally {
-        Error.throwWithStackTrace(error, stackTrace);
-      }
-    }
-  }
+  // A mount that fails beneath this element needs nothing here: the tree
+  // lets the half-mounted element go and unmounts it children first, so the
+  // participant is disposed once, after the states beneath it.
 }
 
 final class _TreeDependencyScope implements TreeDependencyScope {

@@ -17,18 +17,22 @@ abstract class BuildContext {
   /// safe staleness probe for handles held across async gaps.
   ///
   /// An element that its parent dropped stays mounted until the flush ends,
-  /// and its handle throws on every other member during that interval. Code
-  /// that runs between flushes never sees it.
+  /// and its handle throws on every other member during that interval. A
+  /// tree driven only by flushes has no such element between two of them; a
+  /// reconcile made outside a flush, or a flush that threw, leaves one until
+  /// the next flush.
   bool get mounted;
 
   /// The [Key] of the bound element's `Component` config, or null if unkeyed.
   ///
-  /// Throws [StateError] after the bound element unmounts.
+  /// Throws [StateError] while the bound element is inactive and after it
+  /// unmounts.
   Key? get key;
 
   /// Stable id of the bound element, issued by `BuildOwner.issueId` at mount.
   ///
-  /// Throws [StateError] after the bound element unmounts.
+  /// Throws [StateError] while the bound element is inactive and after it
+  /// unmounts.
   String get elementId;
 
   /// Legacy spelling for [elementId].
@@ -44,7 +48,8 @@ abstract class BuildContext {
   /// value. A non-null [aspect] against a plain `InheritedComponent` provider
   /// throws [ArgumentError].
   ///
-  /// Throws [StateError] after the bound element unmounts.
+  /// Throws [StateError] while the bound element is inactive and after it
+  /// unmounts.
   ///
   /// [T] may be a nullable type. The match stays exact, so `X?` resolves an
   /// `InheritedComponent<X?>` (the spelling the provider layer registers
@@ -65,9 +70,11 @@ abstract class BuildContext {
   /// does not rebuild the bound element. This is the lookup for a call made
   /// now, from `State.initState` or from an effect; use the depend variant
   /// wherever the element must rebuild on change and for any value that is
-  /// kept. Both lookups throw [StateError] from `State.dispose`.
+  /// kept. Both lookups throw [StateError] from the `State.dispose` of the
+  /// bound element, which has left the tree by then.
   ///
-  /// Throws [StateError] after the bound element unmounts.
+  /// Throws [StateError] while the bound element is inactive and after it
+  /// unmounts.
   ///
   /// [T] may be a nullable type. The match stays exact, so `X?` resolves an
   /// `InheritedComponent<X?>` (the spelling the provider layer registers
@@ -81,7 +88,8 @@ abstract class BuildContext {
 
   /// Marks the bound element dirty for the next `BuildOwner.flush`.
   ///
-  /// Throws [StateError] after the bound element unmounts.
+  /// Throws [StateError] while the bound element is inactive and after it
+  /// unmounts.
   void markNeedsRebuild();
 }
 
@@ -111,16 +119,7 @@ class _ElementContext implements BuildContext {
       );
     }
     if (!_element.active) {
-      final owner = _element.owner;
-      if (owner != null) {
-        debugCheckNoLookupAtDisposal(owner, 'BuildContext.$member');
-      }
-      throw StateError(
-        'BuildContext.$member used while its element is inactive: its parent '
-        'dropped it, and it is unmounted when the flush ends unless another '
-        'parent takes it by a GlobalKey. An inactive element has no place in '
-        'the tree to read from or to rebuild.',
-      );
+      throw inactiveElementError(_element, 'BuildContext.$member');
     }
   }
 
