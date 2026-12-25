@@ -39,8 +39,8 @@ under the genesis checkout. Design documents are never landed on main.
 |---|---|---|
 | genesis-l71 | closed | The design session. The owner approved it on 2026-12-24. |
 | genesis-ztf | closed: built on `feature/render-tree`, not yet on main | The spine: the inactive lifecycle, global keys on `BuildOwner`, no lookup from an element that has left the tree. |
-| genesis-5vo | next | `TreeBinding` drives the frame; `genesis_tree` ships the `Render` cluster and a data renderer. |
-| genesis-0pd | after genesis-5vo | `genesis_typesetting` renders through the render tree; `Stage` no longer drives the frame. |
+| genesis-5vo | closed: built on `feature/render-tree`, not yet on main | `TreeBinding` drives the frame; `genesis_tree` ships the `Render` cluster and a data renderer. |
+| genesis-0pd | in progress | `genesis_typesetting` renders through the render tree; `Stage` no longer drives the frame. |
 | genesis-26p | draft | `genesis_perception` renders through the data renderer. Five questions are open for the owner. |
 | genesis-7wr | draft | The branch lands on main as one breaking release. |
 | genesis-oqz | closed, on main | `genesis_tree` depends on `state_notifier` and ships `StateNotifierProvider`. |
@@ -70,6 +70,22 @@ Three more entries record calls made while building the spine:
 - `genesis#build-owner-entry-points-refuse-re-entry-and-announce-once`
 - `genesis#consumers-of-the-tree-follow-the-element-lifecycle`
 
+Three entries record the owner's rulings on the render tree, and a fourth
+the calls made while building it:
+
+- `genesis#the-render-tree-is-a-third-tree-that-only-shows`
+- `genesis#a-binding-drives-the-frame-and-each-renderer-has-its-own-vocabulary`
+- `genesis#the-data-renderer-ships-in-genesis-tree-with-sequence`
+- `genesis#render-tree-and-binding-build-calls-made-without-the-owner`
+
+They amend `genesis#adr-0001-foundations` Decision 3,
+`genesis#a11-layering-tree-owns-structure-composition-artifact-semant`,
+`genesis#a37-one-stage-per-treeowner-multi-component-render-surfaces` and
+`genesis#a22-expression-row-tests-consume-genesis-perception-no-reinv`.
+
+The public contract of what is built is in `packages/tree/README.md` on
+`feature/render-tree`, section "Frames and the render tree".
+
 ## What is settled
 
 - **Lifecycle.** An element is initial, active, inactive or defunct. Reconcile
@@ -93,8 +109,9 @@ Three more entries record calls made while building the spine:
 
 ## What can still change
 
-- The API shapes of `TreeBinding` and the `Render` cluster. genesis-5vo is not
-  built.
+- The API of `TreeBinding`, `rendering.dart` and `data.dart` is built and
+  reviewed, and experimental until typesetting and perception both stand on
+  it. genesis-0pd may still add a member to the base.
 - Everything under genesis-mcx: the provider alignment, the Locator interface
   (hidden until it is designed), and whether `TreeLifecycleParticipant`
   survives. The owner's first thought is to drop it.
