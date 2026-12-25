@@ -3,7 +3,6 @@ import 'package:analyzer/analysis_rule/rule_context.dart';
 import 'package:analyzer/analysis_rule/rule_visitor_registry.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
-import 'package:analyzer/dart/element/element.dart';
 import 'package:analyzer/error/error.dart';
 
 import '../build_context_type.dart';
@@ -73,14 +72,8 @@ final class _SnapshotReadVisitor extends SynchronousBodyVisitor {
 }
 
 bool _isSnapshotRead(MethodInvocation node) {
-  final name = node.methodName.name;
-  final element = node.methodName.element;
-  if (name.startsWith('getInherited')) {
+  if (node.methodName.name.startsWith('getInherited')) {
     return isBuildContextType(node.realTarget?.staticType);
   }
-  if (name == 'read') {
-    return element?.enclosingElement is ExtensionElement &&
-        isDeclaredInPackage(element, 'genesis_tree');
-  }
-  return false;
+  return isProviderRead(node);
 }
