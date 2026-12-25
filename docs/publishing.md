@@ -1,9 +1,10 @@
 # Publishing — house rules
 
-The seven published members ship to pub.dev under the **`memento.engineering`
-verified publisher**. People consume these packages now: every release follows
-this document. (`docs/release-scope.md` records the original 0.1.0 launch and
-the 1.0 boundary; this doc governs the releases in between.)
+Every package under `packages/` ships to pub.dev under the
+**`memento.engineering` verified publisher**. People consume these packages
+now: every release follows this document. (`docs/release-scope.md` records the
+original 0.1.0 launch and the 1.0 boundary; this doc governs the releases in
+between.)
 
 ## When to publish
 
@@ -60,8 +61,11 @@ the 1.0 boundary; this doc governs the releases in between.)
 
 ## Publishing
 
-- **Dependency order:** `tree` → { `perception`, `taxonomy`, `typesetting` }
-  → `dialogue` → `consent`; `tmux` is independent (only `meta`).
+- **Dependency order:** `foundation` → `tree` →
+  { `perception`, `taxonomy`, `typesetting` } → `dialogue` → `consent`.
+  `tmux` and `lint` depend on no sibling and are released at any time.
+  Only `dependencies` entries set this order: a sibling under `dev_dependencies`
+  does not count.
 - After each upload, poll `https://pub.dev/api/packages/<name>` until the new
   version is `latest` **before** publishing a dependent (it lands within a
   minute or two).
@@ -88,6 +92,3 @@ the 1.0 boundary; this doc governs the releases in between.)
 
 - All members live under the `memento.engineering` verified publisher; new
   versions inherit it with no re-transfer.
-- Outstanding: `genesis_tmux` was published outside the publisher and still
-  needs the one-time **Admin → Transfer to Publisher** (see
-  `docs/release-scope.md` item 7).
