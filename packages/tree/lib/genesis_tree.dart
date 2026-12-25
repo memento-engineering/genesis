@@ -23,9 +23,11 @@ export 'src/element.dart'
     hide
         InheritedBranchBase,
         InheritedElementBase,
+        buildFailedAtOrAbove,
         deactivateRecursively,
-        inactiveElementError,
         debugParentOf,
+        inactiveElementError,
+        markDirtyUnscheduled,
         mountOrderOf,
         unmountRecursively;
 export 'src/hook_component.dart';
