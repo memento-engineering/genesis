@@ -40,7 +40,7 @@ under the genesis checkout. Design documents are never landed on main.
 | genesis-l71 | closed | The design session. The owner approved it on 2026-12-24. |
 | genesis-ztf | closed: built on `feature/render-tree`, not yet on main | The spine: the inactive lifecycle, global keys on `BuildOwner`, no lookup from an element that has left the tree. |
 | genesis-5vo | closed: built on `feature/render-tree`, not yet on main | `TreeBinding` drives the frame; `genesis_tree` ships the `Render` cluster and a data renderer. |
-| genesis-0pd | in progress | `genesis_typesetting` renders through the render tree; `Stage` no longer drives the frame. |
+| genesis-0pd | closed: built on `feature/render-tree`, not yet on main | `genesis_typesetting` renders through the render tree; `Stage` no longer drives the frame. |
 | genesis-26p | draft | `genesis_perception` renders through the data renderer. Five questions are open for the owner. |
 | genesis-7wr | draft | The branch lands on main as one breaking release. |
 | genesis-oqz | closed, on main | `genesis_tree` depends on `state_notifier` and ships `StateNotifierProvider`. |
@@ -83,8 +83,22 @@ They amend `genesis#adr-0001-foundations` Decision 3,
 `genesis#a37-one-stage-per-treeowner-multi-component-render-surfaces` and
 `genesis#a22-expression-row-tests-consume-genesis-perception-no-reinv`.
 
+Two entries record the typesetting split, the first the design the owner
+approved and the second the calls made while building it:
+
+- `genesis#typesetting-is-a-renderer-on-the-shared-render-tree`
+- `genesis#typesetting-split-build-calls-made-without-the-owner`
+
+They amend `genesis#a23-typesetting-is-a-render-branch-vocabulary-not-a-paint-de`,
+`genesis#a24-genesis-typesetting-as-built-render-branch-surface-ai`,
+`genesis#adr-0004-render-backends`,
+`genesis#a37-one-stage-per-treeowner-multi-component-render-surfaces`,
+`genesis#a33-render-scope-wrapper-must-not-shadow-the-child-s-key-one` and
+D2 of `genesis#render-tree-and-binding-build-calls-made-without-the-owner`.
+
 The public contract of what is built is in `packages/tree/README.md` on
-`feature/render-tree`, section "Frames and the render tree".
+`feature/render-tree`, section "Frames and the render tree", and in
+`packages/typesetting/README.md`.
 
 ## What is settled
 
@@ -105,13 +119,24 @@ The public contract of what is built is in `packages/tree/README.md` on
 - **Disposal order.** `State.dispose` runs at the end of the flush, after the
   states beneath it. A provider's value is disposed after its subtree.
 - **Names.** The `Render` cluster, `TreeBinding`, one vocabulary per renderer.
+- **Typesetting.** `Box`, `Text` and `Stage` are render components. Their
+  elements hold no geometry: `RenderRegion` and `RenderBox`, `RenderText`,
+  `RenderStage` hold rect, layout and paint. `StageRenderOwner` replaced
+  `StageBinding`. A stage is mounted through `TreeBinding.attachRoot`, need
+  not be the root, and several stand under one binding. No deprecated alias
+  was kept.
+- **A frame that throws.** It rethrows its first error once and schedules no
+  further frame. A failed build is not rendered or painted. What the frame
+  left is served by the next frame that is asked for, by a mark or by
+  `scheduleFrame()`.
 - **Reactive primitive.** `state_notifier`.
 
 ## What can still change
 
 - The API of `TreeBinding`, `rendering.dart` and `data.dart` is built and
-  reviewed, and experimental until typesetting and perception both stand on
-  it. genesis-0pd may still add a member to the base.
+  reviewed, and experimental until perception stands on it too. Typesetting
+  does, and added two members to the base: `RenderOwner.rebuiltBeneath` and
+  an overridable `RenderOwner.needsPaint`.
 - Everything under genesis-mcx: the provider alignment, the Locator interface
   (hidden until it is designed), and whether `TreeLifecycleParticipant`
   survives. The owner's first thought is to drop it.
@@ -131,5 +156,11 @@ The public contract of what is built is in `packages/tree/README.md` on
   lifecycle over generated trees and is the place to add a new invariant.
 - `BuildOwner.needsFlush` says whether a flush is owed. A driver that gives up
   a flush it scheduled assigns its `onNeedsFlush` callback again.
+- A `Stage` does not mount on a bare `BuildOwner`: it throws a `StateError`.
+  A surface that shows a stage is given a binding
+  (`DialogueSurface(registry: ..., binding: TreeBinding())`).
+- A stage's frames are not exactly those of before the split. The stated
+  differences are D7 of
+  `genesis#typesetting-split-build-calls-made-without-the-owner`.
 - The grid's and lenny's own elements are not migrated. Each repository gets
   its own bead, which genesis-7wr lists.
