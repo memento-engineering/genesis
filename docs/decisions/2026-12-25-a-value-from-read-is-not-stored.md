@@ -35,8 +35,8 @@ rules, and where it stays silent.
 **D1.** Storing the result of a provider read where it outlives the function
 is a fault of its own, reported at warning severity by its own rule. The rule
 for a null-aware cache is not widened, because its contract covers any value
-taken through a context. Where that rule already reports a line, this one
-stays silent.
+taken through a context. Every null-aware assignment is left to that rule, and
+this one stays silent there, even where that rule does not see the read.
 
 **D2.** What counts as stored is the line the package already draws between a
 durable and a local write. An initializer of a field or a top-level variable
@@ -59,9 +59,12 @@ they are. The reach of the callback-chain rule into test code is untouched.
   stored.
 * Bad, because a handle stored through a local, a cascade, a conditional or
   another snapshot lookup is missed.
+* Bad, because a null-aware assignment from a read with no written receiver,
+  inside an extension on the context, is reported by neither rule.
 
 ### Confirmation
 
 This entry is falsified by any of: a report on a watched value, on a local,
 or on a `read` declared outside `genesis_tree`; a stored provider read that
-D2 covers and that draws no warning outside a test directory.
+D2 covers, that is not a null-aware assignment, and that draws no warning
+outside a test directory.
