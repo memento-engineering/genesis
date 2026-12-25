@@ -143,6 +143,12 @@ publishing under the `memento.engineering` verified publisher, then tag
   a `State` that keeps something from its context takes it with `watch` in
   `didChangeDependencies` and calls the stored handle from `dispose`; `read`
   is for a call made now. Nothing is looked up from `dispose`.
+- **Drivers
+  (`genesis#build-owner-entry-points-refuse-re-entry-and-announce-once`):**
+  `flush`, `finalizeTree` and `unmountRoot` are never called from a build or
+  a disposal, and an `onNeedsFlush` callback schedules its flush. A driver
+  that gives up a flush it scheduled assigns its callback again, and reads
+  `BuildOwner.needsFlush` to learn whether a flush is owed.
 
 ## Where things live
 

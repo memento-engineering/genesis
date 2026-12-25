@@ -18,6 +18,7 @@ register:
   updated-by:
     - a-global-key-moves-an-element-and-finds-none
     - a-kept-handle-is-watched-and-nothing-is-looked-up-at-disposal
+    - build-owner-entry-points-refuse-re-entry-and-announce-once
   bead: genesis-7ob
 ---
 ## (2026-09-03) — The three tree corruption guards throw in release, not only under assertions · decider: Nico

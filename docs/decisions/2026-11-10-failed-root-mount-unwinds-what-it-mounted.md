@@ -13,7 +13,8 @@ register:
   obsoletes: []
   updates: []
   obsoleted-by: null
-  updated-by: []
+  updated-by:
+    - a-failed-build-leaves-no-element-unheld-and-is-finished
   bead: genesis-9u0
 ---
 ## (2026-11-10) — A failed root mount unwinds what it mounted · decider: agent
