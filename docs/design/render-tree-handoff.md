@@ -10,7 +10,7 @@ what can still change.
 |---|---|
 | The approved design | branch `design/genesis-l71`, `docs/design/render-tree-and-global-keys.md` |
 | This handoff | branch `design/genesis-l71`, `docs/design/render-tree-handoff.md` |
-| The code | branch `feature/render-tree`, local only until its gate is green |
+| The code | branch `feature/render-tree` on origin; its gate passes |
 | The decisions | `docs/decisions/` on `feature/render-tree`, not on main |
 | The beads | the genesis bead store (`bd show <id>` in the genesis checkout) |
 
@@ -38,7 +38,7 @@ under the genesis checkout. Design documents are never landed on main.
 | Bead | State | What it is |
 |---|---|---|
 | genesis-l71 | closed | The design session. The owner approved it on 2026-12-24. |
-| genesis-ztf | in progress on `feature/render-tree` | The spine: the inactive lifecycle, global keys on `BuildOwner`, no lookup from an element that has left the tree. |
+| genesis-ztf | closed: built on `feature/render-tree`, not yet on main | The spine: the inactive lifecycle, global keys on `BuildOwner`, no lookup from an element that has left the tree. |
 | genesis-5vo | next | `TreeBinding` drives the frame; `genesis_tree` ships the `Render` cluster and a data renderer. |
 | genesis-0pd | after genesis-5vo | `genesis_typesetting` renders through the render tree; `Stage` no longer drives the frame. |
 | genesis-26p | draft | `genesis_perception` renders through the data renderer. Five questions are open for the owner. |
@@ -108,6 +108,10 @@ Three more entries record calls made while building the spine:
 - `BuildOwner.finalizeTree()` does nothing while an element is still dirty,
   and `flush`, `finalizeTree` and `unmountRoot` throw when called from a build
   or a disposal. A driver schedules its flush from `onNeedsFlush`.
+- After a build throws, the elements above it are unfinished until it builds
+  again; they then rebuild next, in a pass of their own inside the same
+  flush. `packages/tree/test/lifecycle_property_test.dart` checks the
+  lifecycle over generated trees and is the place to add a new invariant.
 - `BuildOwner.needsFlush` says whether a flush is owed. A driver that gives up
   a flush it scheduled assigns its `onNeedsFlush` callback again.
 - The grid's and lenny's own elements are not migrated. Each repository gets
