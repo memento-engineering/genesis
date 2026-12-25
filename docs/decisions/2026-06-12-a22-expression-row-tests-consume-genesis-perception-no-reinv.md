@@ -12,7 +12,8 @@ register:
   obsoletes: []
   updates: []
   obsoleted-by: null
-  updated-by: []
+  updated-by:
+    - the-data-renderer-ships-in-genesis-tree-with-sequence
   bead: null
   legacy-id: "A22"
 ---

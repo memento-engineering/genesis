@@ -16,6 +16,7 @@ register:
     - build-owner-entry-points-refuse-re-entry-and-announce-once
     - element-and-build-context-stay-separate-under-their-new-names
     - element-takes-flutters-inactive-lifecycle
+    - the-render-tree-is-a-third-tree-that-only-shows
   bead: null
   legacy-id: "ADR-0001"
 ---

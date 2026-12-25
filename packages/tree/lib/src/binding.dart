@@ -1,0 +1,435 @@
+/// EXPERIMENTAL: this API may change before 1.0.
+library;
+
+import 'dart:async';
+
+import 'package:meta/meta.dart';
+
+import 'build_context.dart';
+import 'build_owner.dart';
+import 'component.dart';
+import 'element.dart';
+import 'inherited.dart';
+import 'render_tree.dart';
+
+/// Drives a tree frame by frame: build, then render, then paint.
+///
+/// A binding stands outside the tree, on one [BuildOwner]. It claims the
+/// owner's [BuildOwner.onNeedsFlush], so one owner has one binding and
+/// nothing else calls [BuildOwner.flush] on it. Every renderer mounted in the
+/// tree registers its [RenderOwner] here, so one owner serves any number of
+/// renderers.
+///
+/// A frame runs three steps, in this order:
+///
+/// 1. **Build.** [BuildOwner.flush]: the dirty elements build, and what the
+///    build dropped is unmounted.
+/// 2. **Render.** Each registered [RenderOwner] brings its render tree up to
+///    date, in the order the owners registered.
+/// 3. **Paint.** Each [RenderOwner] whose tree changed paints.
+///
+/// The first mark after a frame schedules the next one in a microtask.
+/// [pump] runs a frame at once, which is what a test calls.
+///
+/// ```dart
+/// final binding = TreeBinding();
+/// binding.attachRoot(const App());
+/// ```
+///
+/// The binding provides itself to the tree it mounts. A renderer's root
+/// finds it with [maybeOf] when it mounts.
+class TreeBinding {
+  /// Creates a binding on [owner], or on a new owner.
+  ///
+  /// Throws [StateError] when [owner]'s [BuildOwner.onNeedsFlush] is claimed
+  /// already, by another binding or by a driver of its own.
+  TreeBinding({BuildOwner? owner}) : owner = owner ?? BuildOwner() {
+    if (this.owner.onNeedsFlush != null) {
+      throw StateError(
+        'TreeBinding created on a BuildOwner whose onNeedsFlush is claimed '
+        'already. One owner has one driver: a binding, or one callback set '
+        'by hand, never both.',
+      );
+    }
+    this.owner.onNeedsFlush = _ownerNeedsFlush;
+    // Work that was owed before there was anybody to tell.
+    if (this.owner.needsFlush) scheduleFrame();
+  }
+
+  /// The owner this binding drives.
+  final BuildOwner owner;
+
+  /// The binding that mounted the tree [context] is in, or null when the
+  /// tree was mounted on a bare [BuildOwner].
+  ///
+  /// Registers a dependency, as every lookup of a value that is kept does, so
+  /// call it from a build, from `State.didChangeDependencies` or from an
+  /// element's `mount`. The binding is the same for as long as the tree is
+  /// mounted.
+  static TreeBinding? maybeOf(BuildContext context) =>
+      context.dependOnInheritedValueOfExactType<_BindingRef>()?.binding;
+
+  /// The binding that mounted the tree [context] is in.
+  ///
+  /// Throws [StateError] when the tree was mounted on a bare [BuildOwner].
+  /// See [maybeOf] for where it may be called.
+  static TreeBinding of(BuildContext context) {
+    final binding = maybeOf(context);
+    if (binding == null) {
+      throw StateError(
+        'TreeBinding.of() found no binding above element '
+        '${context.elementId}. Mount the tree with TreeBinding.attachRoot().',
+      );
+    }
+    return binding;
+  }
+
+  Element? _root;
+  bool _disposed = false;
+
+  /// The element of the root component, or null when none is attached.
+  ///
+  /// It is the element of the component given to [attachRoot], not of the
+  /// wrapper the binding puts around it.
+  Element? get rootElement {
+    Element? child;
+    _root?.visitChildren((element) => child = element);
+    return child;
+  }
+
+  /// Mounts [root] as the root of the tree and runs one frame, so a renderer
+  /// in it has painted once when this returns.
+  ///
+  /// Throws [StateError] when a root is attached already. When the mount
+  /// throws, nothing stays mounted and the error is rethrown. When the mount
+  /// succeeds and the first frame throws, the root stays attached and the
+  /// error is rethrown.
+  void attachRoot(Component root) {
+    _checkNotDisposed('attachRoot');
+    if (_root != null) {
+      throw StateError(
+        'TreeBinding.attachRoot() called with a root attached already. Call '
+        'detachRoot() first.',
+      );
+    }
+    if (owner.hasRoot) {
+      throw StateError(
+        'TreeBinding.attachRoot() called on an owner that holds a root the '
+        'binding did not mount. Call BuildOwner.unmountRoot() first.',
+      );
+    }
+    _checkNotRunning('attachRoot');
+    final marksBefore = _marks.length;
+    _building = true;
+    try {
+      _root = owner.mountRoot(
+        _BindingScope(value: _BindingRef(this), child: root),
+      );
+    } catch (_) {
+      // Nothing stayed mounted, so what the mount marked is gone with it.
+      if (_marks.length > marksBefore) {
+        _marks.removeRange(marksBefore, _marks.length);
+      }
+      _frameRequested = false;
+      rethrow;
+    } finally {
+      _building = false;
+    }
+    pump();
+  }
+
+  /// Takes the tree down: every element is unmounted, and every renderer in
+  /// it has unregistered when this returns.
+  ///
+  /// Does nothing when no root is attached. Every unmount runs even when a
+  /// `State.dispose` throws; the first error is rethrown.
+  void detachRoot() {
+    _checkNotRunning('detachRoot');
+    if (_root == null) return;
+    _detaching = true;
+    try {
+      owner.unmountRoot();
+    } finally {
+      _detaching = false;
+      _root = null;
+    }
+  }
+
+  /// Takes the tree down and gives the owner's [BuildOwner.onNeedsFlush]
+  /// back. A frame that is still scheduled does not run.
+  ///
+  /// The binding is disposed even when taking the tree down throws; that
+  /// error is rethrown.
+  void dispose() {
+    if (_disposed) return;
+    _checkNotRunning('dispose');
+    try {
+      detachRoot();
+    } finally {
+      _disposed = true;
+      _frameScheduled = false;
+      _marks.clear();
+      if (owner.onNeedsFlush == _ownerNeedsFlush) owner.onNeedsFlush = null;
+    }
+  }
+
+  // --- Renderers ---
+
+  final List<RenderOwner> _renderOwners = [];
+
+  /// Package-internal: registers [renderOwner], whose render tree this
+  /// binding brings up to date and paints in every frame from now on.
+  ///
+  /// Called by the root of a render tree when it mounts.
+  @internal
+  void addRenderOwner(RenderOwner renderOwner) {
+    assert(
+      !_renderOwners.contains(renderOwner),
+      'addRenderOwner() called twice with the same RenderOwner.',
+    );
+    _renderOwners.add(renderOwner);
+    // A tree that mounts in the build step is shown by the frame that runs;
+    // one that mounts at any other time, by the next.
+    if (!_building) scheduleFrame();
+  }
+
+  /// Package-internal: removes [renderOwner]. Called by the root of a render
+  /// tree when it unmounts.
+  @internal
+  void removeRenderOwner(RenderOwner renderOwner) {
+    _renderOwners.remove(renderOwner);
+  }
+
+  /// Package-internal: schedules a frame for work a render tree owes: a
+  /// paint a render object asked for, or a children list to make again.
+  /// Inside a frame it does nothing: the frame takes the work, or sees when
+  /// it is over that the work is still owed.
+  @internal
+  void renderTreeNeedsFrame() {
+    if (!_inFrame && !_building) scheduleFrame();
+  }
+
+  // The owner announces a mark. Inside a frame, and while the root mounts,
+  // nothing is asked for: the running build may take the mark, and the end
+  // of the frame sees what is still owed.
+  void _ownerNeedsFlush() {
+    if (!_inFrame && !_building) scheduleFrame();
+  }
+
+  // --- Frames ---
+
+  bool _frameScheduled = false;
+  bool _inFrame = false;
+  bool _detaching = false;
+
+  // True when a frame was asked for while one ran.
+  bool _frameRequested = false;
+
+  // True while the build step of a frame, or the mount of the root, runs.
+  bool _building = false;
+
+  /// Schedules one frame in a microtask, unless one is scheduled already.
+  ///
+  /// The binding schedules one itself for every mark the owner announces
+  /// and for every paint a render object asks for. Call it for a change
+  /// that neither sees.
+  ///
+  /// A call made while a frame runs schedules the next frame when that one
+  /// is over. A call made while [attachRoot] mounts the root is served by
+  /// the frame [attachRoot] runs.
+  void scheduleFrame() {
+    if (_frameScheduled || _disposed) return;
+    if (_inFrame || _building) {
+      _frameRequested = true;
+      return;
+    }
+    _frameScheduled = true;
+    scheduleMicrotask(() {
+      // A pump() since then has run the frame this was scheduled for.
+      if (!_frameScheduled || _disposed) return;
+      pump();
+    });
+  }
+
+  /// Runs one frame now: build, render, paint.
+  ///
+  /// Every step runs even when an earlier one throws, so one failing build
+  /// does not stop the renderers from showing the rest of the tree. The
+  /// first error is rethrown when the frame is over. A frame that leaves a
+  /// build or a paint owed schedules the next one.
+  ///
+  /// Throws [StateError] when called from inside a frame, or while the tree
+  /// is being mounted or taken down.
+  void pump() {
+    _checkNotDisposed('pump');
+    _checkNotRunning('pump');
+    _frameScheduled = false;
+    _frameRequested = false;
+    _inFrame = true;
+    Object? firstError;
+    StackTrace? firstStackTrace;
+    void keep(Object error, StackTrace stackTrace) {
+      firstError ??= error;
+      firstStackTrace ??= stackTrace;
+    }
+
+    try {
+      // Marks that were waiting for a moment when nothing builds.
+      _runMarks(keep);
+
+      // 1. Build.
+      List<Element>? rebuilt;
+      _building = true;
+      try {
+        rebuilt = owner.flush();
+      } catch (error, stackTrace) {
+        keep(error, stackTrace);
+      } finally {
+        _building = false;
+      }
+      // What arrived while the tree was building builds in the next frame.
+      _runMarks(keep);
+
+      // 2. Render. An owner may register or leave while the step runs.
+      final renderOwners = List.of(_renderOwners);
+      for (final renderOwner in renderOwners) {
+        if (!_renderOwners.contains(renderOwner)) continue;
+        try {
+          if (rebuilt == null) {
+            // The build threw, so the list of what it rebuilt is lost.
+            renderOwner.markAllChildrenDirty();
+          }
+          renderOwner.flush(rebuilt ?? const []);
+        } catch (error, stackTrace) {
+          keep(error, stackTrace);
+        }
+      }
+
+      // 3. Paint.
+      for (final renderOwner in renderOwners) {
+        if (!_renderOwners.contains(renderOwner)) continue;
+        try {
+          if (renderOwner.needsPaint) renderOwner.paint();
+        } catch (error, stackTrace) {
+          keep(error, stackTrace);
+        }
+      }
+    } finally {
+      _inFrame = false;
+    }
+    // Work the frame left: a build that a throw cut short, a mark made while
+    // the frame ran, a paint asked for after its tree had painted.
+    if (_frameRequested ||
+        owner.needsFlush ||
+        _renderOwners.any(
+          (renderOwner) => renderOwner.needsFlush || renderOwner.needsPaint,
+        )) {
+      scheduleFrame();
+    }
+    if (firstError != null) {
+      Error.throwWithStackTrace(firstError!, firstStackTrace!);
+    }
+  }
+
+  // --- Marks that arrive during a build ---
+
+  final List<VoidCallback> _marks = [];
+  bool _marksScheduled = false;
+
+  /// Runs [mark], which marks elements for rebuild, at a moment when no
+  /// element is building.
+  ///
+  /// A [mark] that arrives during the build step of a frame is held and runs
+  /// when that step is over, so what it marks builds in the next frame. At
+  /// any other time it runs in a microtask, or before or after the build
+  /// step of a frame when that comes first. It never runs inside this call.
+  ///
+  /// A change that arrives from outside the tree may arrive while an element
+  /// is building: a notifier that some build wrote to, a provider that
+  /// mounted. Marking its dependents at once would mark elements the running
+  /// build has passed already, which the owner refuses.
+  void deferMark(VoidCallback mark) {
+    if (_disposed) return;
+    _marks.add(mark);
+    // The build step that is running takes it when it is over.
+    if (_building || _marksScheduled) return;
+    _marksScheduled = true;
+    scheduleMicrotask(() {
+      _marksScheduled = false;
+      if (_disposed || _building) return;
+      _runMarks(null);
+    });
+  }
+
+  // Runs the marks that wait. Each runs even when one throws; the first
+  // error goes to [onError], or is rethrown when there is none.
+  void _runMarks(void Function(Object error, StackTrace stackTrace)? onError) {
+    if (_marks.isEmpty) return;
+    final marks = List.of(_marks);
+    _marks.clear();
+    Object? firstError;
+    StackTrace? firstStackTrace;
+    for (final mark in marks) {
+      // A mark that disposed the binding ends the ones after it.
+      if (_disposed) break;
+      try {
+        mark();
+      } catch (error, stackTrace) {
+        firstError ??= error;
+        firstStackTrace ??= stackTrace;
+      }
+    }
+    if (firstError == null) return;
+    if (onError != null) {
+      onError(firstError, firstStackTrace!);
+    } else {
+      Error.throwWithStackTrace(firstError, firstStackTrace!);
+    }
+  }
+
+  void _checkNotRunning(String member) {
+    final String? running;
+    if (_inFrame) {
+      running = 'a frame is running';
+    } else if (_building) {
+      running = 'the root is being mounted';
+    } else if (_detaching) {
+      running = 'the tree is being taken down';
+    } else if (owner.isRunning) {
+      // A reconcile outside a frame, such as a direct Element.update.
+      running = 'an element is building or being unmounted';
+    } else {
+      running = null;
+    }
+    if (running != null) {
+      throw StateError(
+        'TreeBinding.$member() called while $running. Call it after that '
+        'is over, for example from a microtask.',
+      );
+    }
+  }
+
+  void _checkNotDisposed(String member) {
+    if (_disposed) {
+      throw StateError('TreeBinding.$member() called after dispose().');
+    }
+  }
+}
+
+/// What the binding provides to the tree it mounted. A type of its own, so
+/// that a provider of a `TreeBinding` somewhere in the tree is never taken
+/// for the binding of that tree.
+final class _BindingRef {
+  const _BindingRef(this.binding);
+
+  final TreeBinding binding;
+}
+
+final class _BindingScope extends InheritedComponent<_BindingRef> {
+  const _BindingScope({required super.value, required super.child});
+
+  // The binding of a tree never changes.
+  @override
+  bool updateShouldNotify(InheritedComponent<_BindingRef> oldComponent) =>
+      false;
+}

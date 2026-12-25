@@ -108,49 +108,88 @@ exceptions: inherited-value propagation (a structural tree-query, lazily
 allocated) and the lifecycle above (`deactivate`, `activate`,
 `deactivateChild`, `forgetChild`), without which an element cannot move.
 
-## The artifact layer — deliberately not shipped
+## Frames and the render tree
 
-Flutter's stack is `Widget` (immutable config) → `Element` (persistent
-lifecycle + reconcile) → `RenderObject`: the layer of persistent artifacts
-that does the real work. `genesis_tree` ports the first two and **stops on
-purpose**. It reconciles desired state into live identity; **what that
-identity spawns and owns — the artifact layer — is the consumer's**, not the
-framework's.
+Flutter's stack is `Widget` (immutable configuration), `Element` (persistent
+identity and reconcile) and `RenderObject` (what is shown). `genesis_tree` has
+all three layers:
 
-Flutter **bundles** its artifact layer and fixes its shape: `RenderObject`
-nodes, a `PipelineOwner`, the layout/paint/hit-test protocol, and
-`Theme`/`MediaQuery` ambient scopes are all framework. `genesis_tree`
-**unbundles** those four pieces; each is yours to define:
-
-| Piece | Flutter's bundled choice | Yours to define |
+| Layer | Type | What it is |
 |---|---|---|
-| **Artifacts** | `RenderObject` | whatever desired state should spawn — the persistent objects your elements create and own |
-| **Owner** | `PipelineOwner` | the scheduler for your artifact pass, beside `BuildOwner`'s build pass |
-| **Protocol** | layout / paint / hit-test | the pass your artifacts run — layout, observation, resource reconcile |
-| **Affordance scopes** | `Theme` / `MediaQuery` | the ambient values your artifact layer reads — `InheritedComponent`s you define |
+| Configuration | `Component` | an immutable description |
+| Reconciliation | `Element` | mounted identity, state, providers, lifecycle |
+| Rendering | `RenderObject` | what is shown: a projection of configuration and state |
 
-Two worked examples live in the genesis workspace:
+The render tree **only shows**. Nothing reconciles against it and nothing
+reads it to decide what runs. A renderer's painter walks it and produces an
+**artifact**: a JSON document, a markdown page, a frame of terminal cells.
+Services, processes and other things with a life of their own belong to
+providers in the element tree; the render tree shows the state they project.
 
-- **`genesis_typesetting`** — typeset cell artifacts + a layout/paint pass onto
-  a character grid (the closest analogue to Flutter's render tree);
-- **`genesis_perception`** — measurement nodes + a harvest pass that serializes
-  an observation instead of painting pixels.
+### The binding and the frame
 
-Unlike Flutter's, the layer has **no required shape** — from `genesis_tree`'s
-perspective it is not a tree, or anything else in particular. Artifacts can
-hang off elements individually, with relationships carried by the element tree
-and inherited values; or they can form their own linked structure, up to and
-including a full second tree (`RenderObject`'s choice). Earn structure from a
-concrete domain problem: build a linked layer only when you can name a
-relationship the element tree can't carry — a parent that must enumerate,
-meter, or re-parent its artifacts directly. Don't contort to avoid it, and
-don't build it for Flutter-symmetry either.
+A `TreeBinding` drives one `BuildOwner`. It claims the owner's
+`onNeedsFlush`, mounts the root, and runs each frame in three steps:
 
-This is the flip side of the purity invariant above: `Element` is
-artifact-agnostic — it refuses render and effect machinery precisely so that
-any domain — a terminal renderer, a measurement harness, a process supervisor
-reconciling live resources — can spawn its own artifact layer from the same
-spine.
+1. **Build** — `BuildOwner.flush()`.
+2. **Render** — every render tree is brought up to date with the elements.
+3. **Paint** — every render tree that changed is painted.
+
+```dart
+final binding = TreeBinding();
+binding.attachRoot(const App());
+```
+
+The first mark after a frame schedules the next one in a microtask;
+`binding.pump()` runs one at once, which is what a test calls. A notifier
+that changes while the tree is building, or a provider that mounts or
+unmounts then, is held until the build step is over, and its watchers build
+in the next frame. One binding serves any number of renderers in the same tree.
+
+### `package:genesis_tree/rendering.dart`
+
+The base every renderer builds its own vocabulary on:
+
+| Type | Role | Flutter's name |
+|---|---|---|
+| `RenderObject` | a node of a render tree: parent, children, owner, `markNeedsPaint()` | `RenderObject` |
+| `RenderComponent` | configures one: `createRenderObject`, `updateRenderObject` | `RenderObjectWidget` |
+| `RenderElement` | creates it at mount and attaches it under the nearest render object above | `RenderObjectElement` |
+| `RenderOwner` | holds one render tree, what in it is out of date, and its painter | `PipelineOwner` |
+
+A render object's children are the render objects of the nearest render
+elements beneath its own, in element order, however many other components
+lie between. A `GlobalKey` move takes the render object along. A renderer's
+root is a `RenderElement` that creates a `RenderOwner`; several roots can
+stand in one tree, each with a render tree of its own.
+
+### `package:genesis_tree/data.dart`
+
+A renderer that ships with the package: a tree of named data, and formatters
+that write it.
+
+| Component | Shows |
+|---|---|
+| `Node(name, children: [...])` | a named group |
+| `Field(name, value)` | a named scalar: null, a bool, a number, a string or an enum |
+| `Sequence(name, children: [...])` | a named, ordered list |
+| `Report(child: ..., onPaint: ...)` | the root of one data tree |
+
+```dart
+binding.attachRoot(
+  Report(
+    onPaint: (root) => const JsonFormatter().format(root, stdout),
+    child: Node('station', children: [
+      const Field('name', 'alpha'),
+      Sequence('steps', children: [for (final s in steps) StepView(s)]),
+    ]),
+  ),
+);
+```
+
+`JsonFormatter`, `MarkdownFormatter` and `XmlFormatter` each read the same
+tree and nothing else, so the same tree gives the same bytes. That also makes
+the data renderer a test surface: mount a tree and compare its JSON.
 
 ## Status
 

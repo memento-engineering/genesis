@@ -127,6 +127,23 @@ class BuildOwner {
   Element? _root;
   int _nextId = 0;
 
+  /// Package-internal: whether a root is mounted.
+  @internal
+  bool get hasRoot => _root != null;
+
+  /// Package-internal: whether this owner is building, flushing, unmounting
+  /// or taking its tree down, so that [flush] and [unmountRoot] would refuse
+  /// a call made now.
+  @internal
+  bool get isRunning =>
+      _builtThisPass != null ||
+      _rebuildDepth > 0 ||
+      _mountRecord != null ||
+      _deactivatingRoot ||
+      _unwinding ||
+      _finalizing ||
+      _flushing;
+
   // Non-null only during a flush pass: every element this pass has begun
   // building. Enforced in release, not just debug — the drain loop is
   // unbounded by design, and one build per element per pass is what bounds it.

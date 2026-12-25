@@ -1,5 +1,15 @@
 # The artifact layer — the four pieces every genesis consumer defines
 
+> **Overruled (2026-12-24, Nico Spencer).** The render layer is a real third
+> tree that only shows, and it ships in `genesis_tree`
+> (`package:genesis_tree/rendering.dart`). Section 6, "The layer has no
+> required shape", no longer holds, and neither does the premise of section 1
+> that the spine stops at `Component` → `Element`. This document stays as the
+> record of the earlier position. What replaces it: the design
+> `docs/design/render-tree-and-global-keys.md` on the branch
+> `design/genesis-l71`, and `packages/tree/README.md`, section "Frames and the
+> render tree".
+
 **Author:** AI (drafted from the tree, unattended) — an explanatory doc, not a decision
 **Date:** 2026-07-20
 **Governs:** no `lib/` code. This is the long-form companion to `packages/tree/README.md`

@@ -20,7 +20,7 @@ here with the code.
 
 | Package (dir · pub name) | Contents |
 |---|---|
-| `packages/tree` · `genesis_tree` | the engine: `Seed` → `Branch`, `TreeContext` (separate handle), `TreeOwner`, keyed reconcile |
+| `packages/tree` · `genesis_tree` | the engine: `Seed` → `Branch`, `TreeContext` (separate handle), `TreeOwner`, keyed reconcile; plus the frame (`TreeBinding`), the render-tree base (`rendering.dart`) and the data renderer (`data.dart`) |
 | `packages/perception` · `genesis_perception` | the measurement domain, rebuilt on the tree spine by subclassing |
 | `packages/taxonomy` · `genesis_taxonomy` | schema-first node catalog → a Dart factory registry **and** an LLM tool schema (codegen, one source of truth) |
 | `packages/typesetting` · `genesis_typesetting` | a bare-VM cell/ANSI render backend — render-bearing tree vocabulary for a terminal A2UI renderer |
@@ -120,8 +120,9 @@ publishing under the `memento.engineering` verified publisher, then tag
   ecosystems (e.g. Flutter platform-channel plugins).
 - **Fixtures (register A22):** do not invent fixture node vocabularies —
   expression-row tests/demos dev-depend on `genesis_perception` and use
-  `Node`/`Field`. A11 is one-directional: perception never imports the
-  expression row; the reverse is fine in test code.
+  `Node`/`Field`, or take them from `package:genesis_tree/data.dart`. A11 is
+  one-directional: perception never imports the expression row; the reverse
+  is fine in test code.
 - **Branch purity (ADR-0001 D3, register A31):** `Branch` stays identity +
   keyed reconcile + dirtiness + one abstract rebuild hook. Never add
   render/gesture/`addPostFrameCallback`/timer/listener machinery to `Branch` —
@@ -132,6 +133,12 @@ publishing under the `memento.engineering` verified publisher, then tag
   `deactivateChild`, `forgetChild`), which lets an element move by a
   `GlobalKey` (`genesis#element-takes-flutters-inactive-lifecycle`).
   The seam word from spike 5 holds: actions live on the element, not in `tree`.
+- **Render tree (`genesis#the-render-tree-is-a-third-tree-that-only-shows`):**
+  what is shown is a third tree of `RenderObject`s that only shows. A renderer
+  subclasses the base in `package:genesis_tree/rendering.dart`; `Element` and
+  `BuildOwner` import nothing of it. No build reads a render object, and a
+  render object holds no resource. A `TreeBinding` drives the frame (build,
+  render, paint), so a renderer's root never claims `BuildOwner.onNeedsFlush`.
 - **Element lifecycle (`genesis#element-takes-flutters-inactive-lifecycle`):**
   reconcile deactivates what it drops and the end of the flush unmounts it. An
   element that owns children drops one with `deactivateChild`, overrides

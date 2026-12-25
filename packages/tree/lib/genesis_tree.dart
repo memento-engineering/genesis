@@ -15,6 +15,7 @@ export 'package:state_notifier/state_notifier.dart'
         StateNotifier,
         StateNotifierListenerError;
 
+export 'src/binding.dart';
 export 'src/build_context.dart' hide createBuildContext, createTreeContext;
 export 'src/build_owner.dart';
 export 'src/buildable_element.dart';

@@ -478,9 +478,12 @@ final class ProxyProvider6<T1, T2, T3, T4, T5, T6, R extends Object>
 /// was already built in the in-progress flush pass
 /// (`BuildOwner.scheduleRebuildFor`). Notification is therefore DEFERRED: the
 /// registry queues the affected dependents and delivers `dependencyChanged`
-/// from a microtask, after the current pass has drained. The marked elements
-/// ride the owner's next flush (the kernel schedules one off the
-/// `onNeedsFlush` edge; tests pump the microtask queue and flush again).
+/// after the current pass has drained. In a tree that a `TreeBinding`
+/// mounted, the binding delivers when the build step that is running is
+/// over, so the dependents build in the next frame. On a bare owner the
+/// delivery comes from a microtask and the marked elements ride the owner's
+/// next flush (the kernel schedules one off the `onNeedsFlush` edge; tests
+/// pump the microtask queue and flush again).
 ///
 /// **What each direction observably does.** A live dependent of a provider
 /// is always a DESCENDANT of it, so it leaves the tree with it. The
@@ -524,10 +527,10 @@ extension ProviderBuildContext on BuildContext {
   /// (after parking the pending registration, so the element still learns
   /// when a provider mounts) and returns null for a nullable [T]. The
   /// notification is bidirectional — mount and unmount announcements both
-  /// reach the registered dependents — and DEFERRED: delivery is a microtask
-  /// after the flush pass the provider (un)mounted in, so the rebuild lands
-  /// in the owner's next flush (see [ProviderScope] for scheduling and for
-  /// what each direction observably does on this substrate).
+  /// reach the registered dependents — and DEFERRED: delivery comes after
+  /// the flush pass the provider (un)mounted in, so the rebuild lands in the
+  /// owner's next flush (see [ProviderScope] for scheduling and for what
+  /// each direction observably does on this substrate).
   ///
   /// Use [read] for a non-binding snapshot lookup from an effect path.
   T watch<T>() {
@@ -862,6 +865,12 @@ final class _ProviderScopeState extends SingleChildState<ProviderScope> {
   final AvailabilityRegistry _registry = AvailabilityRegistry();
 
   @override
+  void didChangeDependencies() {
+    // The binding delivers what the registry announces, when there is one.
+    _registry._binding = TreeBinding.maybeOf(context);
+  }
+
+  @override
   Component buildWithChild(BuildContext context, Component child) =>
       _RegistryComponent(value: _registry, child: child);
 }
@@ -936,12 +945,15 @@ final class AvailabilityRegistry {
   final Map<Type, Set<Element>> _pending = {};
 
   /// Branches queued for a deferred [Element.dependencyChanged] — provider
-  /// (un)mount announcements land here mid-flush and are delivered from a
-  /// microtask, after the in-progress pass has drained. Delivering
+  /// (un)mount announcements land here mid-flush and are delivered after the
+  /// in-progress pass has drained. Delivering
   /// synchronously would re-dirty a element the current flush pass already
   /// built, which the substrate forbids (`BuildOwner.scheduleRebuildFor`).
   final Set<Element> _notifying = {};
   bool _deliveryScheduled = false;
+
+  // The binding of the scope's tree, or null on a bare owner.
+  TreeBinding? _binding;
 
   /// Set by [ProviderBuildContext.watch] around its registry-dependency call so
   /// [_RegistryElement.addDependent] knows which missed type to file the
@@ -974,44 +986,53 @@ final class AvailabilityRegistry {
     }
   }
 
-  /// Queues [dependents] for notification and schedules one delivery
-  /// microtask. Delivery guards on [Element.mounted]: a element that unmounted
-  /// between announcement and delivery is skipped, not retained.
+  /// Queues [dependents] for notification and schedules one delivery: with
+  /// the tree's [TreeBinding] when there is one, which delivers when the
+  /// build step that is running is over, and in a microtask otherwise.
+  /// Delivery guards on [Element.mounted]: a element that unmounted between
+  /// announcement and delivery is skipped, not retained.
   void _notifyDeferred(Iterable<Element> dependents) {
     _notifying.addAll(dependents);
     if (_deliveryScheduled || _notifying.isEmpty) return;
     _deliveryScheduled = true;
-    scheduleMicrotask(() {
-      // Reset FIRST — fail-closed: even if a dependent throws below, a later
-      // announcement schedules a fresh delivery instead of wedging behind a
-      // stuck flag.
-      _deliveryScheduled = false;
-      final batch = List.of(_notifying);
-      _notifying.clear();
-      Object? firstError;
-      StackTrace? firstStackTrace;
-      for (final dependent in batch) {
-        // Delivery CONSUMES the recipient's parked registrations (all types,
-        // release semantics rule 2): the rebuild this ping triggers re-files
-        // the element's current interests through its own watch misses, so a
-        // stale interest cannot outlive the element's next notification.
-        _dropPending(dependent);
-        if (!dependent.mounted) continue;
-        try {
-          dependent.dependencyChanged();
-        } catch (error, stackTrace) {
-          // Exception-isolate the batch: one throwing dependent must not
-          // swallow the remaining notifications. The first failure is
-          // rethrown after the batch drains, so it still reaches the zone's
-          // error handler — isolated, never silenced.
-          firstError ??= error;
-          firstStackTrace ??= stackTrace;
-        }
+    final binding = _binding;
+    if (binding != null) {
+      binding.deferMark(_deliver);
+    } else {
+      scheduleMicrotask(_deliver);
+    }
+  }
+
+  void _deliver() {
+    // Reset FIRST — fail-closed: even if a dependent throws below, a later
+    // announcement schedules a fresh delivery instead of wedging behind a
+    // stuck flag.
+    _deliveryScheduled = false;
+    final batch = List.of(_notifying);
+    _notifying.clear();
+    Object? firstError;
+    StackTrace? firstStackTrace;
+    for (final dependent in batch) {
+      // Delivery CONSUMES the recipient's parked registrations (all types,
+      // release semantics rule 2): the rebuild this ping triggers re-files
+      // the element's current interests through its own watch misses, so a
+      // stale interest cannot outlive the element's next notification.
+      _dropPending(dependent);
+      if (!dependent.mounted) continue;
+      try {
+        dependent.dependencyChanged();
+      } catch (error, stackTrace) {
+        // Exception-isolate the batch: one throwing dependent must not
+        // swallow the remaining notifications. The first failure is
+        // rethrown after the batch drains, so it still reaches the zone's
+        // error handler — isolated, never silenced.
+        firstError ??= error;
+        firstStackTrace ??= stackTrace;
       }
-      if (firstError != null) {
-        Error.throwWithStackTrace(firstError, firstStackTrace!);
-      }
-    });
+    }
+    if (firstError != null) {
+      Error.throwWithStackTrace(firstError, firstStackTrace!);
+    }
   }
 
   /// A [Provider] mounted under [type] — always the nullable spelling `X?` of

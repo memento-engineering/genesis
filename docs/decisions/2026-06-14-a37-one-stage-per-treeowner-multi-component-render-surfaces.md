@@ -12,7 +12,8 @@ register:
   obsoletes: []
   updates: []
   obsoleted-by: null
-  updated-by: []
+  updated-by:
+    - a-binding-drives-the-frame-and-each-renderer-has-its-own-vocabulary
   bead: null
   legacy-id: "A37"
 ---
