@@ -12,6 +12,7 @@ environment:
 dependencies:
   genesis_foundation: ^0.3.0
   meta: ^1.15.0
+  state_notifier: ^1.0.0
 
 dev_dependencies:
   lints: ^5.1.0
