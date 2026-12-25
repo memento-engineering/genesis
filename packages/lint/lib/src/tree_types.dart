@@ -41,6 +41,18 @@ bool isTreeBuildMethod(MethodDeclaration node) {
   return isTreeSubtype(owner, 'Component') || isTreeSubtype(owner, 'State');
 }
 
+/// Whether [node] calls the provider `read` of `genesis_tree`.
+///
+/// The match is by the declaring library of the extension, so a `read`
+/// declared by a class, or by an extension in any other package, is not a
+/// match.
+bool isProviderRead(MethodInvocation node) {
+  final element = node.methodName.element;
+  return node.methodName.name == 'read' &&
+      element?.enclosingElement is ExtensionElement &&
+      isDeclaredInPackage(element, 'genesis_tree');
+}
+
 /// Whether [type] is `Future`, `FutureOr`, or a subtype of `Future`.
 bool isFutureType(DartType? type) {
   if (type == null) return false;
