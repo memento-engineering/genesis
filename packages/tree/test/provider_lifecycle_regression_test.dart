@@ -46,6 +46,31 @@ class _Hook extends HookComponent {
   Component build(HookBuildContext context) => fn(context);
 }
 
+/// Logs `init` and `dispose` under [name].
+class _Logged extends StatefulComponent {
+  const _Logged(this.name, this.log);
+  final String name;
+  final List<String> log;
+  @override
+  State<_Logged> createState() => _LoggedState();
+}
+
+class _LoggedState extends State<_Logged> {
+  @override
+  void initState() => component.log.add('init ${component.name}');
+  @override
+  Component build(BuildContext context) => const Leaf('logged');
+  @override
+  void dispose() => component.log.add('dispose ${component.name}');
+}
+
+class _Participant with TreeLifecycleParticipant {
+  _Participant(this.log);
+  final List<String> log;
+  @override
+  void dispose() => log.add('dispose participant');
+}
+
 void main() {
   group('a ProxyProvider that loses and regains its input', () {
     late List<_V> made;
@@ -252,5 +277,99 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     owner.flush();
     expect(calls, 2);
+  });
+
+  test('a failed mountRoot disposes a proxy value replaced during the '
+      'mount', () {
+    final disposed = <String>[];
+    expect(
+      () => BuildOwner().mountRoot(
+        Provider<int>.value(
+          1,
+          child: ProxyProvider<int, _V>(
+            create: (_) => _V('seed'),
+            update: (_, value, _) => _V('v$value'),
+            dispose: (v) => disposed.add(v.name),
+            child: const Bomb(),
+          ),
+        ),
+      ),
+      throwsA(isA<StateError>().having((e) => e.message, 'message', 'bomb')),
+    );
+    expect(disposed, unorderedEquals(['seed', 'v1']));
+  });
+
+  test('a proxy value replaced by a direct update is live in '
+      'didChangeDependencies when finalizeTree runs before the flush', () {
+    final log = <String>[];
+    _V? kept;
+    // One instance, so the update does not rebuild it by itself.
+    final kid = _Probe(
+      onDependencies: (context) {
+        final old = kept;
+        if (old != null) log.add('${old.name} disposed=${old.dead}');
+        kept = context.watch<_V>();
+      },
+    );
+    Component tree(int n) => Provider<int>.value(
+      n,
+      child: ProxyProvider<int, _V>(
+        update: (_, value, _) => _V('v$value'),
+        dispose: (v) => v.kill(),
+        child: kid,
+      ),
+    );
+    final owner = BuildOwner();
+    final root = owner.mountRoot(tree(1));
+    root.update(tree(2));
+    owner.finalizeTree();
+    owner.flush();
+    expect(log, ['v1 disposed=false']);
+  });
+
+  test('a failed mount disposes a LifecycleProvider participant after the '
+      'states beneath it', () {
+    final log = <String>[];
+    expect(
+      () => BuildOwner().mountRoot(
+        LifecycleProvider<_Participant>(
+          create: () => _Participant(log),
+          child: Node('n', children: [_Logged('s', log), const Bomb()]),
+        ),
+      ),
+      throwsA(isA<StateError>().having((e) => e.message, 'message', 'bomb')),
+    );
+    expect(log, ['init s', 'dispose s', 'dispose participant']);
+  });
+
+  test('replaced values of chained proxies are disposed inner before '
+      'outer', () {
+    final log = <String>[];
+    Component tree(int n) => Provider<int>.value(
+      n,
+      child: Nest(
+        children: [
+          ProxyProvider<int, _V>(
+            update: (_, value, _) => _V('outer$value'),
+            dispose: (v) {
+              v.kill();
+              log.add(v.name);
+            },
+          ),
+          ProxyProvider<_V, List<_V>>(
+            update: (_, value, _) => [value],
+            dispose: (l) => log.add(
+              'inner(${l.single.name}) outer disposed=${l.single.dead}',
+            ),
+          ),
+        ],
+        child: const Leaf('l'),
+      ),
+    );
+    late HostState host;
+    final owner = BuildOwner()..mountRoot(Host(tree(1), (s) => host = s));
+    host.show(tree(2));
+    owner.flush();
+    expect(log, ['inner(outer1) outer disposed=false', 'outer1']);
   });
 }

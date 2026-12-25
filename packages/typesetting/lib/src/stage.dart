@@ -360,13 +360,9 @@ class StageBinding {
   /// The owner's dirty-set edge: notes owner work, then requests a frame.
   void _onOwnerNeedsFlush() {
     if (_detached) return;
-    // The build pass of the flush this binding is running drains what it
-    // raises itself. A disposal at the end of that flush does not, and
-    // neither does a build made outside it, such as a direct update.
-    if (!_flushingOwner ||
-        _owner.lifecyclePhaseGuard.phase != TreeLifecyclePhase.building) {
-      _ownerNeedsFlush = true;
-    }
+    // While this binding runs the owner's flush, the owner itself says, when
+    // the flush returns, whether it left work for another.
+    if (!_flushingOwner) _ownerNeedsFlush = true;
     _requestFrame();
   }
 
@@ -433,6 +429,9 @@ class StageBinding {
         rebuilt = _owner.flush();
       } finally {
         _flushingOwner = false;
+        // A disposal at the end of the flush may have marked an element
+        // dirty, and a flush that threw leaves what it did not reach.
+        _ownerNeedsFlush = _owner.needsFlush;
       }
       // The flush may have dropped the stage itself.
       if (_detached) {

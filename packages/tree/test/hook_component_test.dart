@@ -175,6 +175,14 @@ class _SetDuringBuild extends HookComponent {
   }
 }
 
+/// A hook component with its build written inline at the call site.
+class _Inline extends HookComponent {
+  const _Inline(this.onBuild);
+  final Component Function(HookBuildContext context) onBuild;
+  @override
+  Component build(HookBuildContext context) => onBuild(context);
+}
+
 void main() {
   setUp(() {
     renderLog = [];
@@ -552,6 +560,57 @@ void main() {
       capturedCell!.value = 8; // no manual flush
       await Future<void>.delayed(Duration.zero);
       expect(renderLog.last, 'c8');
+    });
+  });
+
+  group('after a failure or a removal', () {
+    test('an effect that removes its element stops the later effects, and '
+        'every cleanup returned is run', () async {
+      final log = <String>[];
+      final owner = BuildOwner();
+      late Element root;
+      root = owner.mountRoot(
+        Node(
+          'r',
+          children: [
+            _Inline((context) {
+              context.useEffect(() {
+                log.add('e1');
+                root.update(const Node('r'));
+                owner.flush();
+                return () => log.add('c1');
+              }, const []);
+              context.useEffect(() {
+                log.add('e2 mounted=${context.mounted}');
+                return () => log.add('c2');
+              }, const []);
+              return const Leaf('l');
+            }),
+          ],
+        ),
+      );
+      await pumpEventQueue();
+      expect(log, ['e1', 'c1']);
+    });
+
+    test('a StateCell can be set after a HookComponent build that threw', () {
+      late StateCell<int> cell;
+      final owner = BuildOwner();
+      addTearDown(owner.dispose);
+      owner.mountRoot(
+        _Inline((context) {
+          cell = context.useState(0);
+          if (cell.value == 1) throw StateError('bomb');
+          return const Leaf('l');
+        }),
+      );
+      cell.value = 1;
+      expect(
+        owner.flush,
+        throwsA(isA<StateError>().having((e) => e.message, 'message', 'bomb')),
+      );
+      expect(() => cell.value = 2, returnsNormally);
+      expect(owner.flush, returnsNormally);
     });
   });
 }

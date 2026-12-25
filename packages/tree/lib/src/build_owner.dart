@@ -46,16 +46,14 @@ class BuildOwner {
   final Map<GlobalKey, Element> _globalKeyPlacements = {};
 
   // Parents a child was taken from before they rebuilt, with the key that
-  // was taken. One that is still active and has not rebuilt by the finalize
-  // still declares the key. An entry outlives a finalize only while a build
-  // above its parent has failed and not been made good: that build may be
-  // the one that would have rebuilt the parent.
-  final Map<Element, GlobalKey> _awaitingRebuild = {};
+  // was taken. A record stays until its parent rebuilds or leaves the tree.
+  // One that is still there at a finalize is settled by [_settleMovedKeys].
+  final List<_MovedKey> _robbed = [];
 
-  // Elements whose key went to a new element of another type. One that is
-  // still active at the finalize is a duplicate. Kept past a finalize on the
-  // same condition as [_awaitingRebuild].
-  final Map<Element, GlobalKey> _awaitingDrop = {};
+  // Elements whose key went to a new element of another type, which is the
+  // registered holder now. A record stays until its element leaves the tree
+  // or holds the key again.
+  final List<_MovedKey> _displaced = [];
 
   /// Called when a [flush] becomes owed: when an element is marked dirty, and
   /// when a reconcile made outside a flush drops an element, which only a
@@ -101,6 +99,9 @@ class BuildOwner {
 
   // True while unmountRoot() deactivates the tree.
   bool _deactivatingRoot = false;
+
+  // True while a failed mountRoot() takes down what it mounted.
+  bool _unwinding = false;
 
   // Work to do once the next finalize has unmounted what was dropped.
   final List<VoidCallback> _afterFinalize = [];
@@ -158,18 +159,18 @@ class BuildOwner {
   void unregisterGlobalKey(GlobalKey key, Element element) {
     if (!identical(_globalKeyElements[key], element)) return;
     _globalKeyElements.remove(key);
-    if (_awaitingDrop.isEmpty) return;
-    Element? displaced;
-    for (final MapEntry(key: candidate, value: itsKey)
-        in _awaitingDrop.entries) {
-      if (itsKey != key || !candidate.mounted) continue;
+    if (_displaced.isEmpty) return;
+    _MovedKey? back;
+    for (final record in _displaced) {
+      final candidate = record.element;
+      if (record.key != key || !candidate.mounted) continue;
       if (identical(candidate, element)) continue;
-      displaced = candidate;
+      back = record;
       if (candidate.active) break;
     }
-    if (displaced != null) {
-      _globalKeyElements[key] = displaced;
-      _awaitingDrop.remove(displaced);
+    if (back != null) {
+      _globalKeyElements[key] = back.element;
+      _displaced.remove(back);
     }
   }
 
@@ -208,7 +209,10 @@ class BuildOwner {
   /// [finalizeTree].
   @internal
   void expectRebuild(GlobalKey key, Element parent) {
-    _awaitingRebuild[parent] = key;
+    for (final record in _robbed) {
+      if (identical(record.element, parent) && record.key == key) return;
+    }
+    _robbed.add(_MovedKey(parent, key));
   }
 
   /// Package-internal: [element] holds [key], and a new element of another
@@ -216,33 +220,25 @@ class BuildOwner {
   /// before the next [finalizeTree].
   @internal
   void expectDropped(GlobalKey key, Element element) {
-    _awaitingDrop[element] = key;
+    for (final record in _displaced) {
+      if (identical(record.element, element)) return;
+    }
+    _displaced.add(_MovedKey(element, key));
   }
 
   /// Package-internal: [element] is about to rebuild. Called by
   /// [Element.rebuild].
   @internal
   void elementRebuilding(Element element) {
-    if (_awaitingRebuild.isNotEmpty) _awaitingRebuild.remove(element);
+    if (_robbed.isNotEmpty) {
+      _robbed.removeWhere((record) => identical(record.element, element));
+    }
     // What it placed in an earlier rebuild of this reconcile it places anew.
     if (_globalKeyPlacements.isNotEmpty) {
       _globalKeyPlacements.removeWhere(
         (_, parent) => identical(parent, element),
       );
     }
-  }
-
-  // [parent] lost its keyed child to a take whose element has since left the
-  // tree, and never rebuilt.
-  StateError _lostGlobalKeyChild(GlobalKey key, Element parent) {
-    return StateError(
-      'GlobalKey $key: element ${parent.elementId} (${parent.runtimeType}) '
-      'declares a child with this key but no longer holds one. Another place '
-      'took that child while this element still declared it, and the build '
-      'that took it failed or dropped it again. A GlobalKey names one '
-      'element: remove the key from one of the two places, then rebuild this '
-      'element.',
-    );
   }
 
   StateError _duplicateGlobalKey(GlobalKey key, Element first, Element second) {
@@ -333,8 +329,26 @@ class BuildOwner {
     // With nobody to tell, nothing was announced.
     if (callback == null) return;
     _flushAnnounced = true;
-    callback();
+    try {
+      callback();
+    } catch (_) {
+      // A callback that threw has scheduled nothing.
+      _flushAnnounced = false;
+      rethrow;
+    }
   }
+
+  /// Package-internal: whether [element] is filed for rebuild.
+  @internal
+  bool isFiledForRebuild(Element element) => _dirtyElements.contains(element);
+
+  /// Whether a [flush] is owed: an element in the tree is dirty, or an
+  /// element that a reconcile dropped waits to be unmounted.
+  ///
+  /// A driver reads it to learn whether the flush it just ran left work for
+  /// another, and when it attaches to a tree it did not watch.
+  bool get needsFlush =>
+      _buildsOwed || _inactiveElements.isNotEmpty || _afterFinalize.isNotEmpty;
 
   // Throws when [member] is called while this owner is building or
   // unmounting: none of the three entry points can run inside another.
@@ -342,7 +356,7 @@ class BuildOwner {
     final String? running;
     if (_builtThisPass != null || _rebuildDepth > 0 || _mountRecord != null) {
       running = 'an element is building';
-    } else if (_deactivatingRoot) {
+    } else if (_deactivatingRoot || _unwinding) {
       running = 'the tree is being taken down';
     } else if (_finalizing) {
       running = 'dropped elements are being unmounted';
@@ -432,52 +446,155 @@ class BuildOwner {
       _finalizing = false;
     }
 
-    final duplicate = _takeDuplicateGlobalKey();
+    final duplicates = _settleMovedKeys(keepFirst);
     _globalKeyPlacements.clear();
     // Nothing is owed that this did not do, unless a disposal marked an
     // element dirty.
     if (!_buildsOwed) _flushAnnounced = false;
 
     if (firstError != null) {
+      // The duplicates found are not marked as reported: the next finalize
+      // finds them again.
       Error.throwWithStackTrace(firstError!, firstStackTrace!);
     }
-    if (duplicate != null) throw duplicate;
+    if (duplicates.isNotEmpty) {
+      for (final found in duplicates) {
+        found.record.reportedAt = found.secondPlace;
+      }
+      throw _duplicateGlobalKeys(duplicates);
+    }
   }
 
-  // Settles what was recorded about keys that moved: the first key that is
-  // left at two places, or null. An entry whose element sits under a build
-  // that failed is kept for the finalize that follows a good build there;
-  // every other entry is settled now.
-  StateError? _takeDuplicateGlobalKey() {
-    StateError? duplicate;
-    _awaitingRebuild.removeWhere((parent, key) {
+  // Settles what was recorded about keys that moved, and returns every key
+  // found at two places that has not been reported at that second place yet.
+  //
+  // A record whose element sits under a build that failed is left alone: the
+  // element holds a component an ancestor was replacing when it threw, and
+  // that ancestor finishes when what failed beneath it builds again (see
+  // [retryFailedBuild]).
+  List<_Duplicate> _settleMovedKeys(
+    void Function(Object error, StackTrace stackTrace) onError,
+  ) {
+    final duplicates = <_Duplicate>[];
+    final childless = <Element>[];
+    _robbed.removeWhere((record) {
+      final parent = record.element;
       if (!parent.active) return true;
       if (buildFailedAtOrAbove(parent)) return false;
-      if (duplicate == null) {
-        final holder = _globalKeyElements[key];
-        final holderParent = holder != null && holder.active
-            ? debugParentOf(holder)
-            : null;
-        duplicate = holderParent == null
-            ? _lostGlobalKeyChild(key, parent)
-            : _duplicateGlobalKey(key, parent, holderParent);
+      final holder = _globalKeyElements[record.key];
+      if (holder == null || !holder.active) {
+        // Whoever took the child has let it go again. The parent still
+        // declares it and holds none: a rebuild gives it one.
+        childless.add(parent);
+        return true;
       }
-      return true;
+      // It still declares a key that another place holds. Each second place
+      // is reported once; the record stays until the parent rebuilds or the
+      // other place lets go.
+      final other = debugParentOf(holder) ?? holder;
+      if (!identical(record.reportedAt, other)) {
+        duplicates.add(_Duplicate(record, parent, other));
+      }
+      return false;
     });
-    _awaitingDrop.removeWhere((element, key) {
+    _displaced.removeWhere((record) {
+      final element = record.element;
       if (!element.active) return true;
+      final holder = _globalKeyElements[record.key];
+      if (holder == null || identical(holder, element)) return true;
       if (buildFailedAtOrAbove(element)) return false;
-      if (duplicate == null) {
-        final holder = _globalKeyElements[key];
-        duplicate = _duplicateGlobalKey(
-          key,
-          debugParentOf(element) ?? element,
-          (holder == null ? null : debugParentOf(holder)) ?? element,
+      // The record stays, so that the element holds the key again when the
+      // one that displaced it goes.
+      if (!holder.active) return false;
+      final other = debugParentOf(holder) ?? holder;
+      if (!identical(record.reportedAt, other)) {
+        duplicates.add(
+          _Duplicate(record, debugParentOf(element) ?? element, other),
         );
       }
-      return true;
+      return false;
     });
-    return duplicate;
+    for (final parent in childless) {
+      try {
+        parent.markNeedsRebuild();
+      } catch (error, stackTrace) {
+        // The announcement threw. The parent is filed all the same, and the
+        // others are still owed their mark.
+        onError(error, stackTrace);
+      }
+    }
+    return duplicates;
+  }
+
+  StateError _duplicateGlobalKeys(List<_Duplicate> duplicates) {
+    final first = duplicates.first;
+    final error = _duplicateGlobalKey(
+      first.record.key,
+      first.firstPlace,
+      first.secondPlace,
+    );
+    if (duplicates.length == 1) return error;
+    final others = [
+      for (final found in duplicates.skip(1))
+        '${found.record.key} (under element ${found.firstPlace.elementId} '
+            'and under element ${found.secondPlace.elementId})',
+    ];
+    return StateError(
+      '${error.message} Also at two places: ${others.join(', ')}.',
+    );
+  }
+
+  // A build pass, or a reconcile made outside one, threw part way. A parent
+  // whose child was taken by a place that has let it go again is filed for
+  // rebuild, so that the next flush gives it its child back while that child
+  // still has its state. Nothing is announced: a driver that catches the
+  // error flushes again.
+  void _passThrew() {
+    for (final record in _robbed) {
+      final parent = record.element;
+      if (!parent.active || parent.dirty) continue;
+      final holder = _globalKeyElements[record.key];
+      if (holder == null || !holder.active) {
+        markDirtyUnscheduled(parent);
+        _dirtyElements.add(parent);
+      }
+    }
+  }
+
+  /// Package-internal: [element] was replacing its component when a build
+  /// beneath it threw, and that build has now returned. It is filed for
+  /// rebuild so that it finishes: until it does, the children it had not
+  /// reached hold components it was about to replace.
+  @internal
+  void retryFailedBuild(Element element) {
+    if (!element.active) return;
+    if (!element.dirty) markDirtyUnscheduled(element);
+    _dirtyElements.add(element);
+    if (_builtThisPass == null) _announceFlushOwed();
+  }
+
+  /// Package-internal: the element that held [key] before an element of
+  /// another type took it over, if [newComponent] can update it. It holds
+  /// the key again, and the element that took it over is expected to leave
+  /// the tree.
+  @internal
+  Element? reinstateDisplaced(GlobalKey key, Component newComponent) {
+    _MovedKey? back;
+    for (final record in _displaced) {
+      final candidate = record.element;
+      if (record.key != key || !candidate.mounted) continue;
+      if (!Component.canUpdate(candidate.component, newComponent)) continue;
+      back = record;
+      if (candidate.active) break;
+    }
+    if (back == null) return null;
+    final current = _globalKeyElements[key];
+    _displaced.remove(back);
+    _globalKeyElements[key] = back.element;
+    if (current != null && !identical(current, back.element)) {
+      expectDropped(key, current);
+    }
+    return back.element;
   }
 
   /// Package-internal: runs [build] with [element] installed as the current
@@ -496,6 +613,14 @@ class BuildOwner {
     _rebuildDepth++;
     try {
       build();
+    } catch (_) {
+      // The outermost rebuild of a reconcile made outside a build pass.
+      if (_rebuildDepth == 1 &&
+          _builtThisPass == null &&
+          _mountRecord == null) {
+        _passThrew();
+      }
+      rethrow;
     } finally {
       _rebuildDepth--;
       // A reconcile made outside a flush ends with its outermost rebuild:
@@ -587,6 +712,16 @@ class BuildOwner {
   // backwards takes every unreachable descendant before its unreachable
   // ancestor, because a descendant always mounts after its ancestor.
   void _unwindFailedMount(List<Element> record, int deferredBefore) {
+    final wasUnwinding = _unwinding;
+    _unwinding = true;
+    try {
+      _unwind(record, deferredBefore);
+    } finally {
+      _unwinding = wasUnwinding;
+    }
+  }
+
+  void _unwind(List<Element> record, int deferredBefore) {
     final live = [
       for (final element in record)
         if (element.mounted) element,
@@ -613,10 +748,8 @@ class BuildOwner {
       unmountRecursively(element, drop);
     }
     _dirtyElements.removeAll(record);
-    for (final element in record) {
-      _awaitingRebuild.remove(element);
-      _awaitingDrop.remove(element);
-    }
+    _robbed.removeWhere((moved) => record.contains(moved.element));
+    _displaced.removeWhere((moved) => record.contains(moved.element));
     _globalKeyPlacements.removeWhere((_, parent) => record.contains(parent));
     // What the failed mount deferred to a finalize it will not reach: the
     // values its providers replaced. Their subtree is down now.
@@ -731,6 +864,7 @@ class BuildOwner {
         // next one; what it recorded about a key that moved is settled by
         // the finalize that follows a good build.
         _globalKeyPlacements.clear();
+        _passThrew();
         rethrow;
       } finally {
         _builtThisPass = null;
@@ -784,6 +918,29 @@ class BuildOwner {
     _dirtyElements.clear();
     _flushAnnounced = false;
   }
+}
+
+// What the owner remembers about a GlobalKey that moved: [element] is the
+// parent a keyed child was taken from, or the element another one displaced.
+final class _MovedKey {
+  _MovedKey(this.element, this.key);
+
+  final Element element;
+  final GlobalKey key;
+
+  // The second place this key was last reported at, or null.
+  Element? reportedAt;
+}
+
+// A key found at two places at a finalize.
+final class _Duplicate {
+  _Duplicate(this.record, this.firstPlace, this.secondPlace);
+
+  final _MovedKey record;
+  final Element firstPlace;
+
+  // What the record remembers as reported.
+  final Element secondPlace;
 }
 
 /// Legacy name for [BuildOwner].

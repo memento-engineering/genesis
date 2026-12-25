@@ -104,6 +104,102 @@ StageElement _mount(BuildOwner owner, List<Component> children) =>
 
 List<RenderElement> _boxes(StageElement stage) => stage.renderChildren;
 
+/// Shows [child] and logs its disposal.
+class _Logged extends StatefulComponent {
+  const _Logged(this.name, this.log, {this.child = const Node('leaf')});
+
+  final String name;
+  final List<String> log;
+  final Component child;
+
+  @override
+  State<_Logged> createState() => _LoggedState();
+}
+
+class _LoggedState extends State<_Logged> {
+  @override
+  void dispose() {
+    component.log.add('dispose ${component.name}');
+    super.dispose();
+  }
+
+  @override
+  Component build(BuildContext context) => component.child;
+}
+
+/// A component driven from outside through its state.
+class _Live extends StatefulComponent {
+  const _Live(this.onState, this.builder);
+
+  final void Function(_LiveState state) onState;
+  final Component Function(_LiveState state) builder;
+
+  @override
+  State<_Live> createState() => _LiveState();
+}
+
+class _LiveState extends State<_Live> {
+  int n = 0;
+  int builds = 0;
+
+  void set(int value) => setState(() => n = value);
+
+  void poke() => setState(() {});
+
+  @override
+  void initState() {
+    super.initState();
+    component.onState(this);
+  }
+
+  @override
+  Component build(BuildContext context) {
+    builds++;
+    return component.builder(this);
+  }
+}
+
+class _Provide extends StatefulComponent {
+  const _Provide(this.value);
+
+  final int value;
+
+  @override
+  State<_Provide> createState() => _ProvideState();
+}
+
+class _ProvideState extends State<_Provide> {
+  @override
+  Component build(BuildContext context) => InheritedComponent<int>(
+    value: component.value,
+    child: const _Dependent(),
+  );
+}
+
+class _Dependent extends StatelessComponent {
+  const _Dependent();
+
+  @override
+  Component build(BuildContext context) =>
+      Text('v${context.dependOnInheritedValueOfExactType<int>()}');
+}
+
+/// The first element under [root], in tree order, that satisfies [test].
+Element _find(Element root, bool Function(Element element) test) {
+  Element? found;
+  void walk(Element e) {
+    if (found != null) return;
+    if (test(e)) {
+      found = e;
+      return;
+    }
+    e.visitChildren(walk);
+  }
+
+  walk(root);
+  return found!;
+}
+
 void main() {
   const cargoKey = GlobalValueKey<String>('cargo');
 
@@ -262,4 +358,92 @@ void main() {
       await second.close();
     },
   );
+
+  for (final inFrame in [false, true]) {
+    test('a child dropped by a direct update made '
+        '${inFrame ? 'from onFrame' : 'outside a frame'} is unmounted and the '
+        'stage goes on flushing', () async {
+      final log = <String>[];
+      late _LiveState other;
+      void Function()? onFrame;
+      final owner = BuildOwner();
+      final root = owner.mountRoot(
+        Stage(
+          width: 10,
+          height: 4,
+          sink: RecordingSink(),
+          onFrame: (_) {
+            final run = onFrame;
+            onFrame = null;
+            run?.call();
+          },
+          children: [
+            _Logged('ctl', log, child: _Logged('gone', log)),
+            _Live((s) => other = s, (_) => const Node('other')),
+          ],
+        ),
+      );
+      final ctl = _find(root, (e) => e.component is _Logged);
+      void update() =>
+          ctl.update(_Logged('ctl', log, child: const Node('none')));
+      await pumpEventQueue();
+      if (inFrame) {
+        onFrame = update;
+        // Node is no render element, so the rebuild alone gives a frame.
+        other.poke();
+      } else {
+        update();
+      }
+      await pumpEventQueue();
+      expect(onFrame, isNull, reason: 'the update must have run');
+      final before = other.builds;
+      other.poke();
+      await pumpEventQueue();
+      other.poke();
+      await pumpEventQueue();
+      expect((log.contains('dispose gone'), other.builds - before), (true, 2));
+    });
+  }
+
+  test('a direct update made in onFrame is drawn, and so is a later '
+      'setState elsewhere', () async {
+    late _LiveState other;
+    void Function()? hook;
+    final stage =
+        BuildOwner().mountRoot(
+              Stage(
+                width: 20,
+                height: 4,
+                sink: RecordingSink(),
+                onFrame: (_) {
+                  final h = hook;
+                  hook = null;
+                  h?.call();
+                },
+                children: [
+                  const _Provide(1),
+                  _Live((s) => other = s, (s) => Text('n${s.n}')),
+                ],
+              ),
+            )
+            as StageElement;
+    String screen() => stage.grid.frontToString();
+    await pumpEventQueue();
+    expect(screen(), allOf(contains('v1'), contains('n0')));
+
+    final p = _find(stage, (e) => e.component is _Provide);
+    hook = () => p.update(const _Provide(2));
+    other.set(1);
+    await pumpEventQueue();
+    expect(hook, isNull);
+    final afterUpdate = screen();
+    other.set(7);
+    await pumpEventQueue();
+    final afterSet = screen();
+    expect(
+      [afterUpdate.contains('v2'), afterSet.contains('n7')],
+      [true, true],
+      reason: 'after update: $afterUpdate / after setState: $afterSet',
+    );
+  });
 }

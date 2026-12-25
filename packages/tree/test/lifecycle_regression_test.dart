@@ -119,6 +119,24 @@ List<Element> _boxes(Element root, String name) => elementsWhere(root, (e) {
   return component is _Box && component.name == name;
 });
 
+/// Makes every [_Panel] build throw while set.
+bool _panelFails = false;
+
+class _Panel extends StatelessComponent {
+  const _Panel(this.text, {super.key});
+  final String text;
+  @override
+  Component build(BuildContext context) {
+    if (_panelFails) throw StateError('panel');
+    return Leaf(text);
+  }
+}
+
+List<String> _tags(Element root) => [
+  for (final e in elementsWhere(root, (e) => e is LeafElement))
+    (e.component as Leaf).tag,
+];
+
 void main() {
   test('a mark made after a flush that threw is announced', () {
     final log = <String>[];
@@ -567,5 +585,178 @@ void main() {
 
     owner.unmountRoot();
     expect(_disposals(log), ['dispose C0', 'dispose R']);
+  });
+
+  group('a retry with the component instance whose build threw', () {
+    setUp(() => _panelFails = false);
+
+    test('rebuilds the element', () {
+      late HostState host;
+      final owner = BuildOwner();
+      final root = owner.mountRoot(Host(const _Panel('1'), (s) => host = s));
+      _panelFails = true;
+      host.show(const _Panel('2'));
+      expect(owner.flush, throwsStateError);
+      _panelFails = false;
+      host.show(const _Panel('2'));
+      owner.flush();
+      expect(_tags(root), ['2']);
+    });
+
+    test('rebuilds an element let go after its update threw, when that '
+        'instance takes it back', () {
+      final g = GlobalKey(debugLabel: 'k');
+      late HostState a, b;
+      final owner = BuildOwner();
+      final root = owner.mountRoot(
+        Node(
+          'root',
+          children: [
+            Host(const Leaf('a'), (s) => a = s),
+            Host(_Panel('1', key: g), (s) => b = s),
+          ],
+        ),
+      );
+      final second = _Panel('2', key: g);
+      _panelFails = true;
+      a.show(second);
+      b.show(const Leaf('b'));
+      expect(owner.flush, throwsStateError);
+      _panelFails = false;
+      a.show(second);
+      owner.flush();
+      expect(_tags(root), ['2', 'b']);
+    });
+  });
+
+  test('setState works again after a setState during build threw', () {
+    late _BoxState state;
+    var pokeInBuild = false;
+    var builds = 0;
+    var announced = 0;
+    final owner = BuildOwner();
+    final root = owner.mountRoot(
+      _Box(
+        'S',
+        <String>[],
+        onInit: (s) => state = s,
+        builder: (s) {
+          builds++;
+          if (pokeInBuild) s.refresh();
+          return Leaf('$builds');
+        },
+      ),
+    );
+    owner.onNeedsFlush = () => announced++;
+    pokeInBuild = true;
+    state.refresh();
+    expect(owner.flush, throwsStateError);
+    pokeInBuild = false;
+    announced = 0;
+    state.refresh();
+    owner.flush();
+    expect([builds, announced, ..._tags(root)], [3, 1, '3']);
+  });
+
+  group('during a build that mountRoot runs', () {
+    for (final (name, call) in <(String, void Function(BuildOwner))>[
+      ('flush', (o) => o.flush()),
+      ('finalizeTree', (o) => o.finalizeTree()),
+      ('unmountRoot', (o) => o.unmountRoot()),
+    ]) {
+      test('$name throws', () {
+        final owner = BuildOwner();
+        Object? error;
+        owner.mountRoot(
+          _Box(
+            'R',
+            <String>[],
+            builder: (_) {
+              try {
+                call(owner);
+              } catch (e) {
+                error = e;
+              }
+              return const Leaf('x');
+            },
+          ),
+        );
+        expect(error, isA<StateError>());
+      });
+    }
+
+    test('a flush orphans no State', () {
+      final log = <String>[];
+      final owner = BuildOwner();
+      var flushed = false;
+      try {
+        owner.mountRoot(
+          _Box(
+            'R',
+            log,
+            onInit: (s) => s.refresh(),
+            builder: (_) => _Box(
+              'B',
+              log,
+              builder: (_) => _Box(
+                'C',
+                log,
+                builder: (_) {
+                  if (!flushed) {
+                    flushed = true;
+                    owner.flush();
+                  }
+                  return const Leaf('x');
+                },
+              ),
+            ),
+          ),
+        );
+      } on StateError catch (_) {
+        // The refusal the contract asks for; the mount is then unwound.
+      }
+      owner.unmountRoot();
+      expect(
+        log.where((e) => e == 'dispose B').length,
+        log.where((e) => e == 'init B').length,
+        reason: '$log',
+      );
+    });
+  });
+
+  test('flush throws from a State.deactivate that unmountRoot runs', () {
+    final owner = BuildOwner();
+    Object? error;
+    owner.mountRoot(
+      _Box(
+        'D',
+        <String>[],
+        onDeactivate: (_) {
+          try {
+            owner.flush();
+          } catch (e) {
+            error = e;
+          }
+        },
+        builder: _leaf,
+      ),
+    );
+    owner.unmountRoot();
+    expect(error, isA<StateError>());
+  });
+
+  test('a driver attached after a direct update dropped a child is still '
+      'called', () {
+    late HostState host;
+    final hostComponent = Host(const Leaf('a'), (s) => host = s);
+    final owner = BuildOwner();
+    final root = owner.mountRoot(
+      Node('root', children: [hostComponent, const Leaf('gone')]),
+    );
+    root.update(Node('root', children: [hostComponent]));
+    var calls = 0;
+    owner.onNeedsFlush = () => calls++;
+    host.show(const Leaf('b'));
+    expect(calls, 1);
   });
 }

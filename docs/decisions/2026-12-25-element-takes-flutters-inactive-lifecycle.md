@@ -81,8 +81,9 @@ flush.
 `BuildOwner.finalizeTree()` is public and does what the end of a flush does. A
 reconcile made outside a flush that drops an element calls `onNeedsFlush`, as
 a mark does; this amends the sentence of genesis#adr-0001-foundations that
-ties `onNeedsFlush` to the dirty set alone. `unmountRoot()` and a root mount
-made outside a flush finalize before they return.
+ties `onNeedsFlush` to the dirty set alone. `unmountRoot()` finalizes before
+it returns, and so does a root mount made outside a flush that left no
+element dirty.
 
 **D6. An element that owns children follows the lifecycle.** It drops a child
 with `deactivateChild`, overrides `forgetChild` to let go of a child that

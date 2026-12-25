@@ -147,6 +147,58 @@ String dumpTree(Element root) {
   return lines.join('\n');
 }
 
+// --- a component whose disposal throws --------------------------------------
+
+class _ThrowsOnDispose extends StatefulComponent {
+  const _ThrowsOnDispose({super.key});
+
+  @override
+  State<_ThrowsOnDispose> createState() => _ThrowsOnDisposeState();
+}
+
+class _ThrowsOnDisposeState extends State<_ThrowsOnDispose> {
+  @override
+  Component build(BuildContext context) => const Field('live', 'live');
+
+  @override
+  void dispose() {
+    super.dispose();
+    throw StateError('dispose boom');
+  }
+}
+
+/// The fixture registry plus `live`, a leaf whose disposal throws.
+ComponentRegistry _registryWithThrowingDispose() => ComponentRegistry(
+  catalogName: componentRegistry.catalogName,
+  catalogVersion: componentRegistry.catalogVersion,
+  entries: {
+    ...componentRegistry.entries,
+    'live': RegistryEntry(
+      container: false,
+      knownProps: const {},
+      build: (props, children, key) => _ThrowsOnDispose(key: key),
+    ),
+  },
+);
+
+/// A root node over [children], each an id and its component.
+UpdateComponents _form(Map<String, Map<String, Object?>> children) => msg({
+  'version': 'v0.9',
+  'updateComponents': {
+    'surfaceId': 'main',
+    'components': [
+      {
+        'id': 'root',
+        'component': 'node',
+        'name': 'form',
+        'children': children.keys.toList(),
+      },
+      for (final MapEntry(:key, :value) in children.entries)
+        {'id': key, ...value},
+    ],
+  },
+});
+
 void main() {
   final catalog = Catalog.parse(
     File('test/src/consent_fixture.catalog.json').readAsStringSync(),
@@ -431,5 +483,32 @@ void main() {
       surface.owner.flush();
       expect(renderedValue(root, 'cA'), '42');
     });
+  });
+
+  test('an apply that threw in a disposal, after the tree took the message, '
+      'leaves the router routing on that message', () {
+    final router = ConsentRouter(
+      surface: DialogueSurface(registry: _registryWithThrowingDispose()),
+      catalog: catalog,
+    );
+    final root = router.mount(
+      _form({
+        'a': {'component': 'live'},
+      }),
+    );
+    expect(
+      () => router.apply(
+        _form({
+          'c': {'component': 'counter', 'label': 'c', 'start': 0},
+        }),
+      ),
+      throwsA(
+        isA<StateError>().having((e) => e.message, 'message', 'dispose boom'),
+      ),
+    );
+    final keys = <Object?>[];
+    root.visitChildren((c) => keys.add(c.key));
+    expect(keys, [const ValueKey('c')]);
+    expect(router.route(press('c')), isA<Applied>());
   });
 }

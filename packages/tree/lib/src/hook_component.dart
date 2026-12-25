@@ -321,29 +321,39 @@ class HookElement extends BuildableElement {
         return true;
       }
 
-      // Two-phase (React order): run ALL previous cleanups, then ALL effects,
-      // so a cleanup that releases a resource runs before any effect that
-      // re-acquires it.
-      for (final hook in pending) {
-        if (hook.pendingEffect == null) continue;
-        if (stopped()) return;
-        final cleanup = hook.cleanup;
-        hook.cleanup = null;
-        cleanup?.call();
-      }
-      for (final hook in pending) {
-        final effect = hook.pendingEffect;
-        if (effect == null) continue;
-        if (stopped()) return;
-        hook.pendingEffect = null;
-        final cleanup = effect();
-        if (mounted) {
-          hook.cleanup = cleanup;
-        } else {
-          // The effect unmounted its own element: the teardown that would
-          // have run this cleanup is over.
+      try {
+        // Two-phase (React order): run ALL previous cleanups, then ALL
+        // effects, so a cleanup that releases a resource runs before any
+        // effect that re-acquires it.
+        for (final hook in pending) {
+          if (hook.pendingEffect == null) continue;
+          if (stopped()) return;
+          final cleanup = hook.cleanup;
+          hook.cleanup = null;
           cleanup?.call();
         }
+        for (final hook in pending) {
+          final effect = hook.pendingEffect;
+          if (effect == null) continue;
+          if (stopped()) return;
+          hook.pendingEffect = null;
+          final cleanup = effect();
+          if (mounted) {
+            hook.cleanup = cleanup;
+          } else {
+            // The effect unmounted its own element: the teardown that would
+            // have run this cleanup is over.
+            cleanup?.call();
+          }
+        }
+      } catch (_) {
+        // One cleanup or effect threw. It is not tried again, but those
+        // after it still run, in a microtask of their own.
+        if (mounted) {
+          _pendingEffects = [...pending, ...?_pendingEffects];
+          if (active) _scheduleEffects();
+        }
+        rethrow;
       }
     });
   }

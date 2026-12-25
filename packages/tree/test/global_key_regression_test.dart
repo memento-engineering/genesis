@@ -126,6 +126,57 @@ final _throwsBomb = throwsA(
   isA<StateError>().having((e) => e.message, 'message', 'bomb'),
 );
 
+/// Logs `init` and `dispose` under [name].
+final class _Logged extends StatefulComponent {
+  const _Logged(this.name, this.log, {super.key});
+  final String name;
+  final List<String> log;
+  @override
+  State<_Logged> createState() => _LoggedState();
+}
+
+final class _LoggedState extends State<_Logged> {
+  @override
+  void initState() => component.log.add('init ${component.name}');
+  @override
+  Component build(BuildContext context) => const Leaf('logged');
+  @override
+  void dispose() => component.log.add('dispose ${component.name}');
+}
+
+/// A component of a second type, to swap types under one key.
+final class _Wrapper extends StatelessComponent {
+  const _Wrapper({this.child = const Leaf('wrapped'), super.key});
+  final Component child;
+  @override
+  Component build(BuildContext context) => child;
+}
+
+/// A component whose own build throws, and that can carry a key.
+final class _KeyedBomb extends StatelessComponent {
+  const _KeyedBomb({super.key});
+  @override
+  Component build(BuildContext context) => throw StateError('bomb');
+}
+
+/// A stateful [Nest] link.
+final class _Link extends SingleChildStatefulComponent {
+  const _Link(this.name, this.log, {super.key});
+  final String name;
+  final List<String> log;
+  @override
+  SingleChildState<_Link> createState() => _LinkState();
+}
+
+final class _LinkState extends SingleChildState<_Link> {
+  @override
+  void initState() => component.log.add('init ${component.name}');
+  @override
+  Component buildWithChild(BuildContext context, Component child) => child;
+  @override
+  void dispose() => component.log.add('dispose ${component.name}');
+}
+
 void main() {
   late BuildOwner owner;
   setUp(() => owner = BuildOwner());
@@ -452,5 +503,211 @@ void main() {
     final element = _keyed(root, _k).single;
     expect(element.active, isTrue);
     expect(_keyed(_named(root, 'old'), _k), [same(element)]);
+  });
+
+  group('a failed mount of another type under a held GlobalKey, when the '
+      'component under the key throws', () {
+    final g = GlobalKey(debugLabel: 'k');
+    late List<String> log;
+    late HostState a;
+    late HostState b;
+    late Element root;
+
+    setUp(() {
+      log = [];
+      root = owner.mountRoot(
+        Node(
+          'root',
+          children: [
+            Host(const Leaf('a'), (s) => a = s),
+            Host(_Logged('X', log, key: g), (s) => b = s),
+          ],
+        ),
+      );
+      a.show(_KeyedBomb(key: g));
+      expect(owner.flush, _throwsBomb);
+      a.show(const Leaf('a'));
+      owner.flush();
+      log.clear();
+    });
+
+    test('leaves the holder movable with its state', () {
+      a.show(_Logged('X', log, key: g));
+      b.show(const Leaf('b'));
+      owner.flush();
+      expect(log, isEmpty);
+    });
+
+    test('leaves a later duplicate of the key detected', () {
+      a.show(_Logged('X', log, key: g));
+      Object? error;
+      try {
+        owner.flush();
+      } catch (e) {
+        error = e;
+      }
+      final holders = _keyed(root, g).length;
+      expect(error, isA<StateError>(), reason: '$holders active holders');
+    });
+  });
+
+  test('a failed mount of another type under a held GlobalKey, when a '
+      'descendant throws, leaves the key with its holder, so the next '
+      'duplicate is reported', () {
+    final log = <String>[];
+    final g = GlobalKey();
+    late HostState q;
+    final root = owner.mountRoot(
+      Node(
+        'r',
+        children: [
+          Node('p', children: [_Logged('s', log, key: g)]),
+          Host(const Node('q'), (s) => q = s),
+        ],
+      ),
+    );
+    q.show(
+      Node(
+        'q',
+        children: [_Wrapper(key: g, child: const Bomb())],
+      ),
+    );
+    expect(owner.flush, _throwsBomb);
+    expect(_keyed(root, g), hasLength(1));
+    q.show(Node('q', children: [_Logged('s', log, key: g)]));
+    expect(owner.flush, _throwsDuplicate);
+  });
+
+  test('a flush after a direct update that threw past a GlobalKey take '
+      'reports no duplicate key', () {
+    final g = GlobalKey(debugLabel: 'k');
+    final log = <String>[];
+    Component x() => _Logged('X', log, key: g);
+    final root = owner.mountRoot(
+      Node(
+        'root',
+        children: [
+          const Node('p2', key: Key('p2')),
+          Node('p1', key: const Key('p1'), children: [x()]),
+        ],
+      ),
+    );
+    expect(
+      () => root.update(
+        Node(
+          'root',
+          children: [
+            Node('p2', key: const Key('p2'), children: [x(), const Bomb()]),
+            const Node('p1', key: Key('p1')),
+          ],
+        ),
+      ),
+      _throwsBomb,
+    );
+    expect(owner.flush, returnsNormally, reason: '$log');
+  });
+
+  test('a parent that lost its keyed child in a flush that threw is reported '
+      'by the flush that succeeds', () {
+    final log = <String>[];
+    final g = GlobalKey();
+    late HostState q;
+    late HostState z;
+    owner.mountRoot(
+      Node(
+        'r',
+        children: [
+          Node('p', children: [_Logged('s', log, key: g)]),
+          Host(const Node('q'), (s) => q = s),
+          Host(const Leaf('z'), (s) => z = s),
+        ],
+      ),
+    );
+    q.show(Node('q', children: [_Logged('s', log, key: g)]));
+    z.show(const Bomb());
+    expect(owner.flush, _throwsBomb);
+    z.show(const Leaf('z'));
+    expect(owner.flush, _throwsDuplicate);
+  });
+
+  group('a type swap under a GlobalKey undone before the finalize', () {
+    late List<String> log;
+    late GlobalKey g;
+    late NodeElement q;
+
+    setUp(() {
+      log = [];
+      g = GlobalKey();
+      final root =
+          owner.mountRoot(
+                Node(
+                  'r',
+                  children: [
+                    Node('p', children: [_Logged('s', log, key: g)]),
+                    const Node('q'),
+                  ],
+                ),
+              )
+              as NodeElement;
+      q = root.children[1] as NodeElement;
+      q.update(Node('q', children: [_Wrapper(key: g)]));
+      q.update(const Node('q'));
+    });
+
+    test('is not reported as a duplicate', () {
+      expect(owner.flush, returnsNormally);
+    });
+
+    test('leaves the key with its holder, so a later duplicate is '
+        'reported', () {
+      try {
+        owner.flush();
+      } on StateError catch (_) {}
+      expect(() {
+        q.update(Node('q', children: [_Logged('s', log, key: g)]));
+        owner.flush();
+      }, _throwsDuplicate);
+    });
+  });
+
+  test('finalizeTree after a direct update keeps a keyed Nest link that a '
+      'pending rebuild takes', () {
+    final log = <String>[];
+    final a = _Link('a', log, key: GlobalKey());
+    final b = _Link('b', log, key: GlobalKey());
+    final root = owner.mountRoot(
+      Nest(children: [a, b], child: const Leaf('l')),
+    );
+    log.clear();
+    root.update(Nest(children: [b, a], child: const Leaf('l')));
+    owner.finalizeTree();
+    owner.flush();
+    expect(log, isEmpty);
+  });
+
+  test('finalizeTree does not report a parent whose pending rebuild drops the '
+      'key', () {
+    final log = <String>[];
+    final g = GlobalKey();
+    late HostState p;
+    final root =
+        owner.mountRoot(
+              Node(
+                'r',
+                children: [
+                  Host(
+                    Node('p', children: [_Logged('s', log, key: g)]),
+                    (s) => p = s,
+                  ),
+                  const Node('q'),
+                ],
+              ),
+            )
+            as NodeElement;
+    p.show(const Node('p'));
+    root.children[1].update(Node('q', children: [_Logged('s', log, key: g)]));
+    expect(owner.finalizeTree, returnsNormally);
+    owner.flush();
+    expect(log, ['init s']);
   });
 }

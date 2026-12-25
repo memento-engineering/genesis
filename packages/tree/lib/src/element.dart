@@ -181,8 +181,9 @@ abstract class Element with Diagnosticable, DiagnosticableTree {
         try {
           owner?.scheduleRebuildFor(this);
         } catch (_) {
-          // Refused, so not filed: a later mark must be able to file it.
-          _dirty = false;
+          // When the mark was refused it is not filed, and a later mark must
+          // be able to file it. When only the announcement threw, it is.
+          if (!owner!.isFiledForRebuild(this)) _dirty = false;
           rethrow;
         }
       case _ElementLifecycle.inactive:
@@ -209,15 +210,35 @@ abstract class Element with Diagnosticable, DiagnosticableTree {
       owner.elementRebuilding(this);
       final enclosing = _rebuilding;
       _rebuilding = true;
-      // Until the build returns, it has not been made good.
-      _buildFailed = true;
+      final hadFailed = _buildFailed;
       try {
         owner.runElementBuild(this, performRebuild);
         _buildFailed = false;
+      } catch (_) {
+        _buildFailed = true;
+        rethrow;
       } finally {
         _rebuilding = enclosing;
       }
+      if (hadFailed) _retryFailedAncestors();
     }
+  }
+
+  // This element's build threw earlier and has now returned. The elements
+  // above it that were building when it threw never finished: they stored a
+  // new component and reconciled only the children before this one. The
+  // topmost of them is filed for rebuild, and its rebuild reaches the rest.
+  // One that is rebuilding now is finishing already.
+  void _retryFailedAncestors() {
+    Element? top;
+    for (
+      var e = _parent;
+      e != null && e._buildFailed && !e._rebuilding;
+      e = e._parent
+    ) {
+      top = e;
+    }
+    if (top != null) owner!.retryFailedBuild(top);
   }
 
   // True while [rebuild] runs [performRebuild] for this element.
@@ -640,6 +661,21 @@ abstract class Element with Diagnosticable, DiagnosticableTree {
     owner!.addInactive(element);
   }
 
+  // Throws when this element is [holder] or sits beneath it.
+  void _checkNotBeneath(Element holder, GlobalKey key) {
+    for (Element? e = this; e != null; e = e._parent) {
+      if (identical(e, holder)) {
+        throw StateError(
+          'Duplicate GlobalKey $key: a component that carries it was placed '
+          'inside the subtree of the element that already holds it (element '
+          '${holder.elementId}, ${holder._component.runtimeType}). A '
+          'GlobalKey names one element, and an element cannot be moved under '
+          'itself.',
+        );
+      }
+    }
+  }
+
   // The element registered under [key], released from wherever it is, or null
   // when a new element must be created.
   Element? _takeByGlobalKey(GlobalKey key, Component newComponent) {
@@ -647,26 +683,23 @@ abstract class Element with Diagnosticable, DiagnosticableTree {
     // Throws when another active element placed this key in the reconcile
     // now running and has not dropped it.
     owner.placeGlobalKey(key, this, reconciling: _rebuilding);
-    final element = owner.elementForGlobalKey(key);
+    var element = owner.elementForGlobalKey(key);
     if (element == null) return null;
     // Checked before the type: the holder cannot leave the tree without what
     // is being placed beneath it, whatever either of them is.
-    for (Element? e = this; e != null; e = e._parent) {
-      if (identical(e, element)) {
-        throw StateError(
-          'Duplicate GlobalKey $key: a component that carries it was placed '
-          'inside the subtree of the element that already holds it (element '
-          '${element.elementId}, ${element._component.runtimeType}). A '
-          'GlobalKey names one element, and an element cannot be moved under '
-          'itself.',
-        );
-      }
-    }
+    _checkNotBeneath(element, key);
     if (!Component.canUpdate(element._component, newComponent)) {
-      // Another type under the same key takes a new element. The old one must
-      // have left the tree by the end of the flush.
-      owner.expectDropped(key, element);
-      return null;
+      // The holder is of another type. The element that held the key before
+      // it may still be mounted, and then this is that element's move.
+      final earlier = owner.reinstateDisplaced(key, newComponent);
+      if (earlier == null) {
+        // Another type under the same key takes a new element. The old one
+        // must have left the tree by the end of the flush.
+        owner.expectDropped(key, element);
+        return null;
+      }
+      _checkNotBeneath(earlier, key);
+      element = earlier;
     }
     final parent = element._parent;
     if (parent != null) {
@@ -834,6 +867,11 @@ bool buildFailedAtOrAbove(Element element) {
   }
   return false;
 }
+
+/// Package-internal: marks [element] dirty without filing or announcing it.
+/// The owner files it itself.
+@internal
+void markDirtyUnscheduled(Element element) => element._dirty = true;
 
 /// Package-internal: the order in which [element] mounted under its owner.
 @internal

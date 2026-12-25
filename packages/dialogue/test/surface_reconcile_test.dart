@@ -1,5 +1,6 @@
 import 'package:genesis_dialogue/genesis_dialogue.dart';
 import 'package:genesis_perception/genesis_perception.dart';
+import 'package:genesis_taxonomy/genesis_taxonomy.dart';
 import 'package:test/test.dart';
 
 import 'src/dialogue_fixture.g.dart';
@@ -87,6 +88,53 @@ Map<String, Object?> v2() => {
 /// Returns the direct child of [node] whose Component key equals [id].
 Element childById(NodeElement node, String id) =>
     node.children.firstWhere((c) => c.key == ValueKey(id));
+
+/// Counts its disposals into [onDispose].
+class _Disposable extends StatefulComponent {
+  const _Disposable(this.onDispose, {super.key});
+
+  final void Function() onDispose;
+
+  @override
+  State<_Disposable> createState() => _DisposableState();
+}
+
+class _DisposableState extends State<_Disposable> {
+  @override
+  Component build(BuildContext context) => const Field('live', 'live');
+
+  @override
+  void dispose() {
+    component.onDispose();
+    super.dispose();
+  }
+}
+
+class _Bomb extends StatelessComponent {
+  const _Bomb({super.key});
+
+  @override
+  Component build(BuildContext context) => throw StateError('bomb');
+}
+
+/// A root node over [children], each an id and its component.
+UpdateComponents _form(Map<String, Map<String, Object?>> children) =>
+    parseUpdateComponents({
+      'version': 'v0.9',
+      'updateComponents': {
+        'surfaceId': 'main',
+        'components': [
+          {
+            'id': 'root',
+            'component': 'node',
+            'name': 'form',
+            'children': children.keys.toList(),
+          },
+          for (final MapEntry(:key, :value) in children.entries)
+            {'id': key, ...value},
+        ],
+      },
+    });
 
 void main() {
   group('mount: deserialize -> buildComponentTree -> mountRoot', () {
@@ -215,5 +263,44 @@ void main() {
       expect(identical(addrAfter, addrElement), isTrue);
       expect(identical(addrAfter.children.single, streetElement), isTrue);
     });
+  });
+
+  test('an apply that throws part way has disposed what it removed', () {
+    var disposed = 0;
+    final surface = DialogueSurface(
+      registry: ComponentRegistry(
+        catalogName: componentRegistry.catalogName,
+        catalogVersion: componentRegistry.catalogVersion,
+        entries: {
+          ...componentRegistry.entries,
+          'live': RegistryEntry(
+            container: false,
+            knownProps: const {},
+            build: (props, children, key) =>
+                _Disposable(() => disposed++, key: key),
+          ),
+          'bomb': RegistryEntry(
+            container: false,
+            knownProps: const {},
+            build: (props, children, key) => _Bomb(key: key),
+          ),
+        },
+      ),
+    );
+    surface.mount(
+      _form({
+        'a': {'component': 'live'},
+      }),
+    );
+    expect(
+      () => surface.apply(
+        _form({
+          'a': {'component': 'field', 'name': 'A', 'value': 'a'},
+          'z': {'component': 'bomb'},
+        }),
+      ),
+      throwsA(isA<StateError>().having((e) => e.message, 'message', 'bomb')),
+    );
+    expect(disposed, 1);
   });
 }

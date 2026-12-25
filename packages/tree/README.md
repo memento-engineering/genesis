@@ -59,7 +59,11 @@ again, or `BuildOwner` unmounts it. So:
   element's `BuildContext` throws on every member but `mounted`.
 - A reconcile made outside a flush (a direct `Element.update`) drops elements
   too; `BuildOwner.finalizeTree()` unmounts them without waiting for the next
-  flush.
+  flush. While an element is still dirty it does nothing: the flush that
+  builds that element unmounts them.
+- `flush`, `finalizeTree` and `unmountRoot` throw when called from a build or
+  a disposal. An `onNeedsFlush` callback schedules the flush; it does not
+  call it.
 - An element that owns children drops one with `deactivateChild`, overrides
   `forgetChild`, and does not unmount its children in `unmount`.
 
