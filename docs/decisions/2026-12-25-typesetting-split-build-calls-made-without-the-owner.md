@@ -51,6 +51,11 @@ genesis#render-tree-and-binding-build-calls-made-without-the-owner.
   schedules no further frame. What it left is served by the next frame that
   is asked for: by a mark, by a paint a render object asks for, or by
   `scheduleFrame`.
+* A mark that a notifier makes in the render or paint step of a frame that
+  throws is delivered inside that frame, so it asks for no frame either. The
+  element it marked builds in the next frame that is asked for.
+* A direct `update` of a render element that throws part way leaves that
+  element's children list owed, for the next frame that is asked for.
 
 The earlier call let a failing frame paint and schedule its own follow-up.
 Under it a painter that marks its tree and throws every time ran without
@@ -107,13 +112,23 @@ follows from a rule of the base and was kept.
 * A stage that a `GlobalKey` moves is not rebuilt by the move. The root of a
   render tree finds its binding without a dependency, because the binding
   of a tree never changes.
+* When a painter throws inside the subtree paint of a region above it, the
+  regions of that subtree the paint did not reach are owed, dirty or not,
+  and the next frame that is asked for paints them. Before, a clean region
+  the ancestor had blanked stayed blank.
+* When a layout throws after it moved regions, the layout that serves it
+  still clears the cells they left. Before, those rows stayed on screen.
 
 **D8. A stage reports the work it owes.** `StageRenderOwner.needsPaint` is
-true while a relayout is owed or a dirty region waits, so the binding gives
-the stage its paint step in the next frame that runs, and schedules that
-frame itself unless the frame before threw. A parent region remembers where
-it placed each child, so the stage a region left clears its cells even when
-another stage has laid the region out first.
+true while a relayout is owed, a dirty region waits, or a build beneath the
+stage has a frame to record, and for nothing else: a repaint asked for
+during the paint step that the same step still served leaves nothing owed.
+The binding gives the stage its paint step in the next frame that runs, and
+schedules that frame itself unless the frame before threw. A parent region
+remembers where it placed each child, so the stage a region left clears its
+cells even when another stage has laid the region out first. A region that
+asks for a relayout while it is in no stage remembers it, and the stage
+that takes it lays out.
 
 ### Consequences
 
@@ -133,6 +148,8 @@ another stage has laid the region out first.
 `packages/typesetting/test/paint_order_test.dart` and
 `packages/typesetting/test/key_move_regression_test.dart` pin D7.
 `packages/typesetting/test/owed_work_regression_test.dart` pins D8.
+`packages/typesetting/test/failed_reconcile_regression_test.dart` pins what
+a reconcile that throws part way leaves a stage showing.
 `packages/typesetting/test/render_region_test.dart` pins D3.
 `packages/typesetting/test/stage_test.dart` pins D4.
 `packages/dialogue/test/surface_binding_test.dart` pins D5.

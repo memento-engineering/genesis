@@ -66,7 +66,9 @@ class StageRenderOwner extends RenderOwner {
   bool _needsLayout = true;
   bool _rectChanged = false;
   bool _renderFailed = false;
-  bool _rebuiltHere = false;
+  // Whether the running frame is one this stage records, also when no
+  // region is dirty: something was built beneath it, or it was laid out.
+  bool _takesFrame = false;
   bool _painted = false;
   int _flushCount = 0;
   List<Element> _rebuilt = const [];
@@ -77,13 +79,14 @@ class StageRenderOwner extends RenderOwner {
   /// The number of frames this stage took part in after frame 0.
   int get flushCount => _flushCount;
 
-  /// Whether the stage has something to lay out or paint: a paint or a
-  /// relayout that was asked for, or regions a frame that threw did not
-  /// reach. False while the stage is out of the element tree.
+  /// Whether the stage has something to lay out or paint: a region that
+  /// waits for its paint, a relayout that is owed, or a frame to record for
+  /// a build beneath it. A repaint asked for during the paint step that the
+  /// same step still served leaves nothing owed. False while the stage is
+  /// out of the element tree.
   @override
   bool get needsPaint =>
-      super.needsPaint ||
-      (hasActiveRoot && (_needsLayout || _dirty.isNotEmpty));
+      hasActiveRoot && (_takesFrame || _needsLayout || _dirty.isNotEmpty);
 
   /// Adds [object] to the dirty regions. Called by
   /// `RenderObject.markNeedsPaint`.
@@ -92,6 +95,8 @@ class StageRenderOwner extends RenderOwner {
     final region = object as RenderRegion;
     _dirty.add(region);
     _markedInPaint?.add(region);
+    // Its flow changed shape while it was in no stage.
+    if (region.takeOwedRelayout()) _needsLayout = true;
     super.requestPaint(object);
   }
 
@@ -142,7 +147,7 @@ class StageRenderOwner extends RenderOwner {
   // its own, also when no region changed.
   @override
   void rebuiltBeneath(RenderObject above) {
-    _rebuiltHere = true;
+    _takesFrame = true;
   }
 
   /// The render step: brings the children of the regions up to date, then
@@ -151,17 +156,16 @@ class StageRenderOwner extends RenderOwner {
   void flush(List<Element> rebuilt) {
     _rebuilt = rebuilt;
     _renderFailed = true;
-    _rebuiltHere = false;
+    _takesFrame = false;
     super.flush(rebuilt);
     final root = this.root;
     if (root == null || !hasActiveRoot) {
       _renderFailed = false;
       return;
     }
-    if (_rebuiltHere) super.requestPaint(root);
     if (_needsLayout) {
+      _takesFrame = true;
       _needsLayout = false;
-      _rectChanged = false;
       try {
         (root as RenderRegion).layout(
           Rect.fromLTWH(0, 0, grid.width, grid.height),
@@ -171,13 +175,19 @@ class StageRenderOwner extends RenderOwner {
         _needsLayout = true;
         rethrow;
       }
-      // A region moved, so the cells it left must be cleared.
-      if (_rectChanged) requestPaint(root);
+      // A region moved, so the cells it left must be cleared. The note
+      // outlives a layout that threw: the layout that serves it finds the
+      // rects in place already.
+      if (_rectChanged) {
+        _rectChanged = false;
+        requestPaint(root);
+      }
     }
     _renderFailed = false;
   }
 
   void _paintFrame(RenderRegion root) {
+    _takesFrame = false;
     final first = !_painted;
     _painted = true;
     if (!first) _flushCount++;
@@ -227,7 +237,15 @@ class StageRenderOwner extends RenderOwner {
         _dirty.remove(region);
         painted.add(region);
         repainted.add(region.rect);
-        region.paintSubtree(grid);
+        try {
+          region.paintSubtree(grid);
+        } catch (_) {
+          // The paint blanked cells of regions it then did not reach. They
+          // are owed, whether or not they were dirty; the one that threw
+          // counts as attempted.
+          _owePaintBeneath(region, painted);
+          rethrow;
+        }
         served.add(region);
       }
     } finally {
@@ -248,6 +266,15 @@ class StageRenderOwner extends RenderOwner {
     _frames.add(frame);
     if (bytes.isNotEmpty) _sink.add(bytes);
     _onFrame?.call(frame);
+  }
+
+  // Adds every region beneath [region] whose paint did not begin in this
+  // step to the dirty regions, without asking for a frame.
+  void _owePaintBeneath(RenderRegion region, Set<RenderRegion> painted) {
+    for (final child in region.regions) {
+      if (!painted.contains(child)) _dirty.add(child);
+      _owePaintBeneath(child, painted);
+    }
   }
 
   // Whether a region above [region] is in [served]: its subtree paint

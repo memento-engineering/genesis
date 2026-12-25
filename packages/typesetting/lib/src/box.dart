@@ -71,6 +71,11 @@ class BoxElement extends RenderElement {
 
   @override
   void performRebuild() {
+    // Before the children: when one of them throws, the box still shows the
+    // configuration it was given the next time it is painted.
+    region
+      ..title = _box.title
+      ..accent = _box.accent;
     _reconcile();
     super.performRebuild();
   }

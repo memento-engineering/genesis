@@ -294,6 +294,8 @@ class TreeBinding {
   ///   threw schedules no further frame. What it left is served by the next
   ///   frame that is asked for: by a mark, by a paint a render object asks
   ///   for, or by [scheduleFrame].
+  /// - A change held with [deferMark] in a frame that throws, in any of its
+  ///   steps, is delivered inside that frame and asks for no frame.
   ///
   /// A frame that did not throw and leaves a build or a paint owed schedules
   /// the next one.
@@ -367,6 +369,10 @@ class TreeBinding {
           }
         }
       }
+      // A mark that arrived in the render or paint step of a frame that
+      // threw runs here, inside the frame, so that it asks for no frame
+      // either: a painter that writes a notifier and throws does not loop.
+      if (firstError != null) _runMarks(keep);
     } finally {
       _inFrame = false;
     }

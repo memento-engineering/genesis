@@ -1,5 +1,9 @@
-// Guards two ways a frame can lose work it was told about: a mark announced
-// while the frame runs, and a render owner hook that throws.
+// Guards how a frame keeps track of work it was told about when code it calls
+// misbehaves: a mark announced while the frame runs, a render owner hook that
+// throws, and a painter that writes watched state and then throws.
+import 'dart:async';
+
+import 'package:genesis_tree/data.dart';
 import 'package:genesis_tree/genesis_tree.dart';
 import 'package:genesis_tree/rendering.dart';
 import 'package:test/test.dart';
@@ -68,6 +72,27 @@ class _FailingHookOwner extends RenderOwner {
   void rebuiltBeneath(RenderObject above) {
     if (fail) throw StateError('rebuiltBeneath');
   }
+}
+
+class _Counter extends StateNotifier<int> {
+  _Counter() : super(0);
+
+  void bump() => state = state + 1;
+}
+
+/// Shows the watched count as the field `n`.
+class _CountField extends StatelessComponent {
+  const _CountField();
+
+  @override
+  Component build(BuildContext context) => Field('n', context.watch<int>());
+}
+
+/// The data tree under [root] as a JSON document.
+String _json(RenderObject root) {
+  final out = StringBuffer();
+  const JsonFormatter().format(root as RenderData, out);
+  return out.toString();
 }
 
 void main() {
@@ -162,5 +187,49 @@ void main() {
     outside.mark();
     binding.pump();
     expect('${owner.root}', 'root(g(b()a()))');
+  });
+
+  test('a painter that writes a watched notifier and throws every time runs '
+      'once for each frame asked for, and the write is kept', () async {
+    final counter = _Counter();
+    var paints = 0;
+    var errors = 0;
+    var fail = false;
+    var shown = '';
+    final binding = TreeBinding()
+      ..attachRoot(
+        StateNotifierProvider<_Counter, int>.value(
+          counter,
+          child: Report(
+            onPaint: (root) {
+              paints++;
+              shown = _json(root);
+              // Bounds the run, so that a loop fails and does not hang.
+              if (!fail || paints > 50) return;
+              counter.bump();
+              throw StateError('bomb');
+            },
+            child: const _CountField(),
+          ),
+        ),
+      );
+    addTearDown(binding.dispose);
+    await pumpEventQueue();
+    paints = 0;
+    fail = true;
+
+    runZonedGuarded(counter.bump, (_, _) => errors++);
+    await pumpEventQueue();
+    expect((paints, errors), (1, 1));
+
+    // The next frame that is asked for shows the write, and a later write is
+    // still announced.
+    fail = false;
+    binding.scheduleFrame();
+    await pumpEventQueue();
+    expect((paints, shown), (2, '{"n":2}'));
+    counter.bump();
+    await pumpEventQueue();
+    expect((paints, shown), (3, '{"n":3}'));
   });
 }

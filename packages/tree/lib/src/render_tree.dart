@@ -229,6 +229,19 @@ abstract class RenderElement extends Element {
     binding.addRenderOwner(rootOwner);
   }
 
+  @override
+  @mustCallSuper
+  void update(Component newComponent) {
+    try {
+      super.update(newComponent);
+    } catch (_) {
+      // The reconcile may have moved children before it threw. The list is
+      // owed, and made by the next frame that is asked for.
+      _renderObject?._owner?._dirtyChildren.add(this);
+      rethrow;
+    }
+  }
+
   /// Brings the render object up to date with the component. A subclass with
   /// children reconciles them in its override, and calls `super`.
   @override

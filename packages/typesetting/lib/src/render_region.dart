@@ -64,7 +64,10 @@ abstract class RenderRegion extends RenderObject {
     );
     _regions = after;
     for (final region in after) {
-      if (!before.contains(region)) region.markNeedsPaint();
+      if (before.contains(region)) continue;
+      // Until this region places it, it is painted at the rect it brought.
+      _placed.putIfAbsent(region, () => region._rect);
+      region.markNeedsPaint();
     }
     var cellsLeft = false;
     for (final region in before) {
@@ -77,8 +80,30 @@ abstract class RenderRegion extends RenderObject {
   }
 
   /// Says that the flow changed shape, so the stage lays its regions out
-  /// again in the next frame. Does nothing while the region is in no stage.
-  void markNeedsLayout() => _stage?.scheduleRelayout();
+  /// again in the next frame. A region that is in no stage remembers it, and
+  /// the stage that takes it lays out.
+  void markNeedsLayout() {
+    final stage = _stage;
+    if (stage != null) {
+      stage.scheduleRelayout();
+      return;
+    }
+    _relayoutOwed = true;
+    // Counts as a change, so the stage that takes this region hears of it.
+    markNeedsPaint();
+  }
+
+  // Whether a relayout was asked for while this region was in no stage.
+  bool _relayoutOwed = false;
+
+  /// Whether a relayout was asked for while this region was in no stage,
+  /// which this call forgets. Called by the stage that takes the region.
+  @internal
+  bool takeOwedRelayout() {
+    final owed = _relayoutOwed;
+    _relayoutOwed = false;
+    return owed;
+  }
 
   /// Places this region at [newRect] and lays out its children with
   /// [performLayout]. A region whose rect changes is painted again.

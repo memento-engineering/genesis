@@ -1,6 +1,8 @@
 // Guards what a stage shows and records when a GlobalKey moves a region, or
-// the stage itself.
+// the stage itself: including a relayout asked for while the region is out of
+// the tree, and a region its parent never placed.
 import 'package:genesis_tree/genesis_tree.dart';
+import 'package:genesis_tree/rendering.dart';
 import 'package:genesis_typesetting/genesis_typesetting.dart';
 import 'package:test/test.dart';
 
@@ -80,6 +82,78 @@ class _GroupElement extends Element {
         if (!identical(held, child)) held,
     ];
     super.forgetChild(child);
+  }
+}
+
+/// A region the test holds: it shows [text] on its first row and takes [rows]
+/// rows.
+class _Region extends RenderRegion {
+  _Region(this.text);
+
+  final String text;
+  int rows = 1;
+
+  @override
+  int get flowHeight => rows;
+
+  @override
+  void paint(CellGrid grid) {
+    clearRect(grid);
+    grid.putText(rect.left, rect.top, text);
+  }
+}
+
+/// Puts [region] in the tree, with [child] beneath it. The region does not lay
+/// its children out, so a child is never placed.
+class _Shown extends RenderComponent {
+  const _Shown(this.region, {this.child, super.key});
+
+  final _Region region;
+  final Component? child;
+
+  @override
+  RenderElement createElement() => _ShownElement(this);
+
+  @override
+  _Region createRenderObject(BuildContext context) => region;
+}
+
+class _ShownElement extends RenderElement {
+  _ShownElement(_Shown super.component);
+
+  Element? _child;
+
+  void _reconcile() {
+    final child = (component as _Shown).child;
+    _child = updateChild(
+      _child,
+      child == null ? null : renderScopeFor(child),
+      null,
+    );
+  }
+
+  @override
+  void mount(Element? parent, Object? slot) {
+    super.mount(parent, slot);
+    _reconcile();
+  }
+
+  @override
+  void performRebuild() {
+    _reconcile();
+    super.performRebuild();
+  }
+
+  @override
+  void forgetChild(Element child) {
+    if (identical(_child, child)) _child = null;
+    super.forgetChild(child);
+  }
+
+  @override
+  void visitChildren(void Function(Element child) visitor) {
+    final child = _child;
+    if (child != null) visitor(child);
   }
 }
 
@@ -207,5 +281,89 @@ void main() {
     expect(sink.payloads, hasLength(1));
     expect(_front(_stagesBeneath(binding.rootElement!).single), before);
     expect(before, contains('a'));
+  });
+
+  test('a relayout asked for while a keyed region is out of the tree is done '
+      'when the region is taken back at its place', () {
+    late _LiveState live;
+    late _LiveState failing;
+    final region = _Region('a');
+    final kept = _Shown(region, key: GlobalKey());
+    final binding = TreeBinding()
+      ..attachRoot(
+        Stage(
+          width: 8,
+          height: 5,
+          sink: RecordingSink(),
+          children: [
+            _Live(
+              (s) => live = s,
+              (n) => switch (n) {
+                0 => kept,
+                1 => const Text('gone'),
+                _ => _Wrapper(kept),
+              },
+            ),
+            _Live(
+              (s) => failing = s,
+              (n) => n == 1 ? throw StateError('build') : const Text('x'),
+            ),
+          ],
+        ),
+      );
+    addTearDown(binding.dispose);
+    // The failed build ends the frame with the region still out of the tree.
+    live.set(1);
+    failing.set(1);
+    expect(binding.pump, throwsStateError);
+    region
+      ..rows = 3
+      ..markNeedsLayout();
+
+    live.set(2);
+    failing.set(2);
+    binding
+      ..pump()
+      ..pump();
+
+    expect(_front(binding.rootElement! as StageElement), 'a///x/');
+  });
+
+  test('a child that its parent never placed leaves no cells behind when it '
+      'goes', () {
+    late _LiveState under;
+    late _LiveState beside;
+    final parent = _Region('p');
+    final kept = _Shown(_Region('a'), key: GlobalKey());
+    final binding = TreeBinding()
+      ..attachRoot(
+        Stage(
+          width: 4,
+          height: 4,
+          sink: RecordingSink(),
+          children: [
+            _Shown(
+              parent,
+              child: _Live(
+                (s) => under = s,
+                (n) => n == 1 ? kept : const Text(''),
+              ),
+            ),
+            _Live((s) => beside = s, (n) => n == 0 ? kept : const Text('t')),
+          ],
+        ),
+      );
+    addTearDown(binding.dispose);
+    under.set(1);
+    beside.set(1);
+    parent.rows = 3;
+    binding.pump();
+
+    under.set(2);
+    binding
+      ..pump()
+      ..pump();
+
+    expect(_front(binding.rootElement! as StageElement), 'p///t');
   });
 }

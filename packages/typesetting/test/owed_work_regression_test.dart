@@ -1,6 +1,6 @@
 // Guards the work a stage still owes: what a throwing frame left, a relayout
-// asked for too late for the running frame, and the record of the first build
-// after a failed one.
+// asked for too late for the running frame, a repaint the running paint step
+// still serves, and the record of the first build after a failed one.
 import 'dart:async';
 
 import 'package:genesis_tree/genesis_tree.dart';
@@ -37,13 +37,14 @@ class _LiveState extends State<_Live> {
 }
 
 /// A region the test holds: it shows [text] on its first row, takes [rows]
-/// rows, and runs a hook in its layout and after its paint.
+/// rows, and runs a hook in its layout, before its paint and after it.
 class _Region extends RenderRegion {
   _Region(this.text);
 
   String text;
   int rows = 1;
   void Function()? onLayout;
+  void Function()? beforePaint;
   void Function()? onPaint;
 
   @override
@@ -54,6 +55,7 @@ class _Region extends RenderRegion {
 
   @override
   void paint(CellGrid grid) {
+    beforePaint?.call();
     clearRect(grid);
     grid.putText(rect.left, rect.top, text);
     onPaint?.call();
@@ -469,6 +471,90 @@ void main() {
       expect(stage.frames, hasLength(2));
       expect(stage.flushCount, 1);
       expect([for (final f in stage.frames) f.rebuilt.length], [0, 1]);
+    });
+  });
+
+  group('what a throwing paint or layout had already blanked', () {
+    test('later siblings blanked by the paint of an ancestor, and not dirty '
+        'themselves, are painted by the next frame asked for', () {
+      final region = _Region('b');
+      final binding = TreeBinding()
+        ..attachRoot(
+          Stage(
+            width: 4,
+            height: 2,
+            sink: RecordingSink(),
+            children: [_Painted(region), const Text('c')],
+          ),
+        );
+      addTearDown(binding.dispose);
+      final stage = binding.rootElement! as StageElement;
+      stage.region.markNeedsPaint();
+      region.beforePaint = _throwOnce();
+      expect(binding.pump, throwsStateError);
+
+      region.markNeedsPaint();
+      binding
+        ..pump()
+        ..pump();
+
+      expect(_front(stage), 'b/c');
+    });
+
+    test('cells vacated by a layout that then threw are cleared by the '
+        'relayout that serves it', () {
+      final a = _Region('a')..rows = 2;
+      final b = _Region('b');
+      final binding = TreeBinding()
+        ..attachRoot(
+          Stage(
+            width: 4,
+            height: 3,
+            sink: RecordingSink(),
+            children: [_Painted(a), _Painted(b)],
+          ),
+        );
+      addTearDown(binding.dispose);
+      a
+        ..rows = 1
+        ..markNeedsLayout();
+      b.onLayout = _throwOnce();
+      expect(binding.pump, throwsStateError);
+
+      binding
+        ..pump()
+        ..pump();
+
+      expect(_front(binding.rootElement! as StageElement), 'a/b/');
+    });
+  });
+
+  group('a repaint the running paint step still serves', () {
+    test('buys no extra frame', () async {
+      final first = _Region('first');
+      final second = _Region('second');
+      var armed = true;
+      first.onPaint = () {
+        if (!armed) return;
+        armed = false;
+        second.markNeedsPaint();
+      };
+      final binding = TreeBinding()
+        ..attachRoot(
+          Stage(
+            width: 20,
+            height: 4,
+            sink: RecordingSink(),
+            children: [_Painted(first), _Painted(second)],
+          ),
+        );
+      addTearDown(binding.dispose);
+      final stage = binding.rootElement! as StageElement;
+
+      await pumpEventQueue();
+
+      expect([for (final f in stage.frames) f.repainted.length], [3]);
+      expect(stage.flushCount, 0);
     });
   });
 }
