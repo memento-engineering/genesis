@@ -136,8 +136,8 @@ publishing under the `memento.engineering` verified publisher, then tag
   the six foundational ones — foundations, schema-first codegen, A2UI wire
   format, render backends, projection/action substrate, pull-free build. Read
   the foundations entry before changing anything structural.
-- `packages/` — the seven published members (`tree`, `perception`, `taxonomy`,
-  `typesetting`, `dialogue`, `consent`, `tmux`); `apps/` holds the `console`
-  driver app (`genesis_console`, `publish_to: none`).
+- `packages/` — the published packages (`foundation`, `tree`, `perception`,
+  `taxonomy`, `typesetting`, `dialogue`, `consent`, `tmux`, `lint`); `apps/`
+  holds the `console` driver app (`genesis_console`, `publish_to: none`).
 - `docs/evidence/` — durable evidence artifacts (spike results, conformance
   ledgers) backing register entries and ADRs.
