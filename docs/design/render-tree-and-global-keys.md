@@ -31,7 +31,7 @@ The owner's rulings, from the bead and from the session that wrote this document
 | R10 | The data vocabulary is taken from perception and vended from `genesis_tree` as an optional default renderer and as a test surface. `Sequence` is added to it. | session |
 | R11 | The node cluster takes the `Render` names. "Artifact" is the end composite a renderer produces, not a node. | session |
 | R12 | A handle that is taken from the context and kept is watched. A listener keeps its handle to the producer so that it can call the producer at its own disposal. This is the one correct pattern and it is documented as a principle. | session |
-| R13 | `state_notifier` is genesis's reactive primitive, as `ChangeNotifier` and `ValueNotifier` are Flutter's. Its Locator API is used. genesis has its own `StateNotifierProvider`. | session |
+| R13 | `state_notifier` is genesis's reactive primitive, as `ChangeNotifier` and `ValueNotifier` are Flutter's. Its Locator interface stays hidden until it is designed (genesis-mcx). genesis has its own `StateNotifierProvider`. | session |
 | R14 | The provider and notifier APIs align with the `provider` and `state_notifier` packages, so that an agent trained on Flutter finds what it expects. | session |
 | R15 | The names `TreeBinding`, `GlobalValueKey`, `RenderOwner` and the two library names of section 9. | session |
 
@@ -406,9 +406,9 @@ command-line component library (genesis-ax3).
 
 | Need | Why | Tracked |
 |---|---|---|
-| A provider that holds no value while it stays mounted | A service comes and goes without the work beneath it being remounted. | genesis-edx |
-| `StateNotifierProvider`: creates a notifier, disposes it, and provides both the notifier and the value it holds | The state-providing half of the grid's `ProvidingEffect` (R13). | genesis-edx |
-| A public base for a custom provider | `ProcessProvider` is one. The base is private today (`provider.dart:86`). | genesis-edx |
+| A provider that holds no value while it stays mounted | A service comes and goes without the work beneath it being remounted. | genesis-edx, shaped by genesis-mcx |
+| `StateNotifierProvider`: creates a notifier, disposes it, and provides both the notifier and the value it holds | The state-providing half of the grid's `ProvidingEffect` (R13). | genesis-oqz |
+| A public base for a custom provider | `ProcessProvider` is one. The base is private today (`provider.dart:86`). | genesis-mcx |
 
 **`state_notifier` (R13).** `genesis_tree` depends on `genesis_foundation` and `meta` today and
 takes `state_notifier` 1.0.0 as its third dependency. That package depends on `meta` alone, and
@@ -421,24 +421,28 @@ the grid's `grid_core` already uses it (`ScopeFeed` is a `StateNotifier`).
   name and the same shape: `StateNotifierProvider<Controller extends StateNotifier<Value>,
   Value>({create, child})` and `StateNotifierProvider.value`, providing both `Controller` and
   `Value`.
-- Nothing in `genesis_tree` collides with those names today. `genesis_tree` re-exports the
-  package and hides `Listener`, as `flutter_state_notifier` does: the name is too general to
-  put in every consumer's scope.
-- **The Locator API.** A notifier that mixes in `LocatorMixin` is given `read` when its provider
-  creates it, has `initState()` called once, and has `update(watch)` called whenever something
-  it watched changes. `read` is refused inside `update`. This is section 10 for a notifier: a
-  handle it keeps is taken in `update` with `watch`, and `read` is for a call made now. The
-  provider's `read` throws once its element is inactive or unmounted.
+- Nothing in `genesis_tree` collides with those names today. `genesis_tree` exports
+  `StateNotifier`, `RemoveListener`, `ErrorListener` and `StateNotifierListenerError` by name.
+  `Listener` stays out, as it does in `flutter_state_notifier`: the name is too general to put
+  in every consumer's scope.
+- **The Locator interface stays hidden until it is designed.** The owner first ruled that
+  genesis uses it, then on 2026-12-24: "let's hide the locator interface until we've designed
+  it." `Locator`, `LocatorMixin` and `DependencyNotFoundException` are not exported, and
+  `StateNotifierProvider` treats a notifier that mixes `LocatorMixin` in like any other.
+- What the interface is: a notifier that mixes in `LocatorMixin` is given `read` when its
+  provider creates it, has `initState()` called once, and has `update(watch)` called whenever
+  something it watched changes. `read` is refused inside `update`.
 - genesis already ships its own form of this: `TreeLifecycleParticipant` and
   `LifecycleProvider`, with `initState(reader)`, `didChangeDependencies(reader, scope)` and
   `dispose`. It hands a reader to each call and never leaves one on the object, and its `scope`
-  tells late async work that it was superseded. The two overlap (open point 1).
+  tells late async work that it was superseded. The two overlap. The owner's first thought is
+  to drop `TreeLifecycleParticipant`; genesis-mcx designs it (open point 1).
 
 **Alignment with `provider` (R14).** What genesis has today: `Provider`, `Provider.value`,
 `ProxyProvider` to `ProxyProvider6`, `read`, `watch`, and `Nest` where `provider` has
 `MultiProvider`. A search of `packages/tree/lib` on 2026-12-24 found none of `select`,
-`Consumer`, `Selector`, `InheritedProvider` or `MultiProvider`. genesis-edx decides which of
-those genesis takes; where it has the same thing, it uses the same name and signature.
+`Consumer`, `Selector`, `InheritedProvider` or `MultiProvider`. The design bead genesis-mcx
+decides which of those genesis takes; where it has the same thing, it uses the same name and signature.
 
 ### 8.2 The sample
 
@@ -727,7 +731,7 @@ their titles and from the bead and were not read in full.
 |---|---|
 | `the-tree-is-the-context-and-effects-are-leaves` D3, "Effects are leaves" | A process is owned by a service that a provider holds, not by a leaf. |
 | `circuits-are-recursive-and-daemons-are-providers` D2 and D6 | A daemon's process moves from the element that provides its availability to a service. D6 refines the D3 above and falls with it. |
-| The same decision, D3, `Availability<T>` "lives in `grid`" | Decided with genesis-edx: whether it moves to genesis. |
+| The same decision, D3, `Availability<T>` "lives in `grid`" | Decided by genesis-mcx: whether it moves to genesis. |
 | `an-effect-leaf-that-holds-the-work-scopes-writer-returns-its-write-from-dispose-and-a-structural-check-holds-it` | R5: no `dispose` returns a future. |
 | The clean-stop entries | A clean stop ends processes through their services. |
 
@@ -737,16 +741,30 @@ The predecessor's ADR-0009, "The Allocation Tree", is history and is not amended
 
 | In the grid today | Where it goes |
 |---|---|
-| `ProvidingEffect`, its state-providing half | The notifier provider in `genesis_tree` (genesis-edx). |
+| `ProvidingEffect`, its state-providing half | The notifier provider in `genesis_tree` (genesis-oqz). |
 | `ProvidingEffect` and `EffectComponent`, their process-owning half | Nowhere in genesis. Services in the grid, and `ProcessProvider` in the command-line library (genesis-ax3). |
 | `EffectClosings` | Retired with the awaited `dispose`. |
-| `Availability<T>` | Decided with genesis-edx. |
+| `Availability<T>` | Decided by genesis-mcx. |
 | `CommandComponent` and its registry | The command-line library (genesis-ax3), after grid-sirn decides what the grid needs. |
 
 ## 13. Build beads
 
-Each exports its own id as its capability, as genesis-l71 and genesis-0p5 do. None is filed
-until this design is approved.
+The owner approved this design on 2026-12-24 and ruled how it is built: "we would build this in
+a long-lived feature branch and land it in one breaking change." The eight parts below are
+built on the branch `feature/render-tree` by four implementation sessions, outside the station,
+and one release lands the branch. Each bead exports its own id as its capability.
+
+| Bead | Parts | Depends on |
+|---|---|---|
+| genesis-ztf, the spine | B1, B2, and B3 without the lint | none |
+| genesis-5vo, the binding, the render tree and the data renderer | B4, B5, B6 | genesis-ztf |
+| genesis-0pd, typesetting | B7 | genesis-5vo |
+| genesis-26p, perception (captured, its questions open) | B8 | genesis-5vo, genesis-0pd |
+| genesis-7wr, the release that lands the branch | versions, CHANGELOGs, publishing | all four |
+
+Two additive changes go to the station on main: genesis-oqz (`state_notifier` and
+`StateNotifierProvider`) and genesis-0vd (the lint of B3, which reports a value from `read`
+stored in a field).
 
 | # | Bead | Depends on |
 |---|---|---|
@@ -762,7 +780,9 @@ until this design is approved.
 B1 changes behaviour for every consumer (section 3.4). The grid and lenny each need a bead of
 their own to move their elements and tests to it.
 
-Beside them, already filed: genesis-edx (the provider cluster), genesis-ax3 (the command-line
+Beside them: genesis-mcx (the design of the provider cluster's alignment with `provider` and
+`state_notifier`, the Locator interface included), genesis-edx (a provider that holds no value,
+which waits on genesis-mcx), genesis-ax3 (the command-line
 library, with `Process` and `ProcessProvider`) and genesis-5zo (the `genesis_tree` skill, which
 teaches sections 8 and 10). To file: a test harness in the manner of `testWidgets` and a testing
 package, which the owner set aside for another conversation.
@@ -772,9 +792,9 @@ dependencies; this is a forecast.
 
 | Grid bead | Expected to depend on |
 |---|---|
-| grid-6158, configuration that changes while a station runs | B2, genesis-edx |
-| grid-49zm, leasing a host's resources | genesis-edx, genesis-ax3, B6 |
-| grid-sirn, the command line on a reconciliation tree | B6, genesis-ax3 |
+| grid-6158, configuration that changes while a station runs | genesis-7wr (for B2), genesis-edx |
+| grid-49zm, leasing a host's resources | genesis-edx, genesis-ax3, genesis-7wr (for B6) |
+| grid-sirn, the command line on a reconciliation tree | genesis-7wr (for B6), genesis-ax3 |
 
 ## 14. The bead's eleven questions
 
@@ -798,10 +818,9 @@ and its reason. Section 3.3 does.
 
 ## 15. Open points for the owner
 
-1. **The Locator API beside `TreeLifecycleParticipant`** (section 8.1). Two ways to give a
-   provided object its lifecycle. Either `LocatorMixin` is for notifiers and
-   `TreeLifecycleParticipant` stays for every other object, or one of them goes. genesis-edx
-   decides.
+1. **The Locator interface beside `TreeLifecycleParticipant`** (section 8.1). Two ways to give
+   a provided object its lifecycle. The Locator interface is hidden until genesis-mcx designs
+   it; the owner's first thought is to drop `TreeLifecycleParticipant`.
 2. **A process that moves under another service.** In the sample, `ProcessProvider` ends the
    process on the old service and starts it on the new one. A domain could hand it over instead.
    That is the domain's choice and no part of genesis; it is named here so that the sample is
