@@ -14,8 +14,10 @@ import '../tree_types.dart';
 ///
 /// `read` is for a call made now. A handle that is kept is taken with `watch`,
 /// so that it is replaced when its provider changes; one stored from `read`
-/// stays the first handle for as long as it is kept. A `??=` is left to
-/// `no_cached_dependency`, which already reports it.
+/// stays the first handle for as long as it is kept. Every `??=` is left to
+/// `no_cached_dependency`, which reports one whose `read` is called on an
+/// explicit context. Neither rule reports a `??=` from a bare `read<T>()`
+/// inside an extension on `BuildContext`.
 class NoStoredReadRule extends AnalysisRule {
   /// The diagnostic reported for a stored `read`.
   static const LintCode code = LintCode(

@@ -132,8 +132,10 @@ again when the provider changes; the kept handle may then be used in
 
 A local variable, a parameter and an argument are not reported. Neither is a
 value that reaches a field through a local, a stored
-`getInheritedValueOfExactType`, or a `??=`, which `no_cached_dependency`
-reports.
+`getInheritedValueOfExactType`, or a `??=`. `no_cached_dependency` reports a
+`??=` whose `read` is called on an explicit context, as in `context.read`; a
+`??=` from a bare `read<T>()` inside an extension on `BuildContext` is
+reported by neither rule.
 
 A stored `read` in a build is reported by this rule and also by
 `watch_not_read_in_build`, for two different faults: the value is kept, and
