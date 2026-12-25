@@ -43,8 +43,8 @@ abstract class BuildContext {
 abstract class HookBuildContext implements BuildContext {}
 
 extension ProviderBuildContext on BuildContext {
-  T? watch<T extends Object>() => dependOnInheritedValueOfExactType<T>();
-  T? read<T extends Object>() => getInheritedValueOfExactType<T>();
+  T watch<T>() => throw 0;
+  T read<T>() => throw 0;
 }
 
 abstract class Component {

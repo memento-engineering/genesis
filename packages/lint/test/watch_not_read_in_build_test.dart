@@ -117,7 +117,7 @@ class Reader extends StatelessComponent {
 class Reader extends StatelessComponent {
   @override
   Component build(BuildContext context) {
-    final watched = context.watch<Config>();
+    final watched = context.watch<Config?>();
     return Leaf(
       watched ?? context.dependOnInheritedValueOfExactType<Config>(),
     );
