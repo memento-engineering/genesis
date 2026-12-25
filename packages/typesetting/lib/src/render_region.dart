@@ -93,6 +93,20 @@ abstract class RenderRegion extends RenderObject {
     markNeedsPaint();
   }
 
+  /// Whether every region above this one has taken the region beneath it
+  /// into its list. False for a region that joined the stage after the
+  /// render step of the running frame: it has no place yet, so the stage
+  /// paints it in the next frame.
+  @internal
+  bool get isPlaced {
+    for (var region = this; ;) {
+      final above = region.parent;
+      if (above is! RenderRegion) return true;
+      if (!above._placed.containsKey(region)) return false;
+      region = above;
+    }
+  }
+
   // Whether a relayout was asked for while this region was in no stage.
   bool _relayoutOwed = false;
 

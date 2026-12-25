@@ -56,6 +56,8 @@ genesis#render-tree-and-binding-build-calls-made-without-the-owner.
   element it marked builds in the next frame that is asked for.
 * A direct `update` of a render element that throws part way leaves that
   element's children list owed, for the next frame that is asked for.
+* A `childrenChanged` that throws is called again in the next frame that is
+  asked for, though the list is the same by then.
 
 The earlier call let a failing frame paint and schedule its own follow-up.
 Under it a painter that marks its tree and throws every time ran without
@@ -109,6 +111,20 @@ follows from a rule of the base and was kept.
 * A region that a `GlobalKey` takes back unchanged, to the stage that has
   shown it, is not painted again and is not in `FrameRecord.repainted`. The
   bytes are the same: before, the repaint was identical and emitted none.
+  One case differs in bytes: when a build fails after it moved a keyed
+  child, the old library painted the parent that child had left, and with
+  it whatever the failed build had already changed beneath, such as a new
+  box title. The new library shows that change when the box is next
+  painted.
+* Where a `GlobalKey` puts a stage is judged in the render step of the
+  frame and not while the build activates it, because the component above
+  it may be replaced in the same build. A stage that does stand inside
+  another stage after the build throws `StateError` from the render step of
+  every frame, and is neither laid out nor painted. A stage that mounts
+  inside another stage is still refused by the build.
+* A region that joins a stage after the render step of a frame, moved there
+  by a direct update from a paint callback, is painted in the next frame,
+  once the stage has placed it.
 * A stage that a `GlobalKey` moves is not rebuilt by the move. The root of a
   render tree finds its binding without a dependency, because the binding
   of a tree never changes.

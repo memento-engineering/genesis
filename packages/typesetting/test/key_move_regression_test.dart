@@ -1,6 +1,9 @@
 // Guards what a stage shows and records when a GlobalKey moves a region, or
 // the stage itself: including a relayout asked for while the region is out of
-// the tree, and a region its parent never placed.
+// the tree, a region its parent never placed, a region that changes stages
+// between a stage's render step and its paint, and a stage that is moved
+// inside another stage, or only seems to be because the component that built
+// it moves there.
 import 'package:genesis_tree/genesis_tree.dart';
 import 'package:genesis_tree/rendering.dart';
 import 'package:genesis_typesetting/genesis_typesetting.dart';
@@ -36,7 +39,7 @@ class _LiveState extends State<_Live> {
 
 /// A stateless wrapper, to move its child one element down.
 class _Wrapper extends StatelessComponent {
-  const _Wrapper(this.child);
+  const _Wrapper(this.child, {super.key});
 
   final Component child;
 
@@ -46,7 +49,7 @@ class _Wrapper extends StatelessComponent {
 
 /// A list of children with no render object of its own.
 class _Group extends Component {
-  const _Group(this.children);
+  const _Group(this.children, {super.key});
 
   final List<Component> children;
 
@@ -365,5 +368,185 @@ void main() {
       ..pump();
 
     expect(_front(binding.rootElement! as StageElement), 'p///t');
+  });
+
+  test('a region that joins a stage between its layout and its paint, and '
+      'leaves again before the next frame, leaves no cells', () {
+    final binding = TreeBinding();
+    addTearDown(binding.dispose);
+    const key = GlobalValueKey<String>('k');
+    const groupA = ValueKey('ga');
+    const groupB = ValueKey('gb');
+    void Function()? onFrameA;
+    binding.attachRoot(
+      _Group([
+        Stage(
+          width: 6,
+          height: 3,
+          sink: RecordingSink(),
+          onFrame: (_) => onFrameA?.call(),
+          children: const [
+            Text('a0'),
+            _Group([Text('a1'), Text('KEY', key: key)], key: groupA),
+          ],
+        ),
+        Stage(
+          width: 6,
+          height: 3,
+          sink: RecordingSink(),
+          children: const [
+            Text('b0'),
+            _Group([], key: groupB),
+          ],
+        ),
+      ]),
+    );
+    final stages = <StageElement>[];
+    late _GroupElement inA;
+    late _GroupElement inB;
+    void visit(Element element) {
+      if (element is StageElement) stages.add(element);
+      if (element.component.key == groupA) inA = element as _GroupElement;
+      if (element.component.key == groupB) inB = element as _GroupElement;
+      element.visitChildren(visit);
+    }
+
+    visit(binding.rootElement!);
+    final [a, b] = stages;
+    // In the paint step, after the render step of both stages: move the keyed
+    // region from A to B.
+    onFrameA = () {
+      onFrameA = null;
+      inA.update(const _Group([Text('a1')], key: groupA));
+      inB.update(const _Group([Text('KEY', key: key)], key: groupB));
+    };
+    a.region.markNeedsPaint();
+    binding.pump();
+    // Back to A, before another frame runs.
+    inB.update(const _Group([], key: groupB));
+    inA.update(const _Group([Text('a1'), Text('KEY', key: key)], key: groupA));
+    for (var i = 0; i < 3; i++) {
+      binding.pump();
+    }
+
+    expect(_front(a), 'a0/a1/KEY');
+    expect(_front(b), 'b0//');
+  });
+
+  test('a keyed wrapper that moves into a stage, and no longer builds to a '
+      'stage itself, is shown', () {
+    const key = GlobalValueKey<String>('w');
+    Component tree({required bool moved}) => _Group([
+      Stage(
+        width: 6,
+        height: 2,
+        sink: RecordingSink(),
+        children: [
+          const Text('top'),
+          if (moved) const _Wrapper(Text('hi'), key: key),
+        ],
+      ),
+      if (!moved)
+        _Wrapper(Stage(width: 6, height: 2, sink: RecordingSink()), key: key),
+    ]);
+
+    late _LiveState live;
+    final binding = TreeBinding()
+      ..attachRoot(_Live((s) => live = s, (n) => tree(moved: n > 0)));
+    addTearDown(binding.dispose);
+    // The tree that is moved to mounts from nothing without an error.
+    final fresh = TreeBinding();
+    addTearDown(fresh.dispose);
+    fresh.attachRoot(tree(moved: true));
+
+    final errors = <Object>[];
+    for (var i = 1; i <= 4; i++) {
+      live.set(i);
+      try {
+        binding.pump();
+      } on StateError catch (error) {
+        errors.add(error);
+      }
+    }
+
+    expect(errors, isEmpty);
+    expect(_front(_stagesBeneath(binding.rootElement!).first), 'top/hi');
+  });
+
+  test('a stage moved inside another stage fails every frame and paints '
+      'nothing until it is moved out, while the other stage goes on', () {
+    late _LiveState root;
+    late _LiveState text;
+    final sinkA = RecordingSink();
+    final sinkB = RecordingSink();
+    final textA = _Live((s) => text = s, (n) => Text(n == 0 ? 'top' : 'new'));
+    final stageB = Stage(
+      key: GlobalKey(),
+      width: 8,
+      height: 3,
+      sink: sinkB,
+      children: const [Text('inner')],
+    );
+    // At 1, B stands inside A; otherwise the two are side by side.
+    final binding = TreeBinding()
+      ..attachRoot(
+        _Live(
+          (s) => root = s,
+          (n) => _Group([
+            Stage(
+              width: 8,
+              height: 3,
+              sink: sinkA,
+              children: [textA, if (n == 1) stageB],
+            ),
+            if (n != 1) stageB,
+          ]),
+        ),
+      );
+    addTearDown(binding.dispose);
+    final [a, b] = _stagesBeneath(binding.rootElement!);
+    final nested = throwsA(
+      isA<StateError>().having(
+        (error) => error.message,
+        'message',
+        contains('A Stage cannot stand inside another Stage'),
+      ),
+    );
+    expect(_front(a), 'top//');
+    expect(_front(b), 'inner//');
+    expect(sinkA.payloads, hasLength(1));
+    expect(sinkB.payloads, hasLength(1));
+    expect(b.frames, hasLength(1));
+
+    root.set(1);
+    expect(binding.pump, nested);
+
+    expect(_stagesBeneath(binding.rootElement!), [same(a), same(b)]);
+    expect(sinkB.payloads, hasLength(1));
+    expect(b.frames, hasLength(1));
+    expect(_front(a), 'top//');
+    expect(sinkA.payloads, hasLength(1));
+
+    text.set(1);
+    expect(binding.pump, nested);
+
+    expect(_front(a), 'new//');
+    expect(sinkA.payloads, hasLength(2));
+    expect(sinkB.payloads, hasLength(1));
+    expect(b.frames, hasLength(1));
+
+    // Nothing changed: the place of B is judged again all the same.
+    expect(binding.pump, nested);
+
+    root.set(2);
+    binding.pump();
+
+    expect(_front(a), 'new//');
+    expect(_front(b), 'inner//');
+    // B's cells never changed, so it has nothing new to write.
+    expect(sinkB.payloads, hasLength(1));
+    expect(b.frames, hasLength(2));
+    expect(b.frames.last.bytes, isEmpty);
+    expect(binding.pump, returnsNormally);
   });
 }

@@ -375,13 +375,22 @@ abstract class RenderElement extends Element {
     for (var i = 0; same && i < elements.length; i++) {
       same = identical(elements[i]._renderObject, previous[i]);
     }
-    if (same) return;
-    object._children = List.unmodifiable([
-      for (final element in elements) element.renderObject,
-    ]);
-    object._owner?._treeChanged();
+    if (same && !_hookOwed) return;
+    if (!same) {
+      object._children = List.unmodifiable([
+        for (final element in elements) element.renderObject,
+      ]);
+      object._owner?._treeChanged();
+    }
+    // Owed until it returns: a hook that threw runs again in the next frame
+    // that is asked for, though the list is the same by then.
+    _hookOwed = true;
     object.childrenChanged();
+    _hookOwed = false;
   }
+
+  // Whether childrenChanged has yet to return for the list the object holds.
+  bool _hookOwed = false;
 }
 
 /// Holds one render tree: what in it is out of date, and its painter.
@@ -498,7 +507,8 @@ class RenderOwner {
   ///
   /// Every list that is owed is made even when a
   /// [RenderObject.childrenChanged] or a [rebuiltBeneath] throws; the first
-  /// error is rethrown when the step is over.
+  /// error is rethrown when the step is over. A `childrenChanged` that threw
+  /// is called again in the next frame that is asked for.
   @mustCallSuper
   void flush(List<Element> rebuilt) {
     final rootElement = _rootElement;
@@ -516,6 +526,8 @@ class RenderOwner {
       } catch (error, stackTrace) {
         firstError ??= error;
         firstStackTrace ??= stackTrace;
+        // The hook is owed: the next frame that is asked for calls it again.
+        _dirtyChildren.add(element);
       }
       return children;
     }

@@ -1,6 +1,7 @@
 // Guards the work a stage still owes: what a throwing frame left, a relayout
 // asked for too late for the running frame, a repaint the running paint step
-// still serves, and the record of the first build after a failed one.
+// still serves, the record of the first build after a failed one, and a
+// childrenChanged hook that threw before it could run to the end.
 import 'dart:async';
 
 import 'package:genesis_tree/genesis_tree.dart';
@@ -88,6 +89,80 @@ class _Painted extends RenderComponent {
 
 class _PaintedElement extends RenderElement {
   _PaintedElement(_Painted super.component);
+}
+
+/// A region that stacks its children, and whose [childrenChanged] can be made
+/// to throw once before it reaches `super`.
+class _HookedRegion extends RenderRegion {
+  bool throwOnce = false;
+
+  @override
+  int get flowHeight =>
+      regions.fold(0, (height, region) => height + region.flowHeight);
+
+  @override
+  void childrenChanged() {
+    if (throwOnce) {
+      throwOnce = false;
+      throw StateError('childrenChanged');
+    }
+    super.childrenChanged();
+  }
+
+  @override
+  void performLayout() {
+    var y = rect.top;
+    for (final region in regions) {
+      region.layout(Rect.fromLTWH(rect.left, y, rect.width, region.flowHeight));
+      y += region.flowHeight;
+    }
+  }
+
+  @override
+  void paint(CellGrid grid) => clearRect(grid);
+}
+
+/// Puts [region] in the tree, with [children] beneath it.
+class _Hooked extends RenderComponent {
+  const _Hooked(this.region, this.children);
+
+  final _HookedRegion region;
+  final List<Component> children;
+
+  @override
+  RenderElement createElement() => _HookedElement(this);
+
+  @override
+  _HookedRegion createRenderObject(BuildContext context) => region;
+}
+
+class _HookedElement extends RenderElement {
+  _HookedElement(_Hooked super.component);
+
+  List<Element> _children = const [];
+
+  void _reconcile() {
+    _children = updateChildren(_children, [
+      for (final child in (component as _Hooked).children)
+        renderScopeFor(child),
+    ]);
+  }
+
+  @override
+  void mount(Element? parent, Object? slot) {
+    super.mount(parent, slot);
+    _reconcile();
+  }
+
+  @override
+  void performRebuild() {
+    _reconcile();
+    super.performRebuild();
+  }
+
+  @override
+  void visitChildren(void Function(Element child) visitor) =>
+      _children.forEach(visitor);
 }
 
 /// Several roots side by side, mounted in order.
@@ -555,6 +630,37 @@ void main() {
 
       expect([for (final f in stage.frames) f.repainted.length], [3]);
       expect(stage.flushCount, 0);
+    });
+  });
+
+  group('a childrenChanged hook that threw', () {
+    test('is called again by the next frame asked for, so the new child is '
+        'shown', () {
+      final region = _HookedRegion();
+      final sink = RecordingSink();
+      Component tree(int count) => Stage(
+        width: 4,
+        height: 3,
+        sink: sink,
+        children: [
+          _Hooked(region, [for (var i = 0; i < count; i++) Text('t$i')]),
+        ],
+      );
+      final binding = TreeBinding()..attachRoot(tree(1));
+      addTearDown(binding.dispose);
+      final stage = binding.rootElement! as StageElement;
+      region.throwOnce = true;
+      stage.update(tree(2));
+      expect(binding.pump, throwsStateError);
+
+      for (var i = 0; i < 3; i++) {
+        stage.update(tree(2)); // every region is rebuilt and marked
+        binding.pump();
+      }
+
+      expect(region.children, hasLength(2));
+      expect(region.regions, hasLength(2));
+      expect(_front(stage), 't0/t1/');
     });
   });
 }

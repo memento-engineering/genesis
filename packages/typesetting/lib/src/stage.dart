@@ -26,7 +26,9 @@ import 'stage_render_owner.dart';
 ///
 /// A stage need not be the root component: it can stand below providers and
 /// other components, and one binding serves any number of stages, each with
-/// its own sink. A stage cannot stand inside another stage.
+/// its own sink. A stage cannot stand inside another stage: mounting one
+/// there throws a [StateError], and a stage that a `GlobalKey` moves there
+/// throws it from each frame and is not painted.
 ///
 /// Write-only: the stage emits diff payloads and nothing else. It does not
 /// clear the screen, park the cursor or query the terminal; screen setup and
@@ -126,7 +128,7 @@ class StageElement extends RenderElement {
       height: _stage.height,
       sink: _stage.sink,
       onFrame: _stage.onFrame,
-    );
+    )..checkPlace = _checkNotNested;
   }
 
   void _checkNotNested() {
@@ -156,8 +158,9 @@ class StageElement extends RenderElement {
   @mustCallSuper
   void activate() {
     super.activate();
-    _checkNotNested();
-    // Back in the tree, perhaps with another flow beneath it.
+    // Where a GlobalKey put the stage is judged in the render step, not
+    // here: the component above it may be about to be replaced, and with it
+    // this stage. Back in the tree, perhaps with another flow beneath it.
     _renderOwner?.scheduleRelayout();
   }
 

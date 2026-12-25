@@ -1,5 +1,6 @@
 import 'package:genesis_tree/genesis_tree.dart';
 import 'package:genesis_tree/rendering.dart';
+import 'package:meta/meta.dart';
 
 import 'ansi_encoder.dart';
 import 'cell_grid.dart';
@@ -72,6 +73,12 @@ class StageRenderOwner extends RenderOwner {
   bool _painted = false;
   int _flushCount = 0;
   List<Element> _rebuilt = const [];
+
+  /// Package-internal: throws when the stage stands where no stage may.
+  /// Called in every render step, once the build has settled where a
+  /// `GlobalKey` put the stage.
+  @internal
+  void Function()? checkPlace;
 
   /// Every frame recorded so far, frame 0 first (unmodifiable view).
   List<FrameRecord> get frames => List.unmodifiable(_frames);
@@ -163,6 +170,9 @@ class StageRenderOwner extends RenderOwner {
       _renderFailed = false;
       return;
     }
+    // Throws while the stage stands inside another stage: it is neither
+    // laid out nor painted there.
+    checkPlace?.call();
     if (_needsLayout) {
       _takesFrame = true;
       _needsLayout = false;
@@ -225,6 +235,12 @@ class StageRenderOwner extends RenderOwner {
         if (!identical(region.owner, this)) {
           // It left this stage since it was marked.
           _dirty.remove(region);
+          continue;
+        }
+        if (!region.isPlaced) {
+          // It joined after this frame's render step. It stays dirty, and
+          // the next frame places it before it paints.
+          super.requestPaint(region);
           continue;
         }
         if (_hasServedAncestor(region, served)) {
