@@ -28,7 +28,7 @@ plugins:
 ```
 
 Every rule is registered as a warning rule, so each is enabled without a
-`diagnostics` mapping. The six tree-shape rules, from `no_effects_in_build`
+`diagnostics` mapping. The seven tree-shape rules, from `no_effects_in_build`
 on, and `no_future_callback_chains` report at warning severity, so
 `dart analyze` exits non-zero when one of them fires; the two context rules
 report at info. The tree-shape and context rules stay silent in a package's
@@ -117,13 +117,53 @@ _config ??= context.watch<Config>();
 final config = context.watch<Config>();
 ```
 
+## `no_stored_read`
+
+Rejects storing the result of the provider `read` where it outlives the
+function: an `=` into a field, a top-level or static variable, or a property
+or index of an object the code did not just make, and a field or top-level
+variable initialized from it, in a constructor's initializer list too. The
+`read` counts through parentheses, a cast or a `!`. The first handle is kept
+after its provider changes, so the code goes on using a stale one.
+
+Take a handle that is kept with `watch` in `didChangeDependencies`, which runs
+again when the provider changes; the kept handle may then be used in
+`dispose`. `read` is for a call made now, and its result is not kept.
+
+A local variable, a parameter and an argument are not reported. Neither is a
+value that reaches a field through a local, a stored
+`getInheritedValueOfExactType`, or a `??=`, which `no_cached_dependency`
+reports.
+
+A stored `read` in a build is reported by this rule and also by
+`watch_not_read_in_build`, for two different faults: the value is kept, and
+the build does not depend on it. `no_effects_in_build` reports the write
+itself.
+
+```dart
+// Rejected: _service stays the first Service.
+@override
+void initState() {
+  super.initState();
+  _service = context.read<Service>();
+}
+
+// Accepted: _service is replaced when its provider changes.
+@override
+void didChangeDependencies() {
+  super.didChangeDependencies();
+  _service = context.watch<Service>();
+}
+```
+
 ## `watch_not_read_in_build`
 
 Rejects `getInheritedValueOfExactType` and the provider `read` inside a
 build. A dependency-free read does not register the element as a dependent,
 so the build never reruns when the value changes. Use
 `dependOnInheritedValueOfExactType` or `watch` in a build; the snapshot reads
-belong in `initState`, callbacks and effects.
+belong in `initState`, callbacks and effects, where the value is used at once.
+A `read` that is stored is reported by `no_stored_read`.
 
 ## `derive_dont_construct`
 
