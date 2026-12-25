@@ -28,6 +28,7 @@ export 'src/element.dart'
         debugParentOf,
         inactiveElementError,
         markDirtyUnscheduled,
+        mayBeStalePlaces,
         mountOrderOf,
         unmountRecursively;
 export 'src/hook_component.dart';

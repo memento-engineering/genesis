@@ -75,8 +75,16 @@ moves to. A driver that catches the error flushes again.
 the component it was given without having built it, so reconcile never skips
 it for carrying an identical component. The elements above it that were
 replacing their own component when it threw are rebuilt once its build
-returns, so no part of the tree stays on a component its parent was
-replacing. Nothing is rebuilt while the build still fails.
+returns, wherever it returns: under them, or under a parent that has taken it
+by its key since. They build next, in a pass of their own, before anything
+else that is dirty: parents still build before children, and what an
+unfinished build held is not built when it is about to leave the tree. No
+part of the tree stays on a component its parent was replacing, and nothing
+is rebuilt while the build still fails. Beneath a build that has not been
+finished, a key that two parents place in one pass is not refused at once:
+one of the two places may be on its way out, so the key moves and the
+finalize that follows the finished build decides. A place beneath the
+element that made the first is still refused at once.
 
 **D7. A failure does not decide a key.** What the owner recorded about a key
 that moved is not settled while a build above the place it moved from has
@@ -87,7 +95,10 @@ was only interrupted nor hides a key that really is at two places.
 took a keyed child lets it go again, the parent it was taken from is rebuilt:
 in the next flush when the pass threw, so that it takes the child back with
 its state, and otherwise after the finalize that found it without one. No
-parent is left for good without a child its component declares.
+parent is left for good without a child its component declares. Such a
+rebuild starts no chain: when it takes a child from another parent, two
+parents declare one key, and that parent is given a child again only after
+the tree has changed for another reason.
 
 **D9. A key at two places is named once per place.** Every such key a flush
 finds is named in one error, and only when that error is the one thrown. The
@@ -112,5 +123,8 @@ registered under the key.
 
 `packages/tree/test/lifecycle_regression_test.dart`,
 `packages/tree/test/global_key_regression_test.dart`,
-`packages/tree/test/after_failure_regression_test.dart` and
-`packages/tree/test/moved_key_regression_test.dart` pin D1 to D9.
+`packages/tree/test/after_failure_regression_test.dart`,
+`packages/tree/test/moved_key_regression_test.dart` and
+`packages/tree/test/failed_build_retry_regression_test.dart` pin D1 to D9, and
+`packages/tree/test/lifecycle_property_test.dart` checks them over generated
+trees.

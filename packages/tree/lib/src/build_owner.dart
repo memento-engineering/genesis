@@ -100,6 +100,24 @@ class BuildOwner {
   // True while unmountRoot() deactivates the tree.
   bool _deactivatingRoot = false;
 
+  // Parents that were filed for rebuild because they declare a keyed child
+  // and hold none. When such a rebuild takes a child from another parent,
+  // two parents declare one key, and giving each a child in turn would
+  // never end. So the parent it took from is given a child again only after
+  // something other than such a rebuild has changed the tree.
+  final Set<Element> _healing = Set.identity();
+  int _healDepth = 0;
+  bool _markingChildless = false;
+
+  // Whether an element was marked or updated, other than to give a parent
+  // its child back, since moved keys were last settled.
+  bool _changedSinceSettle = false;
+
+  // Elements whose build is to be finished, filed during a build pass. They
+  // build after it, in a pass of their own, so that parents still build
+  // before children.
+  final List<Element> _retries = [];
+
   // True while a failed mountRoot() takes down what it mounted.
   bool _unwinding = false;
 
@@ -180,7 +198,8 @@ class BuildOwner {
   /// Throws [StateError], in release too, when another active element placed
   /// the same key in the reconcile now running and has not dropped it, and
   /// when [parent] placed it already in the rebuild it is running: one key
-  /// names one place in the tree.
+  /// names one place in the tree. Beneath a build that threw and has not been
+  /// finished, a second place is not refused here: the finalize decides.
   @internal
   void placeGlobalKey(
     GlobalKey key,
@@ -189,7 +208,16 @@ class BuildOwner {
   }) {
     final prior = _globalKeyPlacements[key];
     if (prior != null) {
-      final duplicate = identical(prior, parent) ? reconciling : prior.active;
+      final bool duplicate;
+      if (identical(prior, parent)) {
+        duplicate = reconciling;
+      } else {
+        // One of the two places may be on its way out: beneath an element
+        // whose build threw, the tree is not yet what its components say.
+        // Then the key moves, and the finalize that follows the finished
+        // build finds a key that is still at two places.
+        duplicate = prior.active && !mayBeStalePlaces(prior, parent);
+      }
       if (duplicate) throw _duplicateGlobalKey(key, prior, parent);
     }
     _globalKeyPlacements[key] = parent;
@@ -212,7 +240,7 @@ class BuildOwner {
     for (final record in _robbed) {
       if (identical(record.element, parent) && record.key == key) return;
     }
-    _robbed.add(_MovedKey(parent, key));
+    _robbed.add(_MovedKey(parent, key)..byHeal = _healDepth > 0);
   }
 
   /// Package-internal: [element] holds [key], and a new element of another
@@ -477,6 +505,12 @@ class BuildOwner {
   ) {
     final duplicates = <_Duplicate>[];
     final childless = <Element>[];
+    if (_changedSinceSettle) {
+      _changedSinceSettle = false;
+      for (final record in _robbed) {
+        record.byHeal = false;
+      }
+    }
     _robbed.removeWhere((record) {
       final parent = record.element;
       if (!parent.active) return true;
@@ -484,7 +518,9 @@ class BuildOwner {
       final holder = _globalKeyElements[record.key];
       if (holder == null || !holder.active) {
         // Whoever took the child has let it go again. The parent still
-        // declares it and holds none: a rebuild gives it one.
+        // declares it and holds none: a rebuild gives it one. When the taker
+        // was itself such a rebuild, that waits for the tree to change.
+        if (record.byHeal) return false;
         childless.add(parent);
         return true;
       }
@@ -514,13 +550,18 @@ class BuildOwner {
       }
       return false;
     });
+    _healing.removeWhere((element) => !element.active);
     for (final parent in childless) {
+      _healing.add(parent);
+      _markingChildless = true;
       try {
         parent.markNeedsRebuild();
       } catch (error, stackTrace) {
         // The announcement threw. The parent is filed all the same, and the
         // others are still owed their mark.
         onError(error, stackTrace);
+      } finally {
+        _markingChildless = false;
       }
     }
     return duplicates;
@@ -555,6 +596,7 @@ class BuildOwner {
       if (!parent.active || parent.dirty) continue;
       final holder = _globalKeyElements[record.key];
       if (holder == null || !holder.active) {
+        _healing.add(parent);
         markDirtyUnscheduled(parent);
         _dirtyElements.add(parent);
       }
@@ -568,9 +610,24 @@ class BuildOwner {
   @internal
   void retryFailedBuild(Element element) {
     if (!element.active) return;
+    if (_builtThisPass != null) {
+      // It is above what the running pass has built already.
+      if (!_retries.contains(element)) _retries.add(element);
+      return;
+    }
     if (!element.dirty) markDirtyUnscheduled(element);
     _dirtyElements.add(element);
-    if (_builtThisPass == null) _announceFlushOwed();
+    _announceFlushOwed();
+  }
+
+  // Files the builds that the pass left to be finished.
+  void _fileRetries() {
+    for (final element in _retries) {
+      if (!element.active) continue;
+      if (!element.dirty) markDirtyUnscheduled(element);
+      _dirtyElements.add(element);
+    }
+    _retries.clear();
   }
 
   /// Package-internal: the element that held [key] before an element of
@@ -611,6 +668,12 @@ class BuildOwner {
       return true;
     }());
     _rebuildDepth++;
+    final healing = _healing.remove(element);
+    if (healing) _healDepth++;
+    // An update made outside a build pass changes the tree as a mark does.
+    if (_rebuildDepth == 1 && _builtThisPass == null && !healing) {
+      _changedSinceSettle = true;
+    }
     try {
       build();
     } catch (_) {
@@ -623,6 +686,7 @@ class BuildOwner {
       rethrow;
     } finally {
       _rebuildDepth--;
+      if (healing) _healDepth--;
       // A reconcile made outside a flush ends with its outermost rebuild:
       // what it placed is settled, and the next one starts clean.
       if (_rebuildDepth == 0 && !_flushing && _mountRecord == null) {
@@ -797,6 +861,7 @@ class BuildOwner {
       'building. Parents build before children, so a dirty descendant is '
       'always built; any other element may not be visited in this flush pass.',
     );
+    if (!_markingChildless) _changedSinceSettle = true;
     _enqueue(element);
   }
 
@@ -848,7 +913,21 @@ class BuildOwner {
     final builtThisPass = _builtThisPass = <Element>{};
     try {
       try {
-        while (_dirtyElements.isNotEmpty) {
+        var retried = false;
+        while (true) {
+          if (_retries.isNotEmpty) {
+            // A build that failed earlier has returned, so the elements
+            // above it finish theirs, before anything else beneath them is
+            // built: what they held may be about to leave the tree. They sit
+            // above what this pass built, so they get a pass of their own,
+            // which starts as a flush does. It ends: each such pass needs a
+            // failed build that returned.
+            _globalKeyPlacements.clear();
+            builtThisPass.clear();
+            _fileRetries();
+            retried = true;
+          }
+          if (_dirtyElements.isEmpty) break;
           final element = _dirtyElements.first;
           _dirtyElements.remove(element);
           // Recorded BEFORE the rebuild: a element that re-dirties itself
@@ -857,13 +936,18 @@ class BuildOwner {
           builtThisPass.add(element);
           final willRebuild = element.active && element.dirty;
           element.rebuild();
-          if (willRebuild) rebuilt.add(element);
+          // An element that builds in two passes of one flush is listed
+          // once.
+          if (willRebuild && !(retried && rebuilt.contains(element))) {
+            rebuilt.add(element);
+          }
         }
       } catch (_) {
         // The pass did not finish. What it placed is placed again by the
         // next one; what it recorded about a key that moved is settled by
         // the finalize that follows a good build.
         _globalKeyPlacements.clear();
+        _fileRetries();
         _passThrew();
         rethrow;
       } finally {
@@ -930,6 +1014,10 @@ final class _MovedKey {
 
   // The second place this key was last reported at, or null.
   Element? reportedAt;
+
+  // Made while a parent that held no child for a key it declares was
+  // rebuilt to get one, and nothing else has changed the tree since.
+  bool byHeal = false;
 }
 
 // A key found at two places at a finalize.

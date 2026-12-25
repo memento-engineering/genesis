@@ -224,21 +224,42 @@ abstract class Element with Diagnosticable, DiagnosticableTree {
     }
   }
 
+  // Set when another parent takes this element by its GlobalKey while its
+  // last build has failed: the topmost element above its old place that was
+  // building when it threw. That element can finish once this one builds.
+  Element? _failedAbove;
+
   // This element's build threw earlier and has now returned. The elements
   // above it that were building when it threw never finished: they stored a
   // new component and reconciled only the children before this one. The
   // topmost of them is filed for rebuild, and its rebuild reaches the rest.
   // One that is rebuilding now is finishing already.
   void _retryFailedAncestors() {
+    final owner = this.owner!;
+    final top = _topFailedFrom(_parent);
+    if (top != null) owner.retryFailedBuild(top);
+    // Where it failed, if another parent has taken it since.
+    final elsewhere = _failedAbove;
+    _failedAbove = null;
+    if (elsewhere != null &&
+        elsewhere._buildFailed &&
+        !identical(elsewhere, top)) {
+      owner.retryFailedBuild(elsewhere);
+    }
+  }
+
+  // The topmost of the failed elements that follow each other upward from
+  // [start], or null. One that is rebuilding now is finishing already.
+  static Element? _topFailedFrom(Element? start) {
     Element? top;
     for (
-      var e = _parent;
+      var e = start;
       e != null && e._buildFailed && !e._rebuilding;
       e = e._parent
     ) {
       top = e;
     }
-    if (top != null) owner!.retryFailedBuild(top);
+    return top;
   }
 
   // True while [rebuild] runs [performRebuild] for this element.
@@ -723,6 +744,7 @@ abstract class Element with Diagnosticable, DiagnosticableTree {
       // the parent is in the tree then. That holds for a parent that is
       // inactive now too, since its subtree may be taken back unchanged.
       if (!parent._rebuilding) owner.expectRebuild(key, parent);
+      if (element._buildFailed) element._failedAbove ??= _topFailedFrom(parent);
       try {
         // Its place stays until every State.deactivate in it has run.
         deactivateRecursively(element);
@@ -866,6 +888,34 @@ bool buildFailedAtOrAbove(Element element) {
     if (e._buildFailed) return true;
   }
   return false;
+}
+
+/// Package-internal: whether a key that [first] placed may be placed at
+/// [second] as well, until the next finalize decides between them.
+///
+/// That holds when either place is, or is beneath, an element whose last
+/// build threw and that is not building now: what such an element holds may
+/// be about to leave the tree, since it has not reconciled its children with
+/// the component it was given. It never holds when [first] is above
+/// [second]: [first] may be in the middle of the build that reached [second],
+/// and a child cannot be taken from a parent that is reconciling it.
+@internal
+bool mayBeStalePlaces(Element first, Element second) {
+  for (
+    Element? e = second._parent;
+    e != null && e.depth >= first.depth;
+    e = e._parent
+  ) {
+    if (identical(e, first)) return false;
+  }
+  bool unfinished(Element element) {
+    for (Element? e = element; e != null; e = e._parent) {
+      if (e._buildFailed && !e._rebuilding) return true;
+    }
+    return false;
+  }
+
+  return unfinished(first) || unfinished(second);
 }
 
 /// Package-internal: marks [element] dirty without filing or announcing it.
