@@ -64,8 +64,11 @@ They amend `genesis#adr-0001-foundations` Decision 3,
 `genesis#mid-flush-dirty-must-target-a-descendant` and
 `genesis#release-mode-tree-invariants-throw-in-release`.
 
-Two more entries, for how the tree behaves after a failed build and for the
-owner's entry points, are drafted and will be filed on the same branch.
+Three more entries record calls made while building the spine:
+
+- `genesis#a-failed-build-leaves-no-element-unheld-and-is-finished`
+- `genesis#build-owner-entry-points-refuse-re-entry-and-announce-once`
+- `genesis#consumers-of-the-tree-follow-the-element-lifecycle`
 
 ## What is settled
 
@@ -105,5 +108,7 @@ owner's entry points, are drafted and will be filed on the same branch.
 - `BuildOwner.finalizeTree()` does nothing while an element is still dirty,
   and `flush`, `finalizeTree` and `unmountRoot` throw when called from a build
   or a disposal. A driver schedules its flush from `onNeedsFlush`.
+- `BuildOwner.needsFlush` says whether a flush is owed. A driver that gives up
+  a flush it scheduled assigns its `onNeedsFlush` callback again.
 - The grid's and lenny's own elements are not migrated. Each repository gets
   its own bead, which genesis-7wr lists.
