@@ -1,6 +1,10 @@
 # The render tree and global keys
 
 **Status:** draft for the owner's approval. Nothing is built from it until he approves it.
+**Replaced in part (2026-12-25):** the formatter contract and the `Report` row of section 7.1,
+and all of section 7.3, are replaced by `docs/design/data-renderer-changes-and-perception-retired.md`
+on the branch `design/genesis-26p`, which follows the owner's rulings of 2026-12-25 and awaits his
+approval. `genesis_perception` is retired and does not move onto the render tree.
 **Bead:** genesis-l71.
 **Date:** 2026-12-24.
 **Author:** drafted by an AI with Nico Spencer in the design session of 2026-12-24. His rulings
