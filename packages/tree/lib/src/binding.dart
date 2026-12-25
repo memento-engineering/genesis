@@ -31,6 +31,10 @@ import 'render_tree.dart';
 /// The first mark after a frame schedules the next one in a microtask.
 /// [pump] runs a frame at once, which is what a test calls.
 ///
+/// A frame that throws rethrows its first error and schedules no further
+/// frame: nothing is retried by itself, and what the frame left is served
+/// by the next frame that is asked for. See [pump].
+///
 /// ```dart
 /// final binding = TreeBinding();
 /// binding.attachRoot(const App());
@@ -68,6 +72,14 @@ class TreeBinding {
   /// mounted.
   static TreeBinding? maybeOf(BuildContext context) =>
       context.dependOnInheritedValueOfExactType<_BindingRef>()?.binding;
+
+  /// Package-internal: the binding above [element], looked up without a
+  /// dependency. The root of a render tree uses it: the binding of a tree
+  /// never changes, and a dependency would rebuild that root each time a
+  /// `GlobalKey` moves it.
+  @internal
+  static TreeBinding? above(Element element) =>
+      element.getInheritedValueOfExactType<_BindingRef>()?.binding;
 
   /// The binding that mounted the tree [context] is in.
   ///
@@ -252,8 +264,9 @@ class TreeBinding {
   /// that neither sees.
   ///
   /// A call made while a frame runs schedules the next frame when that one
-  /// is over. A call made while [attachRoot] mounts the root is served by
-  /// the frame [attachRoot] runs.
+  /// is over, unless that frame throws: a frame that threw schedules none,
+  /// and the call is to be made again. A call made while [attachRoot] mounts
+  /// the root is served by the frame [attachRoot] runs.
   void scheduleFrame() {
     if (_frameScheduled || _disposed) return;
     if (_inFrame || _building) {
@@ -270,10 +283,20 @@ class TreeBinding {
 
   /// Runs one frame now: build, render, paint.
   ///
-  /// Every step runs even when an earlier one throws, so one failing build
-  /// does not stop the renderers from showing the rest of the tree. The
-  /// first error is rethrown when the frame is over. A frame that leaves a
-  /// build or a paint owed schedules the next one.
+  /// A throw is a bounded event: one error, no loop.
+  ///
+  /// - When the build step throws, the tree is half reconciled, so no
+  ///   renderer is brought up to date or painted in this frame. The next
+  ///   frame makes every children list again.
+  /// - In the render and paint steps every renderer gets its turn even when
+  ///   another one throws.
+  /// - The first error is rethrown when the frame is over, and a frame that
+  ///   threw schedules no further frame. What it left is served by the next
+  ///   frame that is asked for: by a mark, by a paint a render object asks
+  ///   for, or by [scheduleFrame].
+  ///
+  /// A frame that did not throw and leaves a build or a paint owed schedules
+  /// the next one.
   ///
   /// Throws [StateError] when called from inside a frame, or while the tree
   /// is being mounted or taken down.
@@ -301,43 +324,66 @@ class TreeBinding {
         rebuilt = owner.flush();
       } catch (error, stackTrace) {
         keep(error, stackTrace);
+        // The list of what this build rebuilt is lost.
+        _listsLost = true;
       } finally {
         _building = false;
-        // The flush that just ran answers every announcement so far.
-        _ownerAnnounced = false;
+        // The flush that just ran answers every announcement made before
+        // it. One made by a disposal at its end is for the next flush: the
+        // owner waits for that flush before it announces again, so it gets
+        // its frame even if a direct update builds the element first.
+        _ownerAnnounced = owner.needsFlush;
       }
       // What arrived while the tree was building builds in the next frame.
       _runMarks(keep);
 
-      // 2. Render. An owner may register or leave while the step runs.
-      final renderOwners = List.of(_renderOwners);
-      for (final renderOwner in renderOwners) {
-        if (!_renderOwners.contains(renderOwner)) continue;
-        try {
-          if (rebuilt == null) {
-            // The build threw, so the list of what it rebuilt is lost.
-            renderOwner.markAllChildrenDirty();
+      if (rebuilt != null) {
+        // 2. Render. An owner may register or leave while the step runs.
+        final renderOwners = List.of(_renderOwners);
+        final listsLost = _listsLost;
+        _listsLost = false;
+        for (final renderOwner in renderOwners) {
+          if (!_renderOwners.contains(renderOwner)) continue;
+          try {
+            if (listsLost) {
+              // The lists are made in this frame: the call buys no other.
+              final requested = _frameRequested;
+              renderOwner.markAllChildrenDirty();
+              _frameRequested = requested;
+            }
+            renderOwner.flush(rebuilt);
+          } catch (error, stackTrace) {
+            keep(error, stackTrace);
           }
-          renderOwner.flush(rebuilt ?? const []);
-        } catch (error, stackTrace) {
-          keep(error, stackTrace);
         }
-      }
 
-      // 3. Paint.
-      for (final renderOwner in renderOwners) {
-        if (!_renderOwners.contains(renderOwner)) continue;
-        try {
-          if (renderOwner.needsPaint) renderOwner.paint();
-        } catch (error, stackTrace) {
-          keep(error, stackTrace);
+        // 3. Paint.
+        for (final renderOwner in renderOwners) {
+          if (!_renderOwners.contains(renderOwner)) continue;
+          try {
+            if (renderOwner.needsPaint) renderOwner.paint();
+          } catch (error, stackTrace) {
+            keep(error, stackTrace);
+          }
         }
       }
     } finally {
       _inFrame = false;
     }
-    // Work the frame left: a build that a throw cut short, a mark made while
-    // the frame ran, a paint asked for after its tree had painted.
+    if (firstError != null) {
+      // Nothing is retried by itself. The owner announces once and then
+      // waits for a flush: whatever it announced to this frame, in a mark
+      // or in a disposal at the end of the flush, it is told to announce
+      // the next mark.
+      _frameRequested = false;
+      _ownerAnnounced = false;
+      if (!_disposed && owner.onNeedsFlush == _ownerNeedsFlush) {
+        owner.onNeedsFlush = _ownerNeedsFlush;
+      }
+      Error.throwWithStackTrace(firstError!, firstStackTrace!);
+    }
+    // Work the frame left: a mark made while it ran, a paint asked for
+    // after its tree had painted.
     if (_frameRequested ||
         _ownerAnnounced ||
         owner.needsFlush ||
@@ -346,10 +392,11 @@ class TreeBinding {
         )) {
       scheduleFrame();
     }
-    if (firstError != null) {
-      Error.throwWithStackTrace(firstError!, firstStackTrace!);
-    }
   }
+
+  // True when a build threw, until a render step has made every children
+  // list again.
+  bool _listsLost = false;
 
   // --- Marks that arrive during a build ---
 

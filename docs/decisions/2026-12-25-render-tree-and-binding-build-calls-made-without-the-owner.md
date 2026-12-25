@@ -16,7 +16,8 @@ register:
   obsoletes: []
   updates: []
   obsoleted-by: null
-  updated-by: []
+  updated-by:
+    - typesetting-split-build-calls-made-without-the-owner
   bead: "genesis-5vo"
   legacy-id: null
 ---

@@ -1,11 +1,10 @@
-/// The locality suite against the real, tree-resident live loop (register
-/// A23): stream event -> dirty set -> onNeedsFlush -> microtask frame pass
-/// -> owner.flush() -> flow relayout -> repaint exactly the dirty render
-/// elements' rects -> double-buffered diff -> minimal ANSI.
+/// The locality suite against the real live loop: stream event -> dirty set
+/// -> a frame of the TreeBinding in a microtask -> build -> flow relayout ->
+/// repaint exactly the dirty regions' rects -> double-buffered diff ->
+/// minimal ANSI.
 ///
-/// There is no side-car driver and no paint delegate: the render elements
-/// paint as their artifact response, and the FrameRecord carries the
-/// verbatim flush return.
+/// The regions of the render tree paint themselves, and the FrameRecord
+/// carries the verbatim return of the build step.
 library;
 
 import 'dart:async';
@@ -54,12 +53,13 @@ class _Probe {
   /// The mounted probe element.
   _ProbeTextElement? element;
 
-  /// The binding the probe last laid out under, kept after an unmount
-  /// detaches the element from it.
-  StageBinding? binding;
+  /// The render owner the probe last laid out under, kept after an unmount
+  /// detaches the region from it.
+  StageRenderOwner? renderOwner;
 }
 
-/// The real [Text] leaf, mounting a [_ProbeTextElement].
+/// The real [Text] leaf, mounting a [_ProbeTextElement] that shows a
+/// [_ProbeRenderText].
 class _ProbeText extends Text {
   const _ProbeText(this.probe, super.content);
 
@@ -67,19 +67,28 @@ class _ProbeText extends Text {
 
   @override
   TextElement createElement() => _ProbeTextElement(this);
+
+  @override
+  RenderText createRenderObject(BuildContext context) =>
+      _ProbeRenderText(probe, content);
 }
 
-/// The real [TextElement], plus [_Probe]'s fault and counter hooks.
+/// The real [TextElement], which hands itself to its [_Probe].
 class _ProbeTextElement extends TextElement {
   _ProbeTextElement(_ProbeText super.component);
 
-  _Probe get _probe => (component as _ProbeText).probe;
-
   @override
   void mount(Element? parent, Object? slot) {
-    _probe.element = this;
+    (component as _ProbeText).probe.element = this;
     super.mount(parent, slot);
   }
+}
+
+/// The real [RenderText], plus [_Probe]'s fault and counter hooks.
+class _ProbeRenderText extends RenderText {
+  _ProbeRenderText(this._probe, super.content);
+
+  final _Probe _probe;
 
   @override
   void paint(CellGrid grid) {
@@ -93,7 +102,7 @@ class _ProbeTextElement extends TextElement {
   @override
   void performLayout() {
     _probe.layouts++;
-    _probe.binding = binding;
+    _probe.renderOwner = owner as StageRenderOwner?;
     if (_probe.throwOnLayout) throw StateError('probe layout');
     super.performLayout();
   }
@@ -118,32 +127,33 @@ class _HookSink implements Sink<List<int>> {
 /// hooks. Test-only: the counting box is the shipped [Box] with a paint
 /// counter, not a new node vocabulary.
 class _PaintLog {
-  /// Every counting element's paint, in call order.
-  final List<RenderElement> painted = [];
+  /// Every counting region's paint, in call order.
+  final List<RenderRegion> painted = [];
 
-  /// When set, this element's paint throws.
-  RenderElement? thrower;
+  /// When set, this region's paint throws.
+  RenderRegion? thrower;
 
-  /// When set, this element requests its own repaint once, from inside its
+  /// When set, this region requests its own repaint once, from inside its
   /// next paint.
-  RenderElement? requester;
+  RenderRegion? requester;
 }
 
-/// The real [Box], mounting a [_CountingBoxElement].
+/// The real [Box], creating a [_CountingRenderBox].
 class _CountingBox extends Box {
   const _CountingBox(this.log, {required super.title, super.children});
 
   final _PaintLog log;
 
   @override
-  BoxElement createElement() => _CountingBoxElement(this);
+  RenderBox createRenderObject(BuildContext context) =>
+      _CountingRenderBox(log, title: title);
 }
 
-/// The real [BoxElement], logging each paint to its [_PaintLog].
-class _CountingBoxElement extends BoxElement {
-  _CountingBoxElement(_CountingBox super.component);
+/// The real [RenderBox], logging each paint to its [_PaintLog].
+class _CountingRenderBox extends RenderBox {
+  _CountingRenderBox(this._log, {required super.title});
 
-  _PaintLog get _log => (component as _CountingBox).log;
+  final _PaintLog _log;
 
   @override
   void paint(CellGrid grid) {
@@ -157,26 +167,27 @@ class _CountingBoxElement extends BoxElement {
   }
 }
 
-/// A [_CountingBox] whose element overrides `paintSubtree` to paint only
+/// A [_CountingBox] whose region overrides `paintSubtree` to paint only
 /// itself, without calling `super` — a leaf's legitimate override.
 class _LeafOverrideBox extends _CountingBox {
   const _LeafOverrideBox(super.log, {required super.title});
 
   @override
-  BoxElement createElement() => _LeafOverrideElement(this);
+  RenderBox createRenderObject(BuildContext context) =>
+      _LeafOverrideRenderBox(log, title: title);
 }
 
-/// A [_CountingBoxElement] whose `paintSubtree` is just its own `paint`.
-class _LeafOverrideElement extends _CountingBoxElement {
-  _LeafOverrideElement(super.component);
+/// A [_CountingRenderBox] whose `paintSubtree` is just its own `paint`.
+class _LeafOverrideRenderBox extends _CountingRenderBox {
+  _LeafOverrideRenderBox(super._log, {required super.title});
 
   @override
   void paintSubtree(CellGrid grid) => paint(grid);
 }
 
-/// A [_CountingBox] whose element overrides `paintSubtree` to paint itself
-/// and then each render child's subtree directly, without calling `super` —
-/// a container's legitimate override that reports nothing to the binding.
+/// A [_CountingBox] whose region overrides `paintSubtree` to paint itself
+/// and then each child region's subtree directly, without calling `super` —
+/// a container's legitimate override that reports nothing to the stage.
 class _ContainerOverrideBox extends _CountingBox {
   const _ContainerOverrideBox(
     super.log, {
@@ -185,18 +196,19 @@ class _ContainerOverrideBox extends _CountingBox {
   });
 
   @override
-  BoxElement createElement() => _ContainerOverrideElement(this);
+  RenderBox createRenderObject(BuildContext context) =>
+      _ContainerOverrideRenderBox(log, title: title);
 }
 
-/// A [_CountingBoxElement] whose `paintSubtree` walks its children itself.
-class _ContainerOverrideElement extends _CountingBoxElement {
-  _ContainerOverrideElement(super.component);
+/// A [_CountingRenderBox] whose `paintSubtree` walks its children itself.
+class _ContainerOverrideRenderBox extends _CountingRenderBox {
+  _ContainerOverrideRenderBox(super._log, {required super.title});
 
   @override
   void paintSubtree(CellGrid grid) {
     paint(grid);
-    for (final child in renderChildren) {
-      child.paintSubtree(grid);
+    for (final region in regions) {
+      region.paintSubtree(grid);
     }
   }
 }
@@ -214,15 +226,15 @@ Component _countingChain(_PaintLog log, int depth) {
   return inner!;
 }
 
-/// The chain under [stage], outermost first, following each element's sole
-/// render child down.
-List<RenderElement> _chainOf(StageElement stage) {
-  final chain = <RenderElement>[];
-  var children = stage.renderChildren;
+/// The chain under [stage], outermost first, following each region's sole
+/// child down.
+List<RenderRegion> _chainOf(StageElement stage) {
+  final chain = <RenderRegion>[];
+  var children = stage.region.regions;
   while (children.isNotEmpty) {
     final next = children.single;
     chain.add(next);
-    children = next.renderChildren;
+    children = next.regions;
   }
   return chain;
 }
@@ -231,24 +243,25 @@ void main() {
   group('Stage live loop', () {
     late LocalityFixture fx;
     late RecordingSink sink;
-    late BuildOwner owner;
+    late TreeBinding binding;
     late StageElement stage;
 
     setUp(() {
       sink = RecordingSink();
       fx = LocalityFixture(sink: sink);
-      owner = BuildOwner();
-      stage = owner.mountRoot(fx.stageSeed) as StageElement;
+      binding = TreeBinding();
+      binding.attachRoot(fx.stageSeed);
+      stage = binding.rootElement! as StageElement;
     });
 
     tearDown(() async {
-      owner.dispose();
+      binding.dispose();
       await fx.dispose();
     });
 
     /// The top-level render boxes, in render-tree (flow) order:
     /// 0 = ticker, 1 = static, 2 = feed.
-    List<RenderElement> boxes() => stage.renderChildren;
+    List<RenderRegion> boxes() => stage.region.regions;
 
     test('mounting the stage paints frame 0 — painting just happens', () {
       expect(stage.frames, hasLength(1));
@@ -257,7 +270,7 @@ void main() {
       expect(f0.rebuilt, isEmpty, reason: 'nothing flushed at mount');
       expect(
         f0.repainted,
-        contains(stage.rect),
+        contains(stage.region.rect),
         reason: 'frame 0 repaints the whole stage',
       );
       expect(f0.changes, isNotEmpty);
@@ -272,11 +285,11 @@ void main() {
       expect(boxes()[0].rect, const Rect.fromLTWH(0, 0, 40, 4));
       expect(boxes()[1].rect, const Rect.fromLTWH(0, 4, 40, 4));
       expect(boxes()[2].rect, const Rect.fromLTWH(0, 8, 40, 3));
-      final tickerLines = boxes()[0].renderChildren;
+      final tickerLines = boxes()[0].regions;
       expect(tickerLines, hasLength(2));
       expect(tickerLines[0].rect, const Rect.fromLTWH(2, 1, 36, 1));
       expect(tickerLines[1].rect, const Rect.fromLTWH(2, 2, 36, 1));
-      expect(stage.rect, const Rect.fromLTWH(0, 0, 40, 12));
+      expect(stage.region.rect, const Rect.fromLTWH(0, 0, 40, 12));
     });
 
     test('one stream event -> exactly one flush pass; changed cells '
@@ -476,13 +489,13 @@ void main() {
     test(
       'a whole-tree repaint records every rect and emits no bytes',
       () async {
-        final all = <RenderElement>[];
-        void collect(RenderElement element) {
+        final all = <RenderRegion>[];
+        void collect(RenderRegion element) {
           all.add(element);
-          element.renderChildren.forEach(collect);
+          element.regions.forEach(collect);
         }
 
-        collect(stage);
+        collect(stage.region);
         expect(all.length, greaterThan(3));
         final framesBefore = stage.frames.length;
         final payloadsBefore = sink.payloads.length;
@@ -504,21 +517,21 @@ void main() {
   });
 
   group('Stage follow-up frames', () {
-    late List<BuildOwner> owners;
+    late List<TreeBinding> bindings;
     late List<Future<void> Function()> closers;
     late _HookSink sink;
     void Function(FrameRecord frame)? onFrameHook;
 
     setUp(() {
-      owners = [];
+      bindings = [];
       closers = [];
       sink = _HookSink();
       onFrameHook = null;
     });
 
     tearDown(() async {
-      for (final owner in owners) {
-        owner.dispose();
+      for (final binding in bindings) {
+        binding.dispose();
       }
       for (final close in closers) {
         await close();
@@ -532,18 +545,18 @@ void main() {
     }
 
     StageElement mountStage(List<Component> children) {
-      final owner = BuildOwner();
-      owners.add(owner);
-      return owner.mountRoot(
-            Stage(
-              width: 20,
-              height: 8,
-              sink: sink,
-              children: children,
-              onFrame: (frame) => onFrameHook?.call(frame),
-            ),
-          )
-          as StageElement;
+      final binding = TreeBinding();
+      bindings.add(binding);
+      binding.attachRoot(
+        Stage(
+          width: 20,
+          height: 8,
+          sink: sink,
+          children: children,
+          onFrame: (frame) => onFrameHook?.call(frame),
+        ),
+      );
+      return binding.rootElement! as StageElement;
     }
 
     test('a repaint requested from onFrame gets exactly one follow-up '
@@ -555,7 +568,7 @@ void main() {
       ]);
       await pumpEventQueue();
       expect(stage.frames, hasLength(1));
-      final b = stage.renderChildren[1];
+      final b = stage.region.regions[1];
       onFrameHook = (frame) {
         onFrameHook = null;
         b.markNeedsPaint();
@@ -579,7 +592,7 @@ void main() {
         const Text('b'),
       ]);
       await pumpEventQueue();
-      final b = stage.renderChildren[1];
+      final b = stage.region.regions[1];
       sink.onAdd = () {
         sink.onAdd = null;
         b.markNeedsPaint();
@@ -600,14 +613,14 @@ void main() {
       final probe = _Probe();
       onFrameHook = (frame) {
         onFrameHook = null;
-        probe.element!.markNeedsPaint();
+        probe.element!.region.markNeedsPaint();
       };
       final stage = mountStage([_ProbeText(probe, 'p'), const Text('b')]);
       expect(stage.frames, hasLength(1));
 
       await pumpEventQueue();
       expect(stage.frames, hasLength(2));
-      expect(stage.frames[1].repainted, {probe.element!.rect});
+      expect(stage.frames[1].repainted, {probe.element!.region.rect});
       await pumpEventQueue();
       expect(stage.frames, hasLength(2), reason: 'no further frame');
     });
@@ -615,7 +628,7 @@ void main() {
     test('a repaint requested from a component build during flush is '
         'painted in that same pass', () async {
       final events = controller<String>();
-      late RenderElement target;
+      late RenderRegion target;
       final stage = mountStage([
         Watch<String>(events.stream, (value) {
           // Deliberately impure and test-only: a build-time repaint request
@@ -626,7 +639,7 @@ void main() {
         const Text('t'),
       ]);
       await pumpEventQueue();
-      target = stage.renderChildren[1];
+      target = stage.region.regions[1];
 
       events.add('poke');
       await pumpEventQueue();
@@ -652,11 +665,11 @@ void main() {
       final wrappers = <Element>[];
       stage.visitChildren(wrappers.add);
       final watch = innerOf(wrappers[0]);
-      final b = stage.renderChildren[1];
+      final b = stage.region.regions[1];
       onFrameHook = (frame) {
         onFrameHook = null;
         b.markNeedsPaint();
-        stage.markNeedsLayout();
+        stage.region.markNeedsLayout();
         watch.markNeedsRebuild();
       };
 
@@ -691,7 +704,7 @@ void main() {
       await pumpEventQueue();
       expect(stage.frames, hasLength(1), reason: 'mount buys only frame 0');
       expect(stage.flushCount, 0);
-      final tail = stage.renderChildren[1];
+      final tail = stage.region.regions[1];
       final tailBefore = tail.rect;
 
       counts.add(3);
@@ -712,8 +725,8 @@ void main() {
         const Box(title: 'v', children: [Text('victim')]),
       ]);
       await pumpEventQueue();
-      final thrower = probe.element!;
-      final victim = stage.renderChildren[1].renderChildren.single;
+      final thrower = probe.element!.region;
+      final victim = stage.region.regions[1].regions.single;
       expect(
         thrower.depth,
         lessThan(victim.depth),
@@ -740,7 +753,7 @@ void main() {
       );
 
       // The thrower stays armed: a retry would throw outside the zone.
-      stage.markNeedsLayout();
+      stage.region.markNeedsLayout();
       await pumpEventQueue();
 
       expect(stage.frames, hasLength(2));
@@ -753,11 +766,11 @@ void main() {
       final probe = _Probe();
       final stage = mountStage([_ProbeText(probe, 'p'), const Text('s')]);
       await pumpEventQueue();
-      final sibling = stage.renderChildren[1];
+      final sibling = stage.region.regions[1];
       final errors = <Object>[];
       runZonedGuarded(() {
         probe.throwOnLayout = true;
-        stage.markNeedsLayout();
+        stage.region.markNeedsLayout();
       }, (error, _) => errors.add(error));
 
       await pumpEventQueue();
@@ -779,8 +792,8 @@ void main() {
       expect(stage.frames, hasLength(2));
     });
 
-    test('a throwing frame 0 propagates out of mount and the pass its mount '
-        'builds queued does not retry it', () async {
+    test('a throwing frame 0 propagates out of attachRoot, leaves the root '
+        'attached and is not retried', () async {
       final probe = _Probe()..throwOnLayout = true;
       final errors = <Object>[];
       Object? mountError;
@@ -799,15 +812,15 @@ void main() {
       expect(
         probe.layouts,
         1,
-        reason: 'the queued mount-time pass must not re-run the layout',
+        reason: 'no frame may re-run the layout unasked',
       );
       expect(errors, isEmpty, reason: 'no automatic retry threw again');
       expect(
         probe.element!.mounted,
-        isFalse,
-        reason: 'the owner unwinds a root mount that threw',
+        isTrue,
+        reason: 'the mount succeeded; only the first frame threw',
       );
-      expect(probe.binding!.frames, isEmpty);
+      expect(probe.renderOwner!.frames, isEmpty);
     });
 
     test('a dirty element under a dirty render ancestor paints once per '
@@ -828,10 +841,10 @@ void main() {
         _CountingBox(log, title: 's'),
       ]);
       await pumpEventQueue();
-      final a = stage.renderChildren[0];
-      final s = stage.renderChildren[1];
-      final b = a.renderChildren.single;
-      final c = b.renderChildren.single;
+      final a = stage.region.regions[0];
+      final s = stage.region.regions[1];
+      final b = a.regions.single;
+      final c = b.regions.single;
       expect(stage.frames, hasLength(1));
       final afterMount = log.painted.length;
 
@@ -880,7 +893,7 @@ void main() {
       expect(stage.frames, hasLength(framesBefore + 1));
       final delta = log.painted.sublist(mark);
       expect(delta, hasLength(200));
-      expect(Set<RenderElement>.identity()..addAll(delta), hasLength(200));
+      expect(Set<RenderRegion>.identity()..addAll(delta), hasLength(200));
       for (final element in chain) {
         expect(delta.where((e) => identical(e, element)), hasLength(1));
       }
@@ -921,8 +934,8 @@ void main() {
         ),
       ]);
       await pumpEventQueue();
-      final a = stage.renderChildren.single;
-      final b = a.renderChildren.single;
+      final a = stage.region.regions.single;
+      final b = a.regions.single;
       log.thrower = a;
       final mark = log.painted.length;
       final errors = <Object>[];
@@ -940,7 +953,7 @@ void main() {
 
       // The thrower stays armed: a retry would throw outside the zone.
       final retryMark = log.painted.length;
-      stage.markNeedsLayout();
+      stage.region.markNeedsLayout();
       await pumpEventQueue();
 
       expect(stage.frames, hasLength(2));
@@ -968,9 +981,9 @@ void main() {
         ),
       ]);
       await pumpEventQueue();
-      final a = stage.renderChildren.single;
-      final b = a.renderChildren.single;
-      final c = b.renderChildren.single;
+      final a = stage.region.regions.single;
+      final b = a.regions.single;
+      final c = b.regions.single;
       log.thrower = b;
       final errors = <Object>[];
       runZonedGuarded(() {
@@ -986,7 +999,7 @@ void main() {
 
       // b stays armed: a retry would throw outside the zone.
       final mark = log.painted.length;
-      stage.markNeedsLayout();
+      stage.region.markNeedsLayout();
       await pumpEventQueue();
 
       expect(stage.frames, hasLength(2));
@@ -1008,9 +1021,9 @@ void main() {
         ),
       ]);
       await pumpEventQueue();
-      final a = stage.renderChildren.single;
-      final b = a.renderChildren.single;
-      expect(b, isA<_LeafOverrideElement>());
+      final a = stage.region.regions.single;
+      final b = a.regions.single;
+      expect(b, isA<_LeafOverrideRenderBox>());
       final framesBefore = stage.frames.length;
       final mark = log.painted.length;
 
@@ -1040,10 +1053,10 @@ void main() {
         ),
       ]);
       await pumpEventQueue();
-      final a = stage.renderChildren.single;
-      final b = a.renderChildren.single;
-      expect(a, isA<_ContainerOverrideElement>());
-      expect(b, isA<_LeafOverrideElement>());
+      final a = stage.region.regions.single;
+      final b = a.regions.single;
+      expect(a, isA<_ContainerOverrideRenderBox>());
+      expect(b, isA<_LeafOverrideRenderBox>());
       final framesBefore = stage.frames.length;
       final mark = log.painted.length;
 
@@ -1073,8 +1086,8 @@ void main() {
         ),
       ]);
       await pumpEventQueue();
-      final a = stage.renderChildren.single;
-      final b = a.renderChildren.single;
+      final a = stage.region.regions.single;
+      final b = a.regions.single;
       final framesBefore = stage.frames.length;
       log.requester = b;
       final mark = log.painted.length;
@@ -1106,8 +1119,8 @@ void main() {
         ),
       ]);
       await pumpEventQueue();
-      final a = stage.renderChildren.single;
-      final b = a.renderChildren.single;
+      final a = stage.region.regions.single;
+      final b = a.regions.single;
       log.requester = b;
       final mark = log.painted.length;
 
@@ -1126,10 +1139,11 @@ void main() {
     test('a detached binding schedules nothing for a request', () async {
       final stage = mountStage([const Text('a')]);
       await pumpEventQueue();
-      owners.single.dispose();
-      final binding = stage.binding!;
-      binding.scheduleRepaint(stage);
-      binding.scheduleRelayout();
+      final region = stage.region;
+      final renderOwner = region.owner! as StageRenderOwner;
+      bindings.single.dispose();
+      renderOwner.requestPaint(region);
+      renderOwner.scheduleRelayout();
       await pumpEventQueue();
       expect(stage.frames, hasLength(1));
 
@@ -1139,12 +1153,15 @@ void main() {
         const Text('b'),
       ]);
       await pumpEventQueue();
-      final b = second.renderChildren[1];
-      final secondOwner = owners.last;
+      final b = second.region.regions[1];
+      final secondBinding = bindings.last;
       onFrameHook = (frame) {
         onFrameHook = null;
         b.markNeedsPaint();
-        secondOwner.dispose();
+        // A binding refuses to be disposed inside its own frame. This
+        // microtask runs before the one of the follow-up frame.
+        expect(secondBinding.dispose, throwsStateError);
+        scheduleMicrotask(secondBinding.dispose);
       };
 
       events.add('x');
@@ -1154,7 +1171,7 @@ void main() {
       expect(
         second.frames,
         hasLength(2),
-        reason: 'frame 1 only; the detach dropped the in-pass request',
+        reason: 'frame 1 only; the dispose dropped the in-frame request',
       );
     });
   });

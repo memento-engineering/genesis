@@ -146,6 +146,12 @@ that changes while the tree is building, or a provider that mounts or
 unmounts then, is held until the build step is over, and its watchers build
 in the next frame. One binding serves any number of renderers in the same tree.
 
+A frame that throws rethrows its first error and schedules no further frame,
+so a fault that happens every time costs one error per frame asked for and
+never loops. When the build step throws, nothing is rendered or painted in
+that frame. What a failing frame left is served by the next frame that runs:
+the next mark asks for one, and so does `binding.scheduleFrame()`.
+
 ### `package:genesis_tree/rendering.dart`
 
 The base every renderer builds its own vocabulary on:

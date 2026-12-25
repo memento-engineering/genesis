@@ -213,7 +213,7 @@ abstract class RenderElement extends Element {
       _renderObject = object;
       return;
     }
-    final binding = TreeBinding.maybeOf(context);
+    final binding = TreeBinding.above(this);
     if (binding == null) {
       throw StateError(
         '$runtimeType is the root of a render tree and found no TreeBinding '
@@ -405,6 +405,17 @@ class RenderOwner {
       (_allChildrenDirty || _dirtyChildren.isNotEmpty) &&
       (_rootElement?.active ?? false);
 
+  /// Called in the render step for each element the build step rebuilt from
+  /// its dirty queue that is not a render element and stands in this tree,
+  /// with the render object [above] it. A render element that was rebuilt is
+  /// told through its component's `updateRenderObject`.
+  ///
+  /// A renderer overrides it to note that its tree was built again, though
+  /// perhaps nothing it shows changed. An override that throws does not stop
+  /// the step: the error is rethrown when the step is over.
+  @protected
+  void rebuiltBeneath(RenderObject above) {}
+
   /// Whether the root element of this tree is in the element tree. False
   /// before the root mounts, after it unmounts, and between a reconcile that
   /// dropped it and its unmount.
@@ -420,8 +431,9 @@ class RenderOwner {
 
   // The tree has another shape: a children list changed.
   void _treeChanged() {
-    if (_needsPaint) return;
     _needsPaint = true;
+    // Asked for each time: a frame that threw schedules none, and the paint
+    // it left owed is served by the next frame that is asked for.
     _requestFrame?.call();
   }
 
@@ -442,19 +454,21 @@ class RenderOwner {
   /// [RenderObject.childrenChanged].
   @mustCallSuper
   void requestPaint(RenderObject object) {
-    if (_needsPaint) return;
     _needsPaint = true;
-    // Inside a frame the binding looks again when the frame is over.
+    // Asked for each time: a frame that threw schedules none, and the paint
+    // it left owed is served by the next frame that is asked for. Inside a
+    // frame the binding looks again when the frame is over.
     _requestFrame?.call();
   }
 
   /// Marks the children of every render object in the tree as out of date,
   /// so the next [flush] makes every list again.
   ///
-  /// The binding calls it when a build threw, because the list of what that
-  /// build rebuilt is lost. A driver calls it after it reconciled the tree
-  /// outside a frame, with a direct `Element.update` of an element that is
-  /// not a render element. Outside a frame the call schedules one.
+  /// The binding calls it in the first frame that builds after a build that
+  /// threw, because the list of what that build rebuilt is lost. A driver
+  /// calls it after it reconciled the tree outside a frame, with a direct
+  /// `Element.update` of an element that is not a render element. Outside a
+  /// frame the call schedules one.
   void markAllChildrenDirty() {
     _allChildrenDirty = true;
     _requestFrame?.call();
@@ -470,8 +484,8 @@ class RenderOwner {
   /// that was rebuilt, and one that a render element beneath joined or left.
   ///
   /// Every list that is owed is made even when a
-  /// [RenderObject.childrenChanged] throws; the first error is rethrown when
-  /// the step is over.
+  /// [RenderObject.childrenChanged] or a [rebuiltBeneath] throws; the first
+  /// error is rethrown when the step is over.
   @mustCallSuper
   void flush(List<Element> rebuilt) {
     final rootElement = _rootElement;
@@ -493,23 +507,28 @@ class RenderOwner {
       return children;
     }
 
+    for (final element in rebuilt) {
+      // A render element marked itself when it was rebuilt.
+      if (element is RenderElement || !element.active) continue;
+      final above = element
+          .getInheritedValueOfExactType<_RenderParentLink>()
+          ?.element;
+      if (above != null && identical(above._renderObject?._owner, this)) {
+        _dirtyChildren.add(above);
+        try {
+          rebuiltBeneath(above.renderObject);
+        } catch (error, stackTrace) {
+          firstError ??= error;
+          firstStackTrace ??= stackTrace;
+        }
+      }
+    }
     if (_allChildrenDirty) {
       _allChildrenDirty = false;
       _dirtyChildren.clear();
       void visit(RenderElement element) => update(element).forEach(visit);
       visit(rootElement);
-    } else {
-      for (final element in rebuilt) {
-        // A render element marked itself when it was rebuilt.
-        if (element is RenderElement || !element.active) continue;
-        final above = element
-            .getInheritedValueOfExactType<_RenderParentLink>()
-            ?.element;
-        if (above != null && identical(above._renderObject?._owner, this)) {
-          _dirtyChildren.add(above);
-        }
-      }
-      if (_dirtyChildren.isEmpty) return;
+    } else if (_dirtyChildren.isNotEmpty) {
       final dirty = List.of(_dirtyChildren);
       _dirtyChildren.clear();
       for (final element in dirty) {
@@ -524,10 +543,12 @@ class RenderOwner {
     }
   }
 
-  /// The paint step: clears [needsPaint] and calls the painter with the
-  /// root.
+  /// The paint step: clears the paint that was asked for and calls the
+  /// painter with the root.
   ///
-  /// The binding calls it only when [needsPaint] is true.
+  /// The binding calls it only when [needsPaint] is true. A renderer that
+  /// overrides [needsPaint] to report work of its own gets its paint step
+  /// through that.
   void paint() {
     final root = this.root;
     _needsPaint = false;

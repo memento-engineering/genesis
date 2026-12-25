@@ -339,6 +339,7 @@ class Host extends StatefulComponent {
 class HostState extends State<Host> {
   Component? _shown;
   void show(Component next) => setState(() => _shown = next);
+  void again() => setState(() {});
   @override
   Component build(BuildContext context) => _shown ?? component.initial;
 }
@@ -354,7 +355,7 @@ class CountingOwner extends BuildOwner {
 }
 
 (TreeBinding, HostState) mount(Component initial) {
-  final binding = TreeBinding();
+  final binding = TreeBinding(owner: CountingOwner());
   late HostState host;
   binding.attachRoot(Host(initial, (state) => host = state));
   return (binding, host);
@@ -437,6 +438,12 @@ class Fuzz {
   bool mayFail = false;
   bool mayMark = false;
   int threw = 0;
+
+  /// What the last [attempt] threw, or null.
+  Object? error;
+
+  /// How many frames had a build that threw.
+  int failedBuilds = 0;
   int good = 0;
   int awayMarks = 0;
   int _labels = 0;
@@ -522,15 +529,18 @@ class Fuzz {
   /// Runs [work] and says whether it threw one of the errors that this test
   /// provokes.
   bool attempt(void Function() work) {
+    error = null;
     try {
       work();
       good++;
       return false;
-    } on Planned {
+    } on Planned catch (e) {
+      error = e;
       threw++;
       return true;
-    } on StateError catch (error) {
-      if (!error.message.contains('Duplicate GlobalKey')) rethrow;
+    } on StateError catch (e) {
+      if (!e.message.contains('Duplicate GlobalKey')) rethrow;
+      error = e;
       threw++;
       return true;
     }
@@ -542,13 +552,73 @@ void _run(Fuzz fuzz, int seed, {required int steps}) {
   // Whether the next paint may repeat the one before.
   var loose = false;
 
-  // Runs what is scheduled, and fails when that does not end.
+  final owner = binding.owner as CountingOwner;
+  // Whether the last frame threw, and what it left waits to be asked for.
+  var waiting = false;
+
+  // Runs [work], which runs one frame or none. A frame that threw schedules
+  // no other, and paints nothing when it was its build that threw.
+  void frame(String reason, void Function() work) {
+    final flushes = owner.flushes;
+    final surfaces = fuzz.made.whereType<SurfaceElement>();
+    final painted = {for (final s in surfaces) s: s.screen.paints.length};
+    final threw = fuzz.attempt(work);
+    if (owner.flushes == flushes) {
+      // A microtask whose frame a pump has run since.
+      if (threw) fail('$reason: threw outside a frame');
+      return;
+    }
+    waiting = threw;
+    if (!threw) return;
+    loose = true;
+    final scheduled = fuzz.microtasks.length;
+    for (var i = 0; i < scheduled; i++) {
+      // Only ones that a pump has overtaken may be left.
+      fuzz.runMicrotask();
+    }
+    if (owner.flushes != flushes + 1) {
+      fail('$reason: a frame that threw scheduled another');
+    }
+    final error = fuzz.error;
+    if (error is Planned && const {'children', 'paint'}.contains(error.what)) {
+      return;
+    }
+    fuzz.failedBuilds++;
+    for (final surface in surfaces) {
+      if (surface.screen.paints.length != (painted[surface] ?? 0)) {
+        fail('$reason: painted after a build that threw');
+      }
+    }
+  }
+
+  // Asks for a frame in one of the ways there are.
+  void ask() {
+    final attached = [
+      for (final element in fuzz.made)
+        if (element.mounted && element.shape.owner != null) element.shape,
+    ];
+    switch (fuzz.random.nextInt(3)) {
+      case 0 when attached.isNotEmpty:
+        attached[fuzz.random.nextInt(attached.length)].markNeedsPaint();
+      case 1:
+        host.again();
+      default:
+        binding.scheduleFrame();
+    }
+  }
+
+  // Runs what is scheduled, asks for a frame after one that threw, and fails
+  // when that does not end.
   void settle(String reason) {
-    for (var i = 0; fuzz.microtasks.isNotEmpty; i++) {
+    for (var i = 0; waiting || fuzz.microtasks.isNotEmpty; i++) {
       if (i > 60) fail('$reason: frames without end');
       // A painter that keeps marking is ended here, not by the binding.
       if (i > 8) fuzz.mayMark = fuzz.mayFail = false;
-      if (fuzz.attempt(fuzz.runMicrotask)) loose = true;
+      if (fuzz.microtasks.isEmpty) {
+        ask();
+        if (fuzz.microtasks.isEmpty) fail('$reason: no frame was scheduled');
+      }
+      frame(reason, fuzz.runMicrotask);
     }
   }
 
@@ -635,7 +705,7 @@ void _run(Fuzz fuzz, int seed, {required int steps}) {
     }
     // Two reconciles may take an object away and bring it back.
     if (outside > 0) loose = true;
-    if (fuzz.chance(40) && fuzz.attempt(binding.pump)) loose = true;
+    if (fuzz.chance(40)) frame(reason, binding.pump);
     settle(reason);
     check(reason);
     if (fuzz.chance(50)) {
@@ -694,10 +764,12 @@ void main() {
   const from = int.fromEnvironment('from');
 
   test('random changes to objects in and out of a tree, with several '
-      'reconciles between frames the binding schedules, are all painted', () {
+      'reconciles between frames, are all painted once a frame does not '
+      'throw, and a frame that threw schedules none', () {
     var threw = 0;
     var good = 0;
     var away = 0;
+    var failedBuilds = 0;
     final failures = <String>[];
     for (var seed = from; seed < from + seeds; seed++) {
       try {
@@ -705,6 +777,7 @@ void main() {
         threw += fuzz.threw;
         good += fuzz.good;
         away += fuzz.awayMarks;
+        failedBuilds += fuzz.failedBuilds;
       } catch (error, stackTrace) {
         failures.add('seed $seed: $error\n$stackTrace');
       }
@@ -717,6 +790,7 @@ void main() {
     expect(threw, greaterThan(seeds ~/ 2));
     expect(good, greaterThan(seeds));
     expect(away, greaterThan(seeds ~/ 10));
+    expect(failedBuilds, greaterThan(seeds ~/ 10));
   }, timeout: const Timeout(Duration(minutes: 10)));
 
   group('a renderer that paints object by object', () {

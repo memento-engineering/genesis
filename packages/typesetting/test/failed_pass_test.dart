@@ -86,28 +86,29 @@ void main() {
     late _LiveState other;
     late StageElement stage;
     final errors = await _collect(() async {
-      stage =
-          BuildOwner().mountRoot(
-                Stage(
-                  width: 20,
-                  height: 4,
-                  sink: sink,
-                  children: [
-                    _Live(
-                      (s) => host = s,
-                      (s) => s.n == 0
-                          ? _Live(
-                              (_) {},
-                              (_) => const Text('child'),
-                              onDispose: () => host.set(5),
-                            )
-                          : Text('h${s.n}'),
-                    ),
-                    _Live((s) => other = s, (s) => Text('n${s.n}')),
-                  ],
-                ),
-              )
-              as StageElement;
+      final binding = TreeBinding();
+      addTearDown(binding.dispose);
+      binding.attachRoot(
+        Stage(
+          width: 20,
+          height: 4,
+          sink: sink,
+          children: [
+            _Live(
+              (s) => host = s,
+              (s) => s.n == 0
+                  ? _Live(
+                      (_) {},
+                      (_) => const Text('child'),
+                      onDispose: () => host.set(5),
+                    )
+                  : Text('h${s.n}'),
+            ),
+            _Live((s) => other = s, (s) => Text('n${s.n}')),
+          ],
+        ),
+      );
+      stage = binding.rootElement! as StageElement;
       await pumpEventQueue();
       sink.throwOnce = true;
       host.set(1);
@@ -125,22 +126,23 @@ void main() {
     late StageElement stage;
     var arm = false;
     final errors = await _collect(() async {
-      stage =
-          BuildOwner().mountRoot(
-                Stage(
-                  width: 20,
-                  height: 4,
-                  sink: RecordingSink(),
-                  onFrame: (_) {
-                    if (!arm) return;
-                    arm = false;
-                    other.set(2);
-                    throw StateError('onFrame');
-                  },
-                  children: [_Live((s) => other = s, (s) => Text('n${s.n}'))],
-                ),
-              )
-              as StageElement;
+      final binding = TreeBinding();
+      addTearDown(binding.dispose);
+      binding.attachRoot(
+        Stage(
+          width: 20,
+          height: 4,
+          sink: RecordingSink(),
+          onFrame: (_) {
+            if (!arm) return;
+            arm = false;
+            other.set(2);
+            throw StateError('onFrame');
+          },
+          children: [_Live((s) => other = s, (s) => Text('n${s.n}'))],
+        ),
+      );
+      stage = binding.rootElement! as StageElement;
       await pumpEventQueue();
       arm = true;
       other.set(1);
@@ -159,7 +161,9 @@ void main() {
     Stage scene(List<Component> children) =>
         Stage(width: 20, height: 8, sink: sink, children: children);
     final errors = await _collect(() async {
-      final stage = BuildOwner().mountRoot(
+      final binding = TreeBinding();
+      addTearDown(binding.dispose);
+      binding.attachRoot(
         scene(const [
           Box(
             title: 't',
@@ -169,6 +173,7 @@ void main() {
           Box(title: 't', key: ValueKey('b'), children: []),
         ]),
       );
+      final stage = binding.rootElement! as StageElement;
       await pumpEventQueue();
       expect(
         () => stage.update(

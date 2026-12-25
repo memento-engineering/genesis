@@ -1,27 +1,53 @@
-import 'cell_grid.dart';
-import 'render_element.dart';
+import 'package:genesis_tree/genesis_tree.dart';
+import 'package:genesis_tree/rendering.dart';
+import 'package:meta/meta.dart';
 
-/// A single glyph run (render vocabulary v1): one line of
-/// [content], e.g. a name-value readout like `count: 3`.
+import 'cell_grid.dart';
+import 'render_region.dart';
+
+/// A single glyph run: one line of [content], such as a name-value readout
+/// like `count: 3`.
 class Text extends RenderComponent {
   /// Creates a one-line glyph run, optionally [key]ed.
   const Text(this.content, {super.key});
 
-  /// The characters to set. Truncated to the laid-out rect's width; one
-  /// rune == one column (CJK width is backlog).
+  /// The characters to set. Truncated to the width of the laid-out rect; one
+  /// UTF-16 code unit is one column.
   final String content;
 
   @override
   TextElement createElement() => TextElement(this);
+
+  @override
+  RenderText createRenderObject(BuildContext context) => RenderText(content);
+
+  @override
+  void updateRenderObject(BuildContext context, RenderText object) {
+    object.content = content;
+    // A rebuilt text is placed and painted again in the same frame.
+    object
+      ..markNeedsLayout()
+      ..markNeedsPaint();
+  }
 }
 
-/// Mounted render element for [Text]: a render leaf occupying one flow line;
-/// its artifact response paints the run into its rect.
+/// The mounted element of a [Text]: a leaf of the render tree.
 class TextElement extends RenderElement {
   /// Creates the element for [component].
   TextElement(Text super.component);
 
-  Text get _text => component as Text;
+  /// The region this element created, for tests and tools.
+  @visibleForTesting
+  RenderText get region => renderObject as RenderText;
+}
+
+/// The region of a [Text]: one flow line that shows [content].
+class RenderText extends RenderRegion {
+  /// Creates a region that shows [content].
+  RenderText(this.content);
+
+  /// The characters this region sets.
+  String content;
 
   @override
   int get flowHeight => 1;
@@ -30,14 +56,10 @@ class TextElement extends RenderElement {
   void paint(CellGrid grid) {
     if (rect.isEmpty) return;
     clearRect(grid);
-    var content = _text.content;
+    var content = this.content;
     if (content.length > rect.width) {
       content = content.substring(0, rect.width);
     }
     grid.putText(rect.left, rect.top, content);
   }
 }
-
-/// Legacy name for [TextElement].
-@Deprecated('Use TextElement instead.')
-typedef TextBranch = TextElement;

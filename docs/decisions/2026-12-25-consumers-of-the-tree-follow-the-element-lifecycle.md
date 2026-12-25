@@ -12,7 +12,7 @@ register:
     - "packages/dialogue/lib/src/surface.dart"
     - "packages/consent/lib/src/router.dart"
     - "packages/typesetting/lib/src/stage.dart"
-    - "packages/typesetting/lib/src/render_element.dart"
+    - "packages/typesetting/lib/src/render_region.dart"
   obsoletes: []
   updates:
     - "in-pass-frame-requests-buy-one-follow-up-for-work-left-over"

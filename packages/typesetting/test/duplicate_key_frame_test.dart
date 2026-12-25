@@ -41,37 +41,38 @@ void main() {
     late StageElement stage;
     final errors = <Object>[];
     await runZonedGuarded(() async {
-      stage =
-          BuildOwner().mountRoot(
-                Stage(
-                  width: 20,
-                  height: 10,
-                  sink: RecordingSink(),
-                  children: [
-                    const Box(
-                      title: 'A',
+      final binding = TreeBinding();
+      addTearDown(binding.dispose);
+      binding.attachRoot(
+        Stage(
+          width: 20,
+          height: 10,
+          sink: RecordingSink(),
+          children: [
+            const Box(
+              title: 'A',
+              children: [
+                Text('x', key: k),
+                Text('y', key: k2),
+              ],
+            ),
+            _Live(
+              (s) => a = s,
+              (n) => n == 0
+                  ? const Text('a')
+                  : const Box(
+                      title: 'B',
                       children: [
                         Text('x', key: k),
                         Text('y', key: k2),
                       ],
                     ),
-                    _Live(
-                      (s) => a = s,
-                      (n) => n == 0
-                          ? const Text('a')
-                          : const Box(
-                              title: 'B',
-                              children: [
-                                Text('x', key: k),
-                                Text('y', key: k2),
-                              ],
-                            ),
-                    ),
-                    _Live((s) => c = s, (n) => Text('c$n')),
-                  ],
-                ),
-              )
-              as StageElement;
+            ),
+            _Live((s) => c = s, (n) => Text('c$n')),
+          ],
+        ),
+      );
+      stage = binding.rootElement! as StageElement;
       await pumpEventQueue();
       a.set(1);
       await pumpEventQueue();

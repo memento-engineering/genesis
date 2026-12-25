@@ -502,8 +502,8 @@ void main() {
     });
   });
 
-  test('a State.dispose that throws in a frame lets the frame paint, and '
-      'leaves no frame over', () async {
+  test('a State.dispose that throws in a frame keeps that frame from '
+      'painting, leaves no frame over, and the next one paints', () async {
     late _ProbeState state;
     var show = true;
     var paints = 0;
@@ -519,11 +519,15 @@ void main() {
     state.mark();
     final before = owner.flushes;
     expect(binding.pump, throwsStateError);
-    expect(paints, 1);
     await pumpEventQueue();
-
+    expect(paints, 0);
     expect(owner.flushes - before, 1);
     expect(owner.needsFlush, isFalse);
+
+    binding.scheduleFrame();
+    await pumpEventQueue();
+    expect(paints, 1);
+    expect(owner.flushes - before, 2);
   });
 
   group('a notifier', () {
@@ -548,8 +552,8 @@ void main() {
       expect(seen, [0, 2, 3]);
     });
 
-    test('written by a build that then throws still reaches its '
-        'watcher', () async {
+    test('written by a build that then throws reaches its watcher in the '
+        'next frame that is asked for', () async {
       final counter = _Counter();
       final seen = <int>[];
       late _ProbeState state;
@@ -574,11 +578,19 @@ void main() {
       );
       fail = true;
       state.mark();
+      final before = owner.flushes;
       expect(binding.pump, throwsStateError);
       await pumpEventQueue();
+      // The watcher is marked, and no frame came by itself.
+      expect(seen, [0]);
+      expect(owner.needsFlush, isTrue);
+      expect(owner.flushes - before, 1);
 
+      binding.scheduleFrame();
+      await pumpEventQueue();
       expect(seen, [0, 1]);
       expect(owner.needsFlush, isFalse);
+      expect(owner.flushes - before, 2);
     });
 
     test('of one binding written by a painter of another reaches its '

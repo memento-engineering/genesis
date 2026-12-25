@@ -1,16 +1,14 @@
 /// Demo driver: a scripted ~10-frame animation through the real, tree-native
-/// architecture (register A23), emitting real ANSI to stdout (pipe-safe:
-/// write-only, no terminal queries, no raw mode) with per-frame stats lines
-/// on stderr.
+/// architecture, emitting real ANSI to stdout (pipe-safe: write-only, no
+/// terminal queries, no raw mode) with per-frame stats lines on stderr.
 ///
 /// Run on a real terminal to watch the boxes update in place:
 ///   dart run tool/demo.dart --demo
 ///
-/// This is ADR-0004's sleeper win made literal: a live genesis_perception
-/// tree (`Node`/`Field`, register A22) typeset in the terminal — domain
-/// vocabulary mapped into render seeds by a Stateless adapter, the way
-/// widgets compose RenderObjectWidgets. The entry shape is the whole point:
-/// mount a Stage, and painting just happens.
+/// A live genesis_perception tree (`Node`/`Field`) typeset in the terminal:
+/// domain vocabulary mapped into render components by a stateless adapter,
+/// the way widgets compose RenderObjectWidgets. The entry shape is the whole
+/// point: attach a Stage through a binding, and painting just happens.
 library;
 
 import 'dart:async';
@@ -42,49 +40,48 @@ Future<void> main(List<String> args) async {
   // Screen setup is the embedder's choice: clear + home, write-only.
   stdout.write('\x1b[2J\x1b[H');
 
-  // The tree-native entry shape: mount the Stage; frame 0 paints during
-  // mountRoot, and every later frame is scheduled by the stage's binding.
-  final owner = BuildOwner();
-  final stage =
-      owner.mountRoot(
-            Stage(
-              width: 44,
-              height: 12,
-              sink: stdout,
-              onFrame: reportFrame,
-              children: [
-                Watch<int>(
-                  ticker.stream,
-                  (v) => NodeBox(
-                    Node(
-                      'ticker',
-                      children: [
-                        Field('count', '$v', key: ValueKey('count')),
-                        Field('square', '${v * v}', key: ValueKey('square')),
-                      ],
-                    ),
-                    accent: 2,
-                  ),
-                  initialValue: 0,
-                  key: ValueKey('ticker'),
-                ),
-                const StaticAboutBox(key: ValueKey('about')),
-                Watch<String>(
-                  feed.stream,
-                  (msg) => NodeBox(
-                    Node(
-                      'feed',
-                      children: [Field('last', msg, key: ValueKey('last'))],
-                    ),
-                    accent: 6,
-                  ),
-                  initialValue: '(none)',
-                  key: ValueKey('feed'),
-                ),
-              ],
+  // Mount the Stage through a binding: frame 0 is painted when attachRoot
+  // returns, and the binding schedules every later frame.
+  final binding = TreeBinding()
+    ..attachRoot(
+      Stage(
+        width: 44,
+        height: 12,
+        sink: stdout,
+        onFrame: reportFrame,
+        children: [
+          Watch<int>(
+            ticker.stream,
+            (v) => NodeBox(
+              Node(
+                'ticker',
+                children: [
+                  Field('count', '$v', key: ValueKey('count')),
+                  Field('square', '${v * v}', key: ValueKey('square')),
+                ],
+              ),
+              accent: 2,
             ),
-          )
-          as StageElement;
+            initialValue: 0,
+            key: ValueKey('ticker'),
+          ),
+          const StaticAboutBox(key: ValueKey('about')),
+          Watch<String>(
+            feed.stream,
+            (msg) => NodeBox(
+              Node(
+                'feed',
+                children: [Field('last', msg, key: ValueKey('last'))],
+              ),
+              accent: 6,
+            ),
+            initialValue: '(none)',
+            key: ValueKey('feed'),
+          ),
+        ],
+      ),
+    );
+  final stage = binding.rootElement! as StageElement;
 
   Future<void> step(void Function() fire) async {
     fire();
@@ -120,12 +117,12 @@ Future<void> main(List<String> args) async {
     'updateAnsiBytes=$updateBytes fullRedrawBytesPerFrame=$fullRedraw',
   );
 
-  owner.dispose();
+  binding.dispose();
   await ticker.close();
   await feed.close();
 }
 
-/// The A22+A23 adapter: a perception [Node] (with [Field] leaves) rendered
+/// The adapter: a perception [Node] (with [Field] leaves) rendered
 /// as a [Box] of `name: value` [Text] lines.
 class NodeBox extends StatelessComponent {
   const NodeBox(this.node, {this.accent = -1, super.key});

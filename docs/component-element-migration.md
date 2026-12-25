@@ -24,8 +24,8 @@ to Jaspr or Flutter. The mounted node and build capability remain separate:
 | `MultiChildSeed` / `MultiChildBranch` | `MultiChildComponent` / `MultiChildElement` | deprecated typedefs; remains experimental under the two-consumer rule |
 | `NestBranch` | `NestElement` | deprecated typedef; `Nest` is retained |
 | `Sprout` / `SproutContext` / `SproutBranch` | `HookComponent` / `HookBuildContext` / `HookElement` | deprecated typedefs |
-| `RenderSeed` / `RenderBranch` | `RenderComponent` / `RenderElement` | deprecated typedefs |
-| `StageBranch` / `BoxBranch` / `TextBranch` | `StageElement` / `BoxElement` / `TextElement` | deprecated typedefs |
+| `RenderSeed` / `RenderBranch` | `RenderComponent` / `RenderElement` of `package:genesis_tree/rendering.dart` | none: `genesis_typesetting` no longer has these types of its own |
+| `StageBranch` / `BoxBranch` / `TextBranch` | `StageElement` / `BoxElement` / `TextElement` | none: the typedefs are gone |
 | `SeedFactoryFn` | `ComponentFactoryFn` | deprecated typedef |
 | `buildSeedTree` | `buildComponentTree` | deprecated forwarding function |
 
@@ -40,7 +40,6 @@ to Jaspr or Flutter. The mounted node and build capability remain separate:
 | `runBranchBuild` | `runElementBuild` | deprecated forwarding method |
 | `dependOnInheritedSeedOfExactType` | `dependOnInheritedValueOfExactType` | deprecated forwarding method |
 | `getInheritedSeedOfExactType` | `getInheritedValueOfExactType` | deprecated forwarding method |
-| `RenderParentLink.branch` | `RenderParentLink.element` | deprecated getter |
 
 `ProviderTreeContext` becomes `ProviderBuildContext`. Normal extension calls
 such as `context.watch<T>()` and `context.read<T>()` migrate without call-site
@@ -52,6 +51,12 @@ An external class declared with `implements TreeContext` must add the canonical
 members (`elementId` and the inherited-value lookup verbs). A typedef preserves
 interface identity but cannot synthesize renamed instance members. This is the
 other bounded source break.
+
+`genesis_typesetting` kept no compatibility names when its elements and its
+render objects were split. Its elements hold no geometry: the rect, the
+layout and the paint are on `RenderBox`, `RenderText` and `RenderStage`, and
+a stage is mounted through `TreeBinding.attachRoot`. The package README
+shows the new shape.
 
 ## Deliberately retained vocabulary
 

@@ -1,0 +1,474 @@
+// Guards the work a stage still owes: what a throwing frame left, a relayout
+// asked for too late for the running frame, and the record of the first build
+// after a failed one.
+import 'dart:async';
+
+import 'package:genesis_tree/genesis_tree.dart';
+import 'package:genesis_tree/rendering.dart';
+import 'package:genesis_typesetting/genesis_typesetting.dart';
+import 'package:test/test.dart';
+
+import 'src/fixtures.dart';
+
+/// A component driven from outside through its state.
+class _Live extends StatefulComponent {
+  const _Live(this.onState, this.builder);
+
+  final void Function(_LiveState state) onState;
+  final Component Function(int n) builder;
+
+  @override
+  State<_Live> createState() => _LiveState();
+}
+
+class _LiveState extends State<_Live> {
+  int n = 0;
+
+  void set(int value) => setState(() => n = value);
+
+  @override
+  void initState() {
+    super.initState();
+    component.onState(this);
+  }
+
+  @override
+  Component build(BuildContext context) => component.builder(n);
+}
+
+/// A region the test holds: it shows [text] on its first row, takes [rows]
+/// rows, and runs a hook in its layout and after its paint.
+class _Region extends RenderRegion {
+  _Region(this.text);
+
+  String text;
+  int rows = 1;
+  void Function()? onLayout;
+  void Function()? onPaint;
+
+  @override
+  int get flowHeight => rows;
+
+  @override
+  void performLayout() => onLayout?.call();
+
+  @override
+  void paint(CellGrid grid) {
+    clearRect(grid);
+    grid.putText(rect.left, rect.top, text);
+    onPaint?.call();
+  }
+}
+
+/// Puts [region] in the tree. A rebuild gives it [text], if there is one, and
+/// has it laid out and painted again.
+class _Painted extends RenderComponent {
+  const _Painted(this.region, [this.text]);
+
+  final _Region region;
+  final String? text;
+
+  @override
+  RenderElement createElement() => _PaintedElement(this);
+
+  @override
+  _Region createRenderObject(BuildContext context) =>
+      region..text = text ?? region.text;
+
+  @override
+  void updateRenderObject(BuildContext context, _Region object) {
+    object
+      ..text = text ?? object.text
+      ..markNeedsLayout()
+      ..markNeedsPaint();
+  }
+}
+
+class _PaintedElement extends RenderElement {
+  _PaintedElement(_Painted super.component);
+}
+
+/// Several roots side by side, mounted in order.
+class _Roots extends Component {
+  const _Roots(this.children);
+
+  final List<Component> children;
+
+  @override
+  Element createElement() => _RootsElement(this);
+}
+
+class _RootsElement extends Element {
+  _RootsElement(_Roots super.component);
+
+  List<Element> _children = const [];
+
+  @override
+  void mount(Element? parent, Object? slot) {
+    super.mount(parent, slot);
+    performRebuild();
+  }
+
+  @override
+  void performRebuild() {
+    _children = updateChildren(_children, (component as _Roots).children);
+    super.performRebuild();
+  }
+
+  @override
+  void visitChildren(void Function(Element child) visitor) =>
+      _children.forEach(visitor);
+}
+
+/// A function that throws the first time it is called, and only then.
+void Function() _throwOnce() {
+  var armed = true;
+  return () {
+    if (!armed) return;
+    armed = false;
+    throw StateError('once');
+  };
+}
+
+/// The rows of the front buffer, right-trimmed and joined by `/`.
+String _front(StageElement stage) => stage.grid
+    .frontToString()
+    .split('\n')
+    .map((line) => line.trimRight())
+    .join('/');
+
+void main() {
+  group('what a throwing layout or paint left', () {
+    test('a layout that threw while mounting is served by '
+        'scheduleFrame', () async {
+      final a = _Region('a');
+      final b = _Region('b')..onLayout = _throwOnce();
+      final binding = TreeBinding();
+      addTearDown(binding.dispose);
+      expect(
+        () => binding.attachRoot(
+          Stage(
+            width: 3,
+            height: 2,
+            sink: RecordingSink(),
+            children: [_Painted(a), _Painted(b)],
+          ),
+        ),
+        throwsStateError,
+      );
+      final stage = binding.rootElement! as StageElement;
+
+      for (var i = 0; i < 3; i++) {
+        binding.scheduleFrame();
+        await pumpEventQueue();
+      }
+
+      expect((_front(stage), stage.frames.length), ('a/b', 1));
+    });
+
+    test('a relayout that threw is served by scheduleFrame', () async {
+      final a = _Region('a1');
+      final b = _Region('b1');
+      final binding = TreeBinding()
+        ..attachRoot(
+          Stage(
+            width: 12,
+            height: 6,
+            sink: RecordingSink(),
+            children: [_Painted(a), _Painted(b)],
+          ),
+        );
+      addTearDown(binding.dispose);
+      b.onLayout = _throwOnce();
+      a
+        ..rows = 3
+        ..text = 'a3'
+        ..markNeedsPaint()
+        ..markNeedsLayout();
+      expect(binding.pump, throwsStateError);
+      await pumpEventQueue();
+
+      binding.scheduleFrame();
+      await pumpEventQueue();
+
+      expect(_front(binding.rootElement! as StageElement), 'a3///b1//');
+    });
+
+    test('regions a throwing paint did not reach are painted by '
+        'scheduleFrame', () async {
+      final a = _Region('a');
+      final b = _Region('b');
+      final binding = TreeBinding()
+        ..attachRoot(
+          Stage(
+            width: 3,
+            height: 2,
+            sink: RecordingSink(),
+            children: [_Painted(a), _Painted(b)],
+          ),
+        );
+      addTearDown(binding.dispose);
+      final stage = binding.rootElement! as StageElement;
+      a
+        ..onPaint = _throwOnce()
+        ..markNeedsPaint();
+      b
+        ..text = 'B'
+        ..markNeedsPaint();
+      expect(binding.pump, throwsStateError);
+
+      for (var i = 0; i < 3; i++) {
+        binding.scheduleFrame();
+        await pumpEventQueue();
+      }
+
+      expect((_front(stage), stage.frames.length), ('a/B', 2));
+    });
+
+    for (final step in ['paint', 'layout']) {
+      test('a sibling rebuilt in the frame whose $step threw is shown by '
+          'scheduleFrame', () async {
+        late _LiveState a;
+        late _LiveState c;
+        final region = _Region('a0');
+        final binding = TreeBinding()
+          ..attachRoot(
+            Stage(
+              width: 10,
+              height: 3,
+              sink: RecordingSink(),
+              children: [
+                _Live((s) => a = s, (n) => _Painted(region, 'a$n')),
+                _Live((s) => c = s, (n) => Text('c$n')),
+              ],
+            ),
+          );
+        addTearDown(binding.dispose);
+        final stage = binding.rootElement! as StageElement;
+        if (step == 'paint') {
+          region.onPaint = _throwOnce();
+        } else {
+          region.onLayout = _throwOnce();
+        }
+        a.set(1);
+        c.set(1);
+        expect(binding.pump, throwsStateError);
+
+        binding.scheduleFrame();
+        await pumpEventQueue();
+
+        expect(stage.frames, hasLength(2));
+        expect(stage.grid.frontToString(), contains('c1'));
+      });
+    }
+
+    test('a relayout that threw is served by a rebuild above the '
+        'stage', () async {
+      late _LiveState above;
+      final a = _Region('a1');
+      final b = _Region('b1');
+      final sink = RecordingSink();
+      final children = [_Painted(a), _Painted(b)];
+      final binding = TreeBinding()
+        ..attachRoot(
+          _Live(
+            (s) => above = s,
+            (_) => Stage(width: 12, height: 6, sink: sink, children: children),
+          ),
+        );
+      addTearDown(binding.dispose);
+      b.onLayout = _throwOnce();
+      a
+        ..rows = 3
+        ..text = 'a3'
+        ..markNeedsPaint()
+        ..markNeedsLayout();
+      expect(binding.pump, throwsStateError);
+      await pumpEventQueue();
+
+      above.set(1);
+      await pumpEventQueue();
+
+      late StageElement stage;
+      binding.rootElement!.visitChildren(
+        (child) => stage = child as StageElement,
+      );
+      expect(_front(stage), 'a3///b1//');
+    });
+  });
+
+  group('a relayout asked for too late for the running layout', () {
+    test('one asked for by a region in its own layout gets a follow-up '
+        'frame', () async {
+      late _LiveState a;
+      final region = _Region('a0');
+      region.onLayout = () {
+        if (region.rows == a.n + 1) return;
+        region.rows = a.n + 1;
+        region.markNeedsLayout();
+      };
+      final binding = TreeBinding()
+        ..attachRoot(
+          Stage(
+            width: 10,
+            height: 3,
+            sink: RecordingSink(),
+            children: [
+              _Live((s) => a = s, (n) => _Painted(region, 'a$n')),
+              const Text('next'),
+            ],
+          ),
+        );
+      addTearDown(binding.dispose);
+      final stage = binding.rootElement! as StageElement;
+
+      a.set(1);
+      await pumpEventQueue();
+
+      expect(stage.frames, hasLength(3));
+      expect(stage.grid.frontToString().split('\n')[2].trimRight(), 'next');
+    });
+
+    test('one asked for during the layout of a later sibling gets one '
+        'follow-up frame', () async {
+      final c = _Region('c1');
+      final d = _Region('d1');
+      final binding = TreeBinding()
+        ..attachRoot(
+          Stage(
+            width: 12,
+            height: 6,
+            sink: RecordingSink(),
+            children: [_Painted(c), _Painted(d)],
+          ),
+        );
+      addTearDown(binding.dispose);
+      var once = true;
+      d.onLayout = () {
+        if (!once) return;
+        once = false;
+        c
+          ..rows = 3
+          ..text = 'c3'
+          ..markNeedsLayout();
+      };
+
+      d.markNeedsLayout();
+      await pumpEventQueue();
+
+      final stage = binding.rootElement! as StageElement;
+      expect(_front(stage), 'c3///d1//');
+      expect([for (final f in stage.frames) f.bytes.length], [24, 0, 31]);
+    });
+
+    test('one asked for between a stage\'s layout and its paint, by the '
+        'onFrame of an earlier stage, gets a follow-up frame', () async {
+      final b = _Region('b1');
+      final c = _Region('c1');
+      var armed = false;
+      final binding = TreeBinding()
+        ..attachRoot(
+          _Roots([
+            Stage(
+              width: 12,
+              height: 6,
+              sink: RecordingSink(),
+              children: [_Painted(b)],
+              onFrame: (_) {
+                if (!armed) return;
+                armed = false;
+                c
+                  ..rows = 3
+                  ..text = 'c3'
+                  ..markNeedsLayout();
+              },
+            ),
+            Stage(
+              width: 12,
+              height: 6,
+              sink: RecordingSink(),
+              children: [_Painted(c), const Text('below')],
+            ),
+          ]),
+        );
+      addTearDown(binding.dispose);
+      final stages = <StageElement>[];
+      binding.rootElement!.visitChildren(
+        (child) => stages.add(child as StageElement),
+      );
+
+      armed = true;
+      b.markNeedsPaint();
+      await pumpEventQueue();
+
+      expect(_front(stages[1]), 'c3///below//');
+    });
+  });
+
+  group('the first good build after a failed one', () {
+    test('is recorded by the stage when it changes no region', () {
+      late _LiveState failing;
+      late _LiveState sibling;
+      final binding = TreeBinding();
+      addTearDown(binding.dispose);
+      binding.attachRoot(
+        Stage(
+          width: 20,
+          height: 4,
+          sink: RecordingSink(),
+          children: [
+            _Live(
+              (s) => failing = s,
+              (n) => n == 1 ? throw StateError('build') : const Text('a'),
+            ),
+            _Live((s) => sibling = s, (_) => const Text('b')),
+          ],
+        ),
+      );
+      final stage = binding.rootElement! as StageElement;
+      failing.set(1);
+      expect(binding.pump, throwsStateError);
+
+      sibling.set(2);
+      binding.pump();
+
+      expect(stage.frames, hasLength(2));
+      expect(stage.flushCount, 1);
+      expect(stage.frames.last.rebuilt, hasLength(1));
+    });
+
+    test('is recorded when the component that failed builds again in a '
+        'scheduled frame', () async {
+      late _LiveState live;
+      final binding = TreeBinding()
+        ..attachRoot(
+          Stage(
+            width: 10,
+            height: 2,
+            sink: RecordingSink(),
+            children: [
+              _Live(
+                (s) => live = s,
+                (n) => n == 1 ? throw StateError('build') : const Text('x'),
+              ),
+            ],
+          ),
+        );
+      addTearDown(binding.dispose);
+      final stage = binding.rootElement! as StageElement;
+      await pumpEventQueue();
+      // The scheduled frame's error reaches the zone.
+      await runZonedGuarded(() async {
+        live.set(1);
+        await pumpEventQueue();
+      }, (_, _) {});
+
+      live.set(2);
+      await pumpEventQueue();
+
+      expect(stage.frames, hasLength(2));
+      expect(stage.flushCount, 1);
+      expect([for (final f in stage.frames) f.rebuilt.length], [0, 1]);
+    });
+  });
+}

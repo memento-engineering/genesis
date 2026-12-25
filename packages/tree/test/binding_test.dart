@@ -764,8 +764,9 @@ void main() {
   });
 
   group('a step that throws', () {
-    test('is rethrown after a build, the other steps run, and what the build '
-        'did not reach gets a frame', () async {
+    test('in a build is rethrown, nothing is rendered or painted, and what '
+        'the build did not reach waits for the next frame that is asked '
+        'for', () async {
       final log = ScreenLog();
       final bad = Handle();
       final good = Handle();
@@ -790,11 +791,171 @@ void main() {
         binding.pump,
         throwsA(isA<StateError>().having((e) => e.message, 'message', 'bomb')),
       );
-      expect(log.events, ['render', 'paint']);
+      await pumpEventQueue();
+      expect(log.events, isEmpty);
       expect(good.builds, 1);
+      expect(binding.owner.needsFlush, isTrue);
+
+      binding.scheduleFrame();
       await pumpEventQueue();
       expect(good.builds, 2);
+      expect(log.events, ['render', 'paint']);
+    });
+
+    test('in a build keeps every renderer from its render and paint steps, '
+        'and the next frame runs both for each', () {
+      final events = <String>[];
+      final first = ScreenLog(name: ' a', events: events);
+      final second = ScreenLog(name: ' b', events: events);
+      final bad = Handle();
+      var fail = false;
+      final binding = TreeBinding()
+        ..attachRoot(
+          Row([
+            Screen(first),
+            Probe(bad, (_) => fail ? throw StateError('bomb') : _empty),
+            Screen(second),
+          ]),
+        );
+      addTearDown(binding.dispose);
+      events.clear();
+      for (final log in [first, second]) {
+        log.owner!.root!.markNeedsPaint();
+      }
+      fail = true;
+      bad.mark();
+      expect(binding.pump, throwsStateError);
+      expect(events, isEmpty);
+
+      binding.pump();
+      expect(events, ['render a', 'render b', 'paint a', 'paint b']);
+    });
+
+    test('in a build schedules no frame for the builds still owed, and the '
+        'next setState gets one frame that serves both', () async {
+      final log = ScreenLog();
+      final bad = Handle();
+      final owed = Handle();
+      final other = Handle();
+      var fail = false;
+      final binding = TreeBinding()
+        ..attachRoot(
+          Screen(
+            log,
+            child: Row([
+              Probe(bad, (_) => fail ? throw StateError('bomb') : _empty),
+              Probe(owed, (_) => _empty),
+              Probe(other, (_) => _empty),
+            ]),
+          ),
+        );
+      addTearDown(binding.dispose);
+      fail = true;
+      // One error: the one frame that ran.
+      expect(
+        await uncaughtErrorsOf(() {
+          bad.mark();
+          owed.mark();
+        }),
+        [isStateError],
+      );
+      expect(bad.builds, 2);
+      expect((owed.builds, other.builds), (1, 1));
+      expect(binding.owner.needsFlush, isTrue);
+
+      other.mark();
+      await pumpEventQueue();
+      expect((owed.builds, other.builds), (2, 2));
+      expect(log.frames, 2);
+    });
+
+    test('in a build delivers the marks it held, and the next setState still '
+        'gets a frame, which builds what they marked', () async {
+      final log = ScreenLog();
+      final bad = Handle();
+      final marked = Handle();
+      final other = Handle();
+      final binding = TreeBinding();
+      addTearDown(binding.dispose);
+      var fail = false;
+      binding.attachRoot(
+        Screen(
+          log,
+          child: Row([
+            Probe(bad, (_) {
+              if (!fail) return _empty;
+              binding.deferMark(() {
+                log.events.add('mark');
+                marked.mark();
+              });
+              throw StateError('bomb');
+            }),
+            Probe(marked, (_) => _empty),
+            Probe(other, (_) => _empty),
+          ]),
+        ),
+      );
+      log.events.clear();
+      fail = true;
+      bad.mark();
+      expect(binding.pump, throwsStateError);
+      expect(log.events, ['mark']);
+      await pumpEventQueue();
+      expect(marked.builds, 1);
+
+      other.mark();
+      await pumpEventQueue();
+      expect((marked.builds, other.builds), (2, 2));
+      expect(log.frames, 2);
+    });
+
+    test('in a painter that marks its own tree every time runs once for each '
+        'frame that is asked for', () async {
+      final log = ScreenLog();
+      final binding = TreeBinding()..attachRoot(Screen(log));
+      addTearDown(binding.dispose);
+      log.onPaint = () {
+        // A run without end fails the test and does not hang it.
+        if (log.paints > 20) return;
+        log.owner!.root!.markNeedsPaint();
+        throw StateError('bomb');
+      };
+      expect(await uncaughtErrorsOf(log.owner!.root!.markNeedsPaint), [
+        isStateError,
+      ]);
+      expect(log.paints, 2);
+
+      expect(binding.pump, throwsStateError);
+      await pumpEventQueue();
+      expect(log.paints, 3);
+      expect(await uncaughtErrorsOf(binding.scheduleFrame), [isStateError]);
+      expect(log.paints, 4);
+    });
+
+    test('in a painter whose tree still has a paint owed leaves the next '
+        'markNeedsPaint to schedule a frame', () async {
+      final log = ScreenLog();
+      final binding = TreeBinding()..attachRoot(Screen(log));
+      addTearDown(binding.dispose);
+      final object = log.owner!.root!;
+      log.onPaint = () {
+        // A run without end fails the test and does not hang it.
+        if (log.paints > 20) return;
+        object.markNeedsPaint();
+        throw StateError('bomb');
+      };
+      object.markNeedsPaint();
+      expect(binding.pump, throwsStateError);
+      await pumpEventQueue();
+      expect(log.paints, 2);
+      expect(log.owner!.needsPaint, isTrue);
+
+      log.onPaint = null;
+      object.markNeedsPaint();
+      await pumpEventQueue();
+      expect(log.paints, 3);
       expect(log.frames, 3);
+      expect(log.owner!.needsPaint, isFalse);
     });
 
     test('reaches the zone from a scheduled frame, and later marks still get '

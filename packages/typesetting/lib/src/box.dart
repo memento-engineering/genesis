@@ -1,16 +1,18 @@
 import 'package:genesis_tree/genesis_tree.dart';
+import 'package:genesis_tree/rendering.dart';
+import 'package:meta/meta.dart';
 
 import 'cell_grid.dart';
 import 'rect.dart';
-import 'render_element.dart';
+import 'render_region.dart';
 
-/// A titled, bordered region (render vocabulary v1): draws a
-/// box-drawing frame with [title] embedded in the top border and stacks its
-/// children's render elements as lines inside the border.
+/// A titled, bordered region: draws a box-drawing frame with [title] in the
+/// top border and stacks the regions of its children as lines inside the
+/// border.
 ///
-/// [children] mix freely: render seeds ([Text], nested [Box]) and
-/// composition seeds (Watch/Stateless/perception nodes) that resolve to
-/// them — component elements are transparent to the render tree.
+/// [children] mix freely: render components ([Text], a nested [Box]) and
+/// other components that build to them. A component that is not a render
+/// component is passed through by the render tree.
 class Box extends RenderComponent {
   /// Creates a titled box over [children], optionally [key]ed.
   const Box({
@@ -20,10 +22,10 @@ class Box extends RenderComponent {
     super.key,
   });
 
-  /// The title embedded in the top border (bold; truncated to fit).
+  /// The title in the top border (bold; truncated to fit).
   final String title;
 
-  /// The child configurations, reconciled by key identity.
+  /// The child configurations, reconciled by key.
   final List<Component> children;
 
   /// 256-color index for the border and title, or -1 for terminal default.
@@ -31,11 +33,24 @@ class Box extends RenderComponent {
 
   @override
   BoxElement createElement() => BoxElement(this);
+
+  @override
+  RenderBox createRenderObject(BuildContext context) =>
+      RenderBox(title: title, accent: accent);
+
+  @override
+  void updateRenderObject(BuildContext context, RenderBox object) {
+    object
+      ..title = title
+      ..accent = accent
+      // A rebuilt box is placed and painted again in the same frame.
+      ..markNeedsLayout()
+      ..markNeedsPaint();
+  }
 }
 
-/// Mounted render element for [Box]: reconciles its children inside its
-/// render scope, flows them as lines inside the border, and paints the
-/// frame as its artifact response.
+/// The mounted element of a [Box]: reconciles its children, each beneath
+/// this box in the render tree.
 class BoxElement extends RenderElement {
   /// Creates the element for [component].
   BoxElement(Box super.component);
@@ -44,12 +59,26 @@ class BoxElement extends RenderElement {
 
   List<Element> _children = const [];
 
+  /// The region this element created, for tests and tools.
+  @visibleForTesting
+  RenderBox get region => renderObject as RenderBox;
+
+  @override
+  void mount(Element? parent, Object? slot) {
+    super.mount(parent, slot);
+    _reconcile();
+  }
+
   @override
   void performRebuild() {
+    _reconcile();
+    super.performRebuild();
+  }
+
+  void _reconcile() {
     _children = updateChildren(_children, [
       for (final child in _box.children) renderScopeFor(child),
     ]);
-    super.performRebuild();
   }
 
   @override
@@ -68,33 +97,46 @@ class BoxElement extends RenderElement {
     ];
     super.forgetChild(child);
   }
+}
 
-  /// Border rows plus the flow of the content lines.
+/// The region of a [Box]: a frame with [title] in its top border, and its
+/// children stacked as lines inside.
+class RenderBox extends RenderRegion {
+  /// Creates a region that draws a frame with [title] in color [accent].
+  RenderBox({required this.title, this.accent = -1});
+
+  /// The title in the top border.
+  String title;
+
+  /// 256-color index for the border and title, or -1 for terminal default.
+  int accent;
+
+  /// The border rows plus the flow of the content lines.
   @override
   int get flowHeight {
     var content = 0;
-    for (final child in renderChildren) {
-      content += child.flowHeight;
+    for (final region in regions) {
+      content += region.flowHeight;
     }
     return content + 2;
   }
 
-  /// Layout v1 flow: stacks render children as lines inside the border
-  /// (one-cell frame plus one-cell left/right padding).
+  /// Stacks the children as lines inside the border: a one-cell frame plus
+  /// one cell of padding left and right.
   @override
   void performLayout() {
     final innerWidth = rect.width >= 4 ? rect.width - 4 : 0;
     var y = rect.top + 1;
-    for (final child in renderChildren) {
-      child.layout(
-        Rect.fromLTWH(rect.left + 2, y, innerWidth, child.flowHeight),
+    for (final region in regions) {
+      region.layout(
+        Rect.fromLTWH(rect.left + 2, y, innerWidth, region.flowHeight),
       );
-      y += child.flowHeight;
+      y += region.flowHeight;
     }
   }
 
   /// Paints the frame and blanks the interior; children paint their own
-  /// lines after this (parent-first paint order).
+  /// lines after this.
   @override
   void paint(CellGrid grid) {
     if (rect.isEmpty) return;
@@ -104,12 +146,8 @@ class BoxElement extends RenderElement {
       rect.top,
       rect.width,
       rect.height,
-      title: _box.title,
-      fg: _box.accent,
+      title: title,
+      fg: accent,
     );
   }
 }
-
-/// Legacy name for [BoxElement].
-@Deprecated('Use BoxElement instead.')
-typedef BoxBranch = BoxElement;

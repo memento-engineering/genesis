@@ -1,15 +1,16 @@
-/// Render-parent threading (the RenderObject.parent analog, register A23),
-/// flow layout v1, and keyed reorder — the render-tree structure suite.
+/// Render-parent threading, flow layout v1, and keyed reorder — the
+/// render-tree structure suite.
 ///
-/// Threading is asserted as explicit render-tree adjacency: render elements
-/// separated by Watch/Stateless wrappers (and perception's Node) still
-/// attach to the right render parent, exactly as RenderObjectWidgets
-/// compose across component widgets.
+/// Threading is asserted as explicit render-tree adjacency: the regions of
+/// render elements separated by Watch/Stateless wrappers (and perception's
+/// Node) still attach to the right parent region, exactly as
+/// RenderObjectWidgets compose across component widgets.
 library;
 
 import 'dart:async';
 
 import 'package:genesis_perception/genesis_perception.dart';
+import 'package:genesis_tree/rendering.dart';
 import 'package:genesis_typesetting/genesis_typesetting.dart';
 import 'package:test/test.dart';
 
@@ -48,34 +49,51 @@ class _LayeredLine extends StatelessComponent {
   Component build(BuildContext context) => Text(content);
 }
 
+/// The render elements directly beneath [root], in order, across the other
+/// elements between.
+List<RenderElement> _renderElementsBeneath(Element root) {
+  final out = <RenderElement>[];
+  void visit(Element element) {
+    element.visitChildren((child) {
+      if (child is RenderElement) {
+        out.add(child);
+      } else {
+        visit(child);
+      }
+    });
+  }
+
+  visit(root);
+  return out;
+}
+
 void main() {
   group('render-parent threading', () {
     test('render elements separated by Stateless wrappers attach to the '
         'right render parent (explicit adjacency)', () {
-      final owner = BuildOwner();
-      final stage =
-          owner.mountRoot(
-                Stage(
-                  width: 30,
-                  height: 8,
-                  sink: RecordingSink(),
-                  children: const [_LayeredBox(title: 'layered')],
-                ),
-              )
-              as StageElement;
+      final binding = TreeBinding();
+      binding.attachRoot(
+        Stage(
+          width: 30,
+          height: 8,
+          sink: RecordingSink(),
+          children: const [_LayeredBox(title: 'layered')],
+        ),
+      );
+      final stage = binding.rootElement! as StageElement;
 
       // Downward adjacency: stage -> box -> text, across the wrappers.
-      expect(stage.renderChildren, hasLength(1));
-      final box = stage.renderChildren.single;
-      expect(box, isA<BoxElement>());
-      expect(box.renderChildren, hasLength(1));
-      final line = box.renderChildren.single;
-      expect(line, isA<TextElement>());
+      expect(stage.region.regions, hasLength(1));
+      final box = stage.region.regions.single;
+      expect(box, isA<RenderBox>());
+      expect(box.regions, hasLength(1));
+      final line = box.regions.single;
+      expect(line, isA<RenderText>());
 
       // Upward adjacency (the RenderObject.parent analog).
-      expect(identical(box.renderParent, stage), isTrue);
-      expect(identical(line.renderParent, box), isTrue);
-      expect(stage.renderParent, isNull, reason: 'the stage is the root');
+      expect(identical(box.parent, stage.region), isTrue);
+      expect(identical(line.parent, box), isTrue);
+      expect(stage.region.parent, isNull, reason: 'the stage is the root');
 
       // The TREE adjacency is NOT direct: component elements intervene.
       final treeChildren = <Element>[];
@@ -88,90 +106,85 @@ void main() {
             'not the box — threading crossed intervening elements',
       );
 
-      owner.dispose();
+      binding.dispose();
     });
 
     test('render elements under a perception Node attach across it', () {
-      final owner = BuildOwner();
-      final stage =
-          owner.mountRoot(
-                Stage(
-                  width: 30,
-                  height: 10,
-                  sink: RecordingSink(),
-                  children: const [
-                    Node(
-                      'group',
-                      children: [
-                        Box(title: 'a', key: ValueKey('a')),
-                        Box(title: 'b', key: ValueKey('b')),
-                      ],
-                    ),
-                  ],
-                ),
-              )
-              as StageElement;
+      final binding = TreeBinding();
+      binding.attachRoot(
+        Stage(
+          width: 30,
+          height: 10,
+          sink: RecordingSink(),
+          children: const [
+            Node(
+              'group',
+              children: [
+                Box(title: 'a', key: ValueKey('a')),
+                Box(title: 'b', key: ValueKey('b')),
+              ],
+            ),
+          ],
+        ),
+      );
+      final stage = binding.rootElement! as StageElement;
 
-      final found = stage.renderChildren;
+      final found = stage.region.regions;
       expect(found, hasLength(2));
       for (final box in found) {
         expect(
-          identical(box.renderParent, stage),
+          identical(box.parent, stage.region),
           isTrue,
           reason: 'perception Node must be transparent to the render tree',
         );
       }
 
-      owner.dispose();
+      binding.dispose();
     });
 
     test('a component rebuild that swaps its render child re-attaches the '
         'replacement (the dynamic attachRenderObject case)', () async {
       final toggle = StreamController<bool>();
-      final owner = BuildOwner();
-      final stage =
-          owner.mountRoot(
-                Stage(
-                  width: 30,
-                  height: 8,
-                  sink: RecordingSink(),
-                  children: [
-                    Watch<bool>(
-                      toggle.stream,
-                      (boxed) => boxed
-                          ? const Box(title: 'boxed')
-                          : const Text('bare'),
-                      initialValue: true,
-                    ),
-                  ],
-                ),
-              )
-              as StageElement;
+      final binding = TreeBinding();
+      binding.attachRoot(
+        Stage(
+          width: 30,
+          height: 8,
+          sink: RecordingSink(),
+          children: [
+            Watch<bool>(
+              toggle.stream,
+              (boxed) => boxed ? const Box(title: 'boxed') : const Text('bare'),
+              initialValue: true,
+            ),
+          ],
+        ),
+      );
+      final stage = binding.rootElement! as StageElement;
 
-      final before = stage.renderChildren.single;
-      expect(before, isA<BoxElement>());
-      expect(identical(before.renderParent, stage), isTrue);
+      final before = stage.region.regions.single;
+      final beforeElement = _renderElementsBeneath(stage).single;
+      expect(before, isA<RenderBox>());
+      expect(beforeElement, isA<BoxElement>());
+      expect(identical(before.parent, stage.region), isTrue);
 
       toggle.add(false); // Box -> Text: unmount + fresh mount mid-flush
       await pumpEventQueue();
 
-      final after = stage.renderChildren.single;
-      expect(after, isA<TextElement>());
+      final after = stage.region.regions.single;
+      expect(after, isA<RenderText>());
+      expect(_renderElementsBeneath(stage).single, isA<TextElement>());
       expect(
-        identical(after.renderParent, stage),
+        identical(after.parent, stage.region),
         isTrue,
         reason:
             'the freshly mounted render element must find its render '
             'parent without the container\'s reconcile in the call stack',
       );
-      expect(
-        before.renderParent,
-        isNull,
-        reason: 'the dropped child is unlinked',
-      );
-      expect(before.mounted, isFalse);
+      expect(before.parent, isNull, reason: 'the dropped child is unlinked');
+      expect(beforeElement.mounted, isFalse);
 
-      owner.dispose();
+      binding.dispose();
       await toggle.close();
     });
   });
@@ -179,28 +192,27 @@ void main() {
   group('flow layout v1', () {
     test('stage stacks boxes; boxes stack text lines (rects + render '
         'snapshot)', () {
-      final owner = BuildOwner();
-      final stage =
-          owner.mountRoot(
-                Stage(
-                  width: 20,
-                  height: 10,
-                  sink: RecordingSink(),
-                  children: const [
-                    Box(title: 'a', children: [Text('one'), Text('two')]),
-                    Box(title: 'b', children: [Text('three')]),
-                  ],
-                ),
-              )
-              as StageElement;
+      final binding = TreeBinding();
+      binding.attachRoot(
+        Stage(
+          width: 20,
+          height: 10,
+          sink: RecordingSink(),
+          children: const [
+            Box(title: 'a', children: [Text('one'), Text('two')]),
+            Box(title: 'b', children: [Text('three')]),
+          ],
+        ),
+      );
+      final stage = binding.rootElement! as StageElement;
 
-      final boxA = stage.renderChildren[0];
-      final boxB = stage.renderChildren[1];
+      final boxA = stage.region.regions[0];
+      final boxB = stage.region.regions[1];
       expect(boxA.rect, const Rect.fromLTWH(0, 0, 20, 4));
-      expect(boxA.renderChildren[0].rect, const Rect.fromLTWH(2, 1, 16, 1));
-      expect(boxA.renderChildren[1].rect, const Rect.fromLTWH(2, 2, 16, 1));
+      expect(boxA.regions[0].rect, const Rect.fromLTWH(2, 1, 16, 1));
+      expect(boxA.regions[1].rect, const Rect.fromLTWH(2, 2, 16, 1));
       expect(boxB.rect, const Rect.fromLTWH(0, 4, 20, 3));
-      expect(boxB.renderChildren[0].rect, const Rect.fromLTWH(2, 5, 16, 1));
+      expect(boxB.regions[0].rect, const Rect.fromLTWH(2, 5, 16, 1));
 
       expect(stage.grid.frontToString().trimRight(), '''
 ┌─ a ──────────────┐
@@ -211,7 +223,7 @@ void main() {
 │ three            │
 └──────────────────┘''');
 
-      owner.dispose();
+      binding.dispose();
     });
   });
 
@@ -219,40 +231,42 @@ void main() {
     test('reordering keyed boxes moves the render tree and preserves '
         'element identity', () async {
       final order = StreamController<List<String>>();
-      final owner = BuildOwner();
-      final stage =
-          owner.mountRoot(
-                Stage(
-                  width: 20,
-                  height: 8,
-                  sink: RecordingSink(),
-                  children: [
-                    Watch<List<String>>(
-                      order.stream,
-                      (keys) => Node(
-                        'boxes',
-                        children: [
-                          for (final k in keys)
-                            Box(
-                              title: k,
-                              key: ValueKey(k),
-                              children: [
-                                Text('$k line', key: ValueKey('line')),
-                              ],
-                            ),
-                        ],
-                      ),
-                      initialValue: const ['alpha', 'beta'],
+      final binding = TreeBinding();
+      binding.attachRoot(
+        Stage(
+          width: 20,
+          height: 8,
+          sink: RecordingSink(),
+          children: [
+            Watch<List<String>>(
+              order.stream,
+              (keys) => Node(
+                'boxes',
+                children: [
+                  for (final k in keys)
+                    Box(
+                      title: k,
+                      key: ValueKey(k),
+                      children: [Text('$k line', key: ValueKey('line'))],
                     ),
-                  ],
-                ),
-              )
-              as StageElement;
+                ],
+              ),
+              initialValue: const ['alpha', 'beta'],
+            ),
+          ],
+        ),
+      );
+      final stage = binding.rootElement! as StageElement;
 
-      final alphaBefore = stage.renderChildren[0];
-      final betaBefore = stage.renderChildren[1];
-      expect((alphaBefore.component as Box).title, 'alpha');
-      expect((betaBefore.component as Box).title, 'beta');
+      final alphaBefore = stage.region.regions[0];
+      final betaBefore = stage.region.regions[1];
+      final elementsBefore = _renderElementsBeneath(stage);
+      final alphaElement = elementsBefore[0] as BoxElement;
+      final betaElement = elementsBefore[1] as BoxElement;
+      expect((alphaElement.component as Box).title, 'alpha');
+      expect((betaElement.component as Box).title, 'beta');
+      expect(identical(alphaElement.region, alphaBefore), isTrue);
+      expect(identical(betaElement.region, betaBefore), isTrue);
       expect(alphaBefore.rect, const Rect.fromLTWH(0, 0, 20, 3));
       expect(betaBefore.rect, const Rect.fromLTWH(0, 3, 20, 3));
 
@@ -260,15 +274,23 @@ void main() {
       await pumpEventQueue();
 
       // The render tree follows the new order...
-      final first = stage.renderChildren[0];
-      final second = stage.renderChildren[1];
-      expect((first.component as Box).title, 'beta');
-      expect((second.component as Box).title, 'alpha');
-      // ...with element identity preserved across the move...
+      final first = stage.region.regions[0];
+      final second = stage.region.regions[1];
+      final elementsAfter = _renderElementsBeneath(stage);
+      final firstElement = elementsAfter[0] as BoxElement;
+      final secondElement = elementsAfter[1] as BoxElement;
+      expect((firstElement.component as Box).title, 'beta');
+      expect((secondElement.component as Box).title, 'alpha');
+      expect(identical(firstElement.region, first), isTrue);
+      expect(identical(secondElement.region, second), isTrue);
+      // ...with the identity of elements and regions preserved across the
+      // move...
+      expect(identical(firstElement, betaElement), isTrue);
+      expect(identical(secondElement, alphaElement), isTrue);
       expect(identical(first, betaBefore), isTrue);
       expect(identical(second, alphaBefore), isTrue);
-      expect(identical(first.renderParent, stage), isTrue);
-      expect(identical(second.renderParent, stage), isTrue);
+      expect(identical(first.parent, stage.region), isTrue);
+      expect(identical(second.parent, stage.region), isTrue);
       // ...and the rects swapped by relayout.
       expect(first.rect, const Rect.fromLTWH(0, 0, 20, 3));
       expect(second.rect, const Rect.fromLTWH(0, 3, 20, 3));
@@ -281,7 +303,7 @@ void main() {
 │ alpha line       │
 └──────────────────┘''');
 
-      owner.dispose();
+      binding.dispose();
       await order.close();
     });
   });

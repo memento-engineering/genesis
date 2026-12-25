@@ -1,6 +1,7 @@
-/// Render elements under the tree's lifecycle: a dropped render element leaves
-/// the render tree when it is deactivated, and one moved by a `GlobalKey`
-/// joins it again, at its new place, when it is activated.
+/// Regions under the tree's lifecycle: the region of a dropped element leaves
+/// the render tree when the element is deactivated, and the region of one
+/// moved by a `GlobalKey` joins it again, at its new place, when the element
+/// is activated.
 library;
 
 import 'dart:async';
@@ -11,7 +12,7 @@ import 'package:test/test.dart';
 
 import 'src/fixtures.dart';
 
-/// The real [Box], logging each paint and layout of its element.
+/// The real [Box], logging each paint and layout of its region.
 class _LoggedBox extends Box {
   const _LoggedBox(this.log, {required super.title, super.key})
     : super(children: const [Text('cargo')]);
@@ -19,13 +20,14 @@ class _LoggedBox extends Box {
   final List<String> log;
 
   @override
-  BoxElement createElement() => _LoggedBoxElement(this);
+  RenderBox createRenderObject(BuildContext context) =>
+      _LoggedRenderBox(log, title: title, accent: accent);
 }
 
-class _LoggedBoxElement extends BoxElement {
-  _LoggedBoxElement(_LoggedBox super.component);
+class _LoggedRenderBox extends RenderBox {
+  _LoggedRenderBox(this._log, {required super.title, super.accent});
 
-  List<String> get _log => (component as _LoggedBox).log;
+  final List<String> _log;
 
   @override
   void paint(CellGrid grid) {
@@ -91,18 +93,14 @@ class _HostState extends State<_Host> {
   );
 }
 
-StageElement _mount(BuildOwner owner, List<Component> children) =>
-    owner.mountRoot(
-          Stage(
-            width: 20,
-            height: 12,
-            sink: RecordingSink(),
-            children: children,
-          ),
-        )
-        as StageElement;
+StageElement _mount(TreeBinding binding, List<Component> children) {
+  binding.attachRoot(
+    Stage(width: 20, height: 12, sink: RecordingSink(), children: children),
+  );
+  return binding.rootElement! as StageElement;
+}
 
-List<RenderElement> _boxes(StageElement stage) => stage.renderChildren;
+List<RenderRegion> _regions(StageElement stage) => stage.region.regions;
 
 /// Shows [child] and logs its disposal.
 class _Logged extends StatefulComponent {
@@ -211,8 +209,8 @@ void main() {
       () async {
         final at = StreamController<int>();
         final log = <String>[];
-        final owner = BuildOwner();
-        final stage = _mount(owner, [
+        final binding = TreeBinding();
+        final stage = _mount(binding, [
           Watch<int>(
             at.stream,
             (holder) => Box(
@@ -232,19 +230,19 @@ void main() {
             initialValue: from,
           ),
         ]);
-        RenderElement parent(int i) => _boxes(stage).single.renderChildren[i];
-        final cargo = parent(from).renderChildren.single;
+        RenderRegion parent(int i) => _regions(stage).single.regions[i];
+        final cargo = parent(from).regions.single;
         final oldRect = cargo.rect;
         log.clear();
 
         at.add(to);
         await pumpEventQueue();
 
-        final moved = parent(to).renderChildren.single;
+        final moved = parent(to).regions.single;
         expect(identical(moved, cargo), isTrue);
-        expect(identical(moved.renderParent, parent(to)), isTrue);
-        expect(moved.binding, isNotNull);
-        expect(parent(from).renderChildren, isEmpty);
+        expect(identical(moved.parent, parent(to)), isTrue);
+        expect(moved.owner, isNotNull);
+        expect(parent(from).regions, isEmpty);
         expect(moved.rect, isNot(oldRect));
         expect(log, containsAllInOrder(['layout', 'paint']));
         expect(log.where((e) => e == 'paint'), hasLength(1));
@@ -275,7 +273,7 @@ void main() {
                 ],
         );
 
-        owner.dispose();
+        binding.dispose();
         await at.close();
       },
     );
@@ -285,9 +283,9 @@ void main() {
       'and its cells are cleared', () async {
     final show = StreamController<bool>();
     final log = <String>[];
-    final owner = BuildOwner();
-    late final RenderElement box;
-    final stage = _mount(owner, [
+    final binding = TreeBinding();
+    late final RenderRegion box;
+    final stage = _mount(binding, [
       const Text('above'),
       // Last in the flow, so no other rect moves when it goes.
       Watch<bool>(show.stream, (visible) {
@@ -297,27 +295,28 @@ void main() {
         return const Node('empty');
       }, initialValue: true),
     ]);
-    box = _boxes(stage).last;
+    box = _regions(stage).last;
+    final boxElement = _find(stage, (e) => e.component is _LoggedBox);
     log.clear();
 
     show.add(false);
     await pumpEventQueue();
 
     expect(log, isEmpty);
-    expect(box.mounted, isFalse);
-    expect(box.renderParent, isNull);
-    expect(box.binding, isNull);
+    expect(boxElement.mounted, isFalse);
+    expect(box.parent, isNull);
+    expect(box.owner, isNull);
     expect(stage.grid.frontToString().trimRight(), 'above');
 
-    owner.dispose();
+    binding.dispose();
     await show.close();
   });
 
   test('work raised by a dispose at the end of a flush gets a follow-up '
       'frame', () async {
     late _HostState host;
-    final owner = BuildOwner();
-    final stage = _mount(owner, [_Host((state) => host = state)]);
+    final binding = TreeBinding();
+    final stage = _mount(binding, [_Host((state) => host = state)]);
 
     host.remove();
     await pumpEventQueue();
@@ -325,39 +324,37 @@ void main() {
     expect(stage.grid.frontToString(), contains('gone'));
     expect(stage.frames, hasLength(3));
 
-    owner.dispose();
+    binding.dispose();
   });
 
-  test(
-    'a Stage replaced by another in one flush hands the owner over',
-    () async {
-      final second = StreamController<bool>();
-      final owner = BuildOwner();
-      final sinks = [RecordingSink(), RecordingSink()];
-      owner.mountRoot(
-        Watch<bool>(second.stream, (swapped) {
-          final i = swapped ? 1 : 0;
-          return Stage(
-            key: ValueKey(i),
-            width: 10,
-            height: 2,
-            sink: sinks[i],
-            children: [Text('stage $i')],
-          );
-        }, initialValue: false),
-      );
+  test('a Stage replaced by another in one flush hands the surface over, and '
+      'the owner is released when the binding is disposed', () async {
+    final second = StreamController<bool>();
+    final binding = TreeBinding();
+    final sinks = [RecordingSink(), RecordingSink()];
+    binding.attachRoot(
+      Watch<bool>(second.stream, (swapped) {
+        final i = swapped ? 1 : 0;
+        return Stage(
+          key: ValueKey(i),
+          width: 10,
+          height: 2,
+          sink: sinks[i],
+          children: [Text('stage $i')],
+        );
+      }, initialValue: false),
+    );
 
-      second.add(true);
-      await pumpEventQueue();
+    second.add(true);
+    await pumpEventQueue();
 
-      expect(sinks[0].payloads, hasLength(1), reason: 'only its frame 0');
-      expect(sinks[1].payloads, hasLength(1));
+    expect(sinks[0].payloads, hasLength(1), reason: 'only its frame 0');
+    expect(sinks[1].payloads, hasLength(1));
 
-      owner.dispose();
-      expect(owner.onNeedsFlush, isNull);
-      await second.close();
-    },
-  );
+    binding.dispose();
+    expect(binding.owner.onNeedsFlush, isNull);
+    await second.close();
+  });
 
   for (final inFrame in [false, true]) {
     test('a child dropped by a direct update made '
@@ -366,8 +363,8 @@ void main() {
       final log = <String>[];
       late _LiveState other;
       void Function()? onFrame;
-      final owner = BuildOwner();
-      final root = owner.mountRoot(
+      final binding = TreeBinding();
+      binding.attachRoot(
         Stage(
           width: 10,
           height: 4,
@@ -383,7 +380,7 @@ void main() {
           ],
         ),
       );
-      final ctl = _find(root, (e) => e.component is _Logged);
+      final ctl = _find(binding.rootElement!, (e) => e.component is _Logged);
       void update() =>
           ctl.update(_Logged('ctl', log, child: const Node('none')));
       await pumpEventQueue();
@@ -409,24 +406,24 @@ void main() {
       'setState elsewhere', () async {
     late _LiveState other;
     void Function()? hook;
-    final stage =
-        BuildOwner().mountRoot(
-              Stage(
-                width: 20,
-                height: 4,
-                sink: RecordingSink(),
-                onFrame: (_) {
-                  final h = hook;
-                  hook = null;
-                  h?.call();
-                },
-                children: [
-                  const _Provide(1),
-                  _Live((s) => other = s, (s) => Text('n${s.n}')),
-                ],
-              ),
-            )
-            as StageElement;
+    final binding = TreeBinding();
+    binding.attachRoot(
+      Stage(
+        width: 20,
+        height: 4,
+        sink: RecordingSink(),
+        onFrame: (_) {
+          final h = hook;
+          hook = null;
+          h?.call();
+        },
+        children: [
+          const _Provide(1),
+          _Live((s) => other = s, (s) => Text('n${s.n}')),
+        ],
+      ),
+    );
+    final stage = binding.rootElement! as StageElement;
     String screen() => stage.grid.frontToString();
     await pumpEventQueue();
     expect(screen(), allOf(contains('v1'), contains('n0')));

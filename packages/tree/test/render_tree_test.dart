@@ -863,7 +863,8 @@ void main() {
   });
 
   group('after a build that throws', () {
-    test('the lists match the element tree, then and once it is repaired', () {
+    test('the lists stay as they were, and match the element tree after the '
+        'next frame and once it is repaired', () async {
       final log = SurfaceLog();
       final reordered = Handle(Group([tile('a'), tile('b')]));
       final failing = Handle(const Tile('c'));
@@ -881,6 +882,11 @@ void main() {
       reordered.show(Group([tile('b'), tile('a')]));
       failing.show(const Group([Tile('d'), Bomb()]));
       expect(binding.pump, throwsStateError);
+      await pumpEventQueue();
+      expect(log.tree, 'root(a b box(c))');
+      expect(log.paints, ['root(a b box(c))']);
+
+      binding.pump();
       expect(log.tree, 'root(b a box)');
       expectTreesAgree(binding);
 
@@ -912,13 +918,18 @@ void main() {
     });
 
     test('an element refused by an object of another protocol leaves nothing '
-        'attached', () {
+        'attached once the next frame has run', () async {
       final log = SurfaceLog();
       final handle = Handle(const Tile('a'));
       final binding = attach(Surface('root', log, children: [Host(handle)]));
 
       handle.show(const Group([Tile('b'), ForeignTile()]));
       expect(binding.pump, throwsStateErrorNaming(['Foreign ', 'Shape']));
+      await pumpEventQueue();
+      expect(log.paints, ['root(a)']);
+
+      binding.pump();
+      expect(log.tree, 'root');
       expectTreesAgree(binding);
 
       handle.show(const Tile('c'));

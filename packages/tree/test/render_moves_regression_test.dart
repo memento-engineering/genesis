@@ -1,6 +1,6 @@
 // Drives a renderer through moves, nested roots, failing builds with their
 // repair, and updates made outside a frame, and compares the render tree with
-// the element tree after each frame.
+// the element tree after each frame whose build did not throw.
 import 'dart:math' show Random;
 
 import 'package:genesis_tree/genesis_tree.dart';
@@ -506,12 +506,14 @@ class Fuzz {
   }
 }
 
-/// Returns how many frames threw and how many did not.
-(int, int) run(int seed, {int steps = 14}) {
+/// Returns how many frames and updates threw, how many frames did not, and in
+/// how many frames the build threw.
+(int, int, int) run(int seed, {int steps = 14}) {
   final fuzz = Fuzz(seed);
   final (binding, host) = mount(fuzz.tree());
   var threw = 0;
   var good = 0;
+  var failedBuilds = 0;
   var unsettled = false;
 
   void check(String reason) {
@@ -535,21 +537,50 @@ class Fuzz {
     }
   }
 
-  void frame(String reason) {
+  // Runs one frame, and returns whether its build step was good. The trees
+  // are compared after a good build: one that threw shows nothing.
+  bool frame(String reason) {
+    final painted = {
+      for (final root in fuzz.made.keys.whereType<Root>())
+        root: root.paints.length,
+    };
     var failed = true;
+    var built = false;
     try {
       binding.pump();
       good++;
       failed = false;
-    } on Planned {
+      built = true;
+    } on Planned catch (error) {
       threw++;
+      // The one trap that springs in the render step.
+      built = error.what == 'childrenChanged';
     } on StateError catch (error) {
       if (!error.message.contains('cannot stand beneath')) rethrow;
       threw++;
     }
     if (failed) unsettled = true;
+    if (!built) {
+      failedBuilds++;
+      for (final root in fuzz.made.keys.whereType<Root>()) {
+        expect(
+          root.paints,
+          hasLength(painted[root] ?? 0),
+          reason: '$reason: painted after a build that threw',
+        );
+      }
+      return false;
+    }
     check(reason);
     unsettled = failed;
+    return true;
+  }
+
+  // Asks for frames until one has a good build.
+  void settle(String reason) {
+    for (var i = 0; !frame('$reason, again $i'); i++) {
+      if (i > 20) fail('$reason: no build is good');
+    }
   }
 
   check('seed $seed, mount');
@@ -593,7 +624,13 @@ class Fuzz {
       default:
         host.show(fuzz.tree());
     }
-    frame(reason);
+    // Half of the failed builds are left as they are, for the repair or the
+    // next step to meet.
+    var settled = frame(reason);
+    if (!settled && fuzz.chance(50)) {
+      settle(reason);
+      settled = true;
+    }
     // The repair: what failed builds again, in place or from a new tree.
     if (fuzz.chance(50)) {
       for (final trap in fuzz.traps) {
@@ -607,26 +644,31 @@ class Fuzz {
           // Its element is inactive.
         }
       }
-      frame('$reason, repair');
-      frame('$reason, idle');
+      settled = frame('$reason, repair');
+      if (settled) settled = frame('$reason, idle');
     }
+    if (!settled && step == steps - 1) settle(reason);
   }
   binding.dispose();
-  return (threw, good);
+  return (threw, good, failedBuilds);
 }
 
 void main() {
   test('random moves, nested roots, failing builds, repairs and updates '
-      'outside a frame keep the trees in agreement', () {
+      'outside a frame keep the trees in agreement after every frame whose '
+      'build is good, and a failed build paints nothing', () {
     var threw = 0;
     var good = 0;
+    var failedBuilds = 0;
     for (var seed = 0; seed < 1000; seed++) {
-      final (t, g) = run(seed);
+      final (t, g, f) = run(seed);
       threw += t;
       good += g;
+      failedBuilds += f;
     }
     expect(threw, greaterThan(100));
     expect(good, greaterThan(100));
+    expect(failedBuilds, greaterThan(100));
   });
 
   test('an object whose deactivate threw leaves its render tree when its '

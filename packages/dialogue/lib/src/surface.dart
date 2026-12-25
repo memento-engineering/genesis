@@ -23,8 +23,9 @@ const String rootComponentId = 'root';
 /// dialogue is registry-agnostic: the [ComponentRegistry] is injected via the
 /// constructor, so the surface deserializes against whatever catalog the
 /// consumer generated (the wire type names map to the consumer's `Component`
-/// species). The surface owns a [BuildOwner]; a renderer (e.g.
-/// genesis_typesetting) would mount the *same* owner to draw the tree.
+/// species). The surface roots its tree on a [BuildOwner]. A tree that holds
+/// a renderer's root, such as a terminal stage, needs a frame to paint it:
+/// give the surface a [TreeBinding] and it mounts the tree through that.
 ///
 /// Lifecycle:
 ///
@@ -34,18 +35,32 @@ const String rootComponentId = 'root';
 final class DialogueSurface {
   /// Creates a surface that deserializes through [registry] onto [owner].
   ///
-  /// [owner] defaults to a fresh [BuildOwner]; inject one to share a single
-  /// owner with a renderer.
-  DialogueSurface({required this.registry, BuildOwner? owner})
-    : owner = owner ?? BuildOwner();
+  /// [owner] defaults to a fresh [BuildOwner]. With a [binding], the surface
+  /// mounts its tree through it, on the binding's owner, so renderers in the
+  /// tree are painted by the binding's frames; [owner] is then left out, or
+  /// is the binding's own.
+  DialogueSurface({required this.registry, BuildOwner? owner, this.binding})
+    : owner = binding?.owner ?? owner ?? BuildOwner() {
+    if (binding != null && owner != null && !identical(owner, binding!.owner)) {
+      throw ArgumentError.value(
+        owner,
+        'owner',
+        'A surface with a binding roots its tree on the owner of that '
+            'binding. Leave owner out, or pass binding.owner.',
+      );
+    }
+  }
 
   /// The catalog-bound registry deserialization goes through (injected;
   /// dialogue hardcodes no component type names).
   final ComponentRegistry registry;
 
-  /// The tree owner this surface roots its tree on. Exposed so a renderer can
-  /// mount the same owner and observe flushes.
+  /// The tree owner this surface roots its tree on.
   final BuildOwner owner;
+
+  /// The binding this surface mounts its tree through, or null when it
+  /// mounts on [owner] directly.
+  final TreeBinding? binding;
 
   Element? _rootElement;
 
@@ -74,7 +89,9 @@ final class DialogueSurface {
 
   /// Mounts [message] as the initial tree: deserializes the flat components
   /// into a keyed `Component` tree (root by `id == "root"`) through the registry,
-  /// roots it on the owner, and returns the mounted root [Element].
+  /// roots it on the owner, and returns the mounted root [Element]. With a
+  /// [binding], the first frame has run when this returns; if that frame
+  /// throws, the surface is mounted and the error propagates.
   ///
   /// Throws if already mounted (call [apply] for subsequent messages).
   /// Deserialization faults (dangling child id, duplicate id, cycle, unknown
@@ -91,7 +108,29 @@ final class DialogueSurface {
       message.components,
       rootId: rootComponentId,
     );
-    final element = owner.mountRoot(rootComponent);
+    final binding = this.binding;
+    final Element element;
+    if (binding == null) {
+      element = owner.mountRoot(rootComponent);
+    } else {
+      // A root that is attached already is somebody else's.
+      final free = binding.rootElement == null;
+      try {
+        binding.attachRoot(rootComponent);
+      } catch (_) {
+        // A mount that throws, or that the binding refuses, leaves nothing
+        // mounted. A first frame that throws leaves the root attached, so
+        // the surface is mounted.
+        final attached = binding.rootElement;
+        if (free && attached != null) {
+          _surfaceId = message.surfaceId;
+          _appliedMessage = message;
+          _rootElement = attached;
+        }
+        rethrow;
+      }
+      element = binding.rootElement!;
+    }
     _surfaceId = message.surfaceId;
     _appliedMessage = message;
     return _rootElement = element;

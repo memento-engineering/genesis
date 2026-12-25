@@ -64,29 +64,28 @@ void main() {
       'are later state changes', () async {
     late _HostState h;
     late _HostState other;
+    final binding = TreeBinding();
     late final StageElement stage;
-    stage =
-        BuildOwner().mountRoot(
-              Stage(
-                width: 20,
-                height: 4,
-                sink: RecordingSink(),
-                children: [
-                  const _Provide('one'),
-                  _Host(
-                    _Host(
-                      const Text('child'),
-                      (_) {},
-                      onDispose: () =>
-                          _provider(stage).update(const _Provide('two')),
-                    ),
-                    (s) => h = s,
-                  ),
-                  _Host(const Text('other'), (s) => other = s),
-                ],
-              ),
-            )
-            as StageElement;
+    binding.attachRoot(
+      Stage(
+        width: 20,
+        height: 4,
+        sink: RecordingSink(),
+        children: [
+          const _Provide('one'),
+          _Host(
+            _Host(
+              const Text('child'),
+              (_) {},
+              onDispose: () => _provider(stage).update(const _Provide('two')),
+            ),
+            (s) => h = s,
+          ),
+          _Host(const Text('other'), (s) => other = s),
+        ],
+      ),
+    );
+    stage = binding.rootElement! as StageElement;
     await pumpEventQueue();
     h.show(const Text('gone'));
     await pumpEventQueue();

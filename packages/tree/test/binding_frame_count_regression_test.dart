@@ -484,8 +484,9 @@ void main() {
   });
 
   group('errors', () {
-    test('a throw in every step rethrows the first, and the next frame serves '
-        'what is owed', () async {
+    test('the first of several throws is rethrown, a build that throws keeps '
+        'the render and paint steps from running, and the next frame that is '
+        'asked for serves what is owed', () async {
       final hooks = _Hooks();
       final handle = _Handle();
       var fail = false;
@@ -501,8 +502,8 @@ void main() {
           ),
         ),
       );
-      void arm() {
-        fail = true;
+      void arm({required bool build}) {
+        fail = build;
         hooks
           ..onRender = (() => throw StateError('render'))
           ..onPaint = (() => throw StateError('paint'));
@@ -510,24 +511,59 @@ void main() {
         handle.mark();
       }
 
-      Matcher failsWith(String message) => throwsA(
-        isA<StateError>().having((error) => error.message, 'message', message),
-      );
+      // One frame that throws [message], and none after it.
+      Future<void> expectOneFrame(String message) async {
+        final before = owner.flushes;
+        expect(
+          binding.pump,
+          throwsA(
+            isA<StateError>().having((e) => e.message, 'message', message),
+          ),
+        );
+        await pumpEventQueue();
+        expect(owner.flushes, before + 1);
+      }
 
-      arm();
-      binding.deferMark(() => throw StateError('mark'));
-      expect(binding.pump, failsWith('mark'));
-      expect((hooks.onRender, hooks.onPaint), (null, null));
-      arm();
-      expect(binding.pump, failsWith('build'));
-      expect((hooks.onRender, hooks.onPaint), (null, null));
+      void failMark() => throw StateError('mark');
+      final stepsLeft = (isNotNull, isNotNull);
+      void expectHooks((Matcher, Matcher) left) {
+        expect(hooks.onRender, left.$1);
+        expect(hooks.onPaint, left.$2);
+      }
+
+      // Every step but the build throws: each of them ran.
+      arm(build: false);
+      binding.deferMark(failMark);
+      await expectOneFrame('mark');
+      expectHooks((isNull, isNull));
+      expect(hooks.paints, 2);
+
+      arm(build: false);
+      await expectOneFrame('render');
+      expectHooks((isNull, isNull));
+      expect(hooks.paints, 3);
+
+      // The build throws too: nothing after it ran.
+      arm(build: true);
+      binding.deferMark(failMark);
+      await expectOneFrame('mark');
+      expectHooks(stepsLeft);
+      expect(hooks.paints, 3);
+
+      arm(build: true);
+      await expectOneFrame('build');
+      expectHooks(stepsLeft);
+      expect(hooks.paints, 3);
 
       fail = false;
-      final (builds, paints) = (handle.builds, hooks.paints);
+      hooks
+        ..onRender = null
+        ..onPaint = null;
+      final (builds, flushes) = (handle.builds, owner.flushes);
       handle.mark();
-      (binding.rootElement! as _RenderBoxElement).object.markNeedsPaint();
       await pumpEventQueue();
-      expect((handle.builds, hooks.paints), (builds + 1, paints + 1));
+      expect((handle.builds, hooks.paints), (builds + 1, 4));
+      expect(owner.flushes, flushes + 1);
     });
   });
 

@@ -139,6 +139,9 @@ publishing under the `memento.engineering` verified publisher, then tag
   `BuildOwner` import nothing of it. No build reads a render object, and a
   render object holds no resource. A `TreeBinding` drives the frame (build,
   render, paint), so a renderer's root never claims `BuildOwner.onNeedsFlush`.
+  A frame that throws rethrows once and schedules nothing: never add a retry,
+  and a renderer reports work it still owes through `RenderOwner.needsPaint`
+  (`genesis#typesetting-split-build-calls-made-without-the-owner`).
 - **Element lifecycle (`genesis#element-takes-flutters-inactive-lifecycle`):**
   reconcile deactivates what it drops and the end of the flush unmounts it. An
   element that owns children drops one with `deactivateChild`, overrides

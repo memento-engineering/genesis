@@ -176,7 +176,8 @@ void main() {
       expect(painted.last, '{"root":{"n":{}}}');
     });
 
-    test('shows no children when a repaired build takes it again', () {
+    test('shows no children when a repaired build takes it again, and the '
+        'frame whose build threw paints nothing', () {
       final key = GlobalKey();
       final painted = <String>[];
       final full = Node('n', key: key, children: const [Field('x', 1)]);
@@ -197,6 +198,15 @@ void main() {
 
       host.show(tree([], [emptied, const _Bomb()]));
       expect(binding.pump, throwsStateError);
+      expect(painted, hasLength(1));
+      // The node is in no render tree now.
+      void visit(Element element) {
+        expect(element.component.key, isNot(same(key)));
+        element.visitChildren(visit);
+      }
+
+      visit(binding.rootElement!);
+      binding.pump();
       expect(painted.last, '{"root":{"a":{},"b":{}}}');
 
       host.show(tree([], [emptied]));
@@ -238,6 +248,10 @@ void main() {
 
     visit(binding.rootElement!);
     expect(reports, 0);
+    expect(painted, ['{"v":1}']);
+    // A failed build paints nothing in its own frame. The frame after it
+    // brings every renderer up to date, and must not paint this one either.
+    binding.pump();
     expect(painted, ['{"v":1}']);
   });
 
