@@ -415,6 +415,26 @@ class HostState extends State<Host> {
     );
   }
 
+  Future<void> test_read_of_a_genesis_tree_class_is_silent() async {
+    await assertNoDiagnostics(
+      _preamble +
+          r'''
+class Snapshot {
+  Service? service;
+
+  void capture(TreeSnapshotReader reader) {
+    service = reader.read<Service>();
+  }
+}
+
+class HostState extends State<Host> {
+  @override
+  Component build(BuildContext context) => component;
+}
+''',
+    );
+  }
+
   Future<void> test_read_of_an_unrelated_extension_is_silent() async {
     await assertNoDiagnostics(
       _preamble +

@@ -71,6 +71,30 @@ class _ReaderState extends State<Reader> {
     ]);
   }
 
+  Future<void> test_stored_provider_read_in_state_build() async {
+    const source =
+        _preamble +
+        r'''
+class Reader extends StatefulComponent {
+  @override
+  State<Reader> createState() => _ReaderState();
+}
+
+class _ReaderState extends State<Reader> {
+  late Config _config;
+
+  @override
+  Component build(BuildContext context) {
+    _config = context.read<Config>();
+    return Leaf(_config);
+  }
+}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('read<Config>'), 'read'.length),
+    ]);
+  }
+
   Future<void> test_snapshot_lookup_in_hook_build() async {
     const source =
         _preamble +

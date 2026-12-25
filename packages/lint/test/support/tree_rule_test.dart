@@ -47,6 +47,10 @@ extension ProviderBuildContext on BuildContext {
   T read<T>() => throw 0;
 }
 
+abstract interface class TreeSnapshotReader {
+  T read<T>();
+}
+
 abstract class Component {
   const Component();
 }
