@@ -7,13 +7,18 @@ import 'key.dart';
 /// minus the Element≡BuildContext "original sin".
 ///
 /// A [Element] never implements this interface. The handle is a distinct
-/// object bound to a element; once that element unmounts, every member except
-/// [mounted] throws [StateError]. Holding a handle across an async gap is
-/// expected (agents do it routinely) — the protection is executable, not a
+/// object bound to a element; while that element is inactive (its parent
+/// dropped it and the flush has not ended) and once it unmounts, every member
+/// except [mounted] throws [StateError]. Holding a handle across an async gap
+/// is expected (agents do it routinely) — the protection is executable, not a
 /// lint: probe [mounted] after the gap before using the handle.
 abstract class BuildContext {
   /// Whether the bound element is still mounted. Never throws — this is the
   /// safe staleness probe for handles held across async gaps.
+  ///
+  /// An element that its parent dropped stays mounted until the flush ends,
+  /// and its handle throws on every other member during that interval. Code
+  /// that runs between flushes never sees it.
   bool get mounted;
 
   /// The [Key] of the bound element's `Component` config, or null if unkeyed.
@@ -57,10 +62,10 @@ abstract class BuildContext {
   ///
   /// The non-subscribing counterpart of [dependOnInheritedValueOfExactType]:
   /// the returned value is a snapshot — a later change to the provided value
-  /// does not rebuild the bound element. This is the lookup to use from
-  /// `State.initState` (which never re-runs, so a subscription registered
-  /// there invites a stale cached read) and from effects and teardown; use
-  /// the depend variant wherever the element must rebuild on change.
+  /// does not rebuild the bound element. This is the lookup for a call made
+  /// now, from `State.initState` or from an effect; use the depend variant
+  /// wherever the element must rebuild on change and for any value that is
+  /// kept. Both lookups throw [StateError] from `State.dispose`.
   ///
   /// Throws [StateError] after the bound element unmounts.
   ///
@@ -103,6 +108,18 @@ class _ElementContext implements BuildContext {
         'BuildContext.$member used after its element unmounted (async-gap '
         'protection). Probe BuildContext.mounted after an async gap before '
         'using the handle.',
+      );
+    }
+    if (!_element.active) {
+      final owner = _element.owner;
+      if (owner != null) {
+        debugCheckNoLookupAtDisposal(owner, 'BuildContext.$member');
+      }
+      throw StateError(
+        'BuildContext.$member used while its element is inactive: its parent '
+        'dropped it, and it is unmounted when the flush ends unless another '
+        'parent takes it by a GlobalKey. An inactive element has no place in '
+        'the tree to read from or to rebuild.',
       );
     }
   }

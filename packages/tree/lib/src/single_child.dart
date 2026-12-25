@@ -318,9 +318,9 @@ class NestElement extends Element with SingleChildElementMixin {
   }
 
   @override
-  void unmount() {
-    _head = updateChild(_head, null, 0);
-    super.unmount();
+  void forgetChild(Element child) {
+    if (identical(_head, child)) _head = null;
+    super.forgetChild(child);
   }
 }
 
@@ -398,9 +398,9 @@ class _NestHookElement extends Element {
   }
 
   @override
-  void unmount() {
-    _child = updateChild(_child, null, 0);
-    super.unmount();
+  void forgetChild(Element child) {
+    if (identical(_child, child)) _child = null;
+    super.forgetChild(child);
   }
 }
 

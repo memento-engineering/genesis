@@ -14,7 +14,14 @@ export 'src/build_owner.dart';
 export 'src/buildable_element.dart';
 export 'src/component.dart';
 export 'src/element.dart'
-    hide InheritedBranchBase, InheritedElementBase, debugParentOf;
+    hide
+        InheritedBranchBase,
+        InheritedElementBase,
+        deactivateRecursively,
+        debugCheckNoLookupAtDisposal,
+        debugParentOf,
+        mountOrderOf,
+        unmountRecursively;
 export 'src/hook_component.dart';
 export 'src/inherited.dart';
 export 'src/key.dart';

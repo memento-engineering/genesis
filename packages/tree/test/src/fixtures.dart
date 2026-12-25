@@ -7,6 +7,8 @@
 // keyed reconciliation and to prove non-component elements keep their own
 // artifact response (ADR-0001 Decision 4).
 import 'package:genesis_tree/genesis_tree.dart';
+import 'package:genesis_tree/src/element.dart'
+    show deactivateRecursively, unmountRecursively;
 
 /// Bare leaf component: its element has no children and no build contract.
 class Leaf extends Component {
@@ -61,8 +63,30 @@ class NodeElement extends Element {
   }
 
   @override
-  void unmount() {
-    _children = updateChildren(_children, const []);
-    super.unmount();
+  void forgetChild(Element child) {
+    _children = [
+      for (final held in _children)
+        if (!identical(held, child)) held,
+    ];
+    super.forgetChild(child);
+  }
+}
+
+/// Takes [element] and its subtree down outside any reconcile, as the owner
+/// does for a dropped subtree: deactivate parent before child, then unmount
+/// children before parents. Rethrows the first teardown error.
+///
+/// For tests that drive one element by hand. A tree is taken down with
+/// `BuildOwner.unmountRoot`.
+void takeDown(Element element) {
+  Object? firstError;
+  StackTrace? firstStackTrace;
+  deactivateRecursively(element);
+  unmountRecursively(element, (error, stackTrace) {
+    firstError ??= error;
+    firstStackTrace ??= stackTrace;
+  });
+  if (firstError != null) {
+    Error.throwWithStackTrace(firstError!, firstStackTrace!);
   }
 }

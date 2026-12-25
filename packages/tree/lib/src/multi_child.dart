@@ -15,7 +15,8 @@ import 'component.dart';
 /// [MultiChildElement] keyed-reconciles them against the previous set on every
 /// rebuild ([Element.updateChildren]): a child matched by key (or, when unkeyed,
 /// by position) keeps its element identity across rebuilds; a child that appears
-/// mounts; a child that vanishes unmounts; and the resulting child order
+/// mounts; a child that vanishes is dropped and unmounts at the end of the
+/// flush; and the resulting child order
 /// follows [children]. The identical-config fast path is inherited unchanged —
 /// a child component reused by `identical` instance prunes its subtree at reconcile
 /// time.
@@ -95,10 +96,14 @@ class MultiChildElement extends Element {
   }
 
   @override
-  void unmount() {
-    // Reconcile against the empty list to unmount every child, then detach.
-    _children = updateChildren(_children, const []);
-    super.unmount();
+  void forgetChild(Element child) {
+    if (_children.contains(child)) {
+      _children = [
+        for (final held in _children)
+          if (!identical(held, child)) held,
+      ];
+    }
+    super.forgetChild(child);
   }
 }
 

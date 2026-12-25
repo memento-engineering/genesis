@@ -251,6 +251,8 @@ void main() {
       // Swap the stateful link for a stateless one at the same position: the
       // carrier key changes, so the old link unmounts (disposed) and remounts.
       root.update(const Nest(children: [_Wrap('a')], child: Leaf('x')));
+      // The dropped element stays mounted, inactive, until the tree is finalized.
+      owner.finalizeTree();
       expect(first.disposed, isTrue);
       expect(_labels(root), ['node:a', 'leaf:x']);
     });

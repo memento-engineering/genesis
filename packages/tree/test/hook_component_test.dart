@@ -379,12 +379,11 @@ void main() {
 
         root.update(const _TwoEffects('y')); // key change -> both re-run
         await Future<void>.delayed(Duration.zero);
-        expect(effectLog, [
-          'cleanA',
-          'cleanB',
-          'runA',
-          'runB',
-        ], reason: 'cleanups (both) precede effects (both), not interleaved');
+        expect(
+          effectLog,
+          ['cleanA', 'cleanB', 'runA', 'runB'],
+          reason: 'cleanups (both) precede effects (both), not interleaved',
+        );
       },
     );
 
@@ -498,6 +497,8 @@ void main() {
 
       root.update(Node('root', children: [_Streamer(ctrl.stream)]));
       final after = root.children.single;
+      // The dropped element stays mounted, inactive, until the tree is finalized.
+      owner.finalizeTree();
       expect(before.mounted, isFalse);
       expect(after, isA<HookElement>());
       expect(identical(after, before), isFalse);

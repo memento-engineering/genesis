@@ -17,10 +17,14 @@ typedef ProviderCreate<T extends Object> = T Function(BuildContext context);
 /// Never called for an adopted ([Provider.value]) instance — ownership follows
 /// construction (`docs/STYLE.md` rule 2): the tree disposes only what the tree
 /// created. Runs only after the provider's subtree is FULLY unmounted, so a
-/// descendant's teardown read (`context.read` from `State.dispose` — the
-/// substrate-endorsed last get-lookup) observes a live value, and a [Nest]
-/// chain disposes inner-before-outer (reverse creation order — a value built
-/// from an ancestor-provided one goes down before its dependency).
+/// descendant `State` that kept a handle to the value (taken with `watch` in
+/// `didChangeDependencies`) can still call it from its own `dispose`, and a
+/// [Nest] chain disposes inner-before-outer (reverse creation order — a value
+/// built from an ancestor-provided one goes down before its dependency).
+///
+/// A `State` never looks the value up at disposal: `watch` and `read` throw
+/// from `State.dispose`, because an element that is being disposed has left
+/// the tree. It calls the handle it stored.
 typedef ProviderDispose<T extends Object> = void Function(T value);
 
 /// Derives an owned [R] from one ambient [T] and the nullable previous [R].
@@ -800,20 +804,37 @@ final class _ProviderInheritedElement<T> extends InheritedElement<T> {
   }
 
   @override
-  void unmount() {
-    // Announce BEFORE the subtree comes down. Delivery is deferred (see
-    // AvailabilityRegistry): by the time the notification microtask runs, a
-    // dependent that unmounted with this subtree — on this no-reparent
-    // substrate, all of them — is skipped by its own `mounted` guard; a
-    // surviving one would rebuild, observe the null posture, and re-register
-    // pending through its own watch miss.
+  void deactivate() {
+    // Announce as this provider leaves the tree, BEFORE its subtree is
+    // deactivated: the live dependents are still registered. Delivery is
+    // deferred (see AvailabilityRegistry). Every live dependent is beneath
+    // this element and leaves the tree with it, so by the time the
+    // notification microtask runs each one is either unmounted, and skipped
+    // by its own `mounted` guard, or active again at the place a GlobalKey
+    // took this subtree to, where it rebuilds and files its interests anew.
     _registry?.providerUnmounted(T, List.of(_live));
+    _registry = null;
     _live.clear();
+    super.deactivate();
+  }
+
+  @override
+  void activate() {
+    super.activate();
+    // Taken by a GlobalKey, with the subtree: the scope above the new place
+    // may be another one.
+    final registry = _registry =
+        getInheritedValueOfExactType<AvailabilityRegistry?>();
+    registry?.providerMounted(T);
+  }
+
+  @override
+  void unmount() {
     final owner = (component as _ProviderInherited<T>).owner;
     super.unmount();
     // Dispose an OWNED value only now, with the subtree fully down: a
-    // descendant's teardown read (`context.read` from `State.dispose`) saw a
-    // live value, and across a Nest chain this element's subtree contained
+    // descendant state that kept a handle to it could still call it from its
+    // own dispose, and across a Nest chain this element's subtree contained
     // every inner provider — disposal therefore runs inner-before-outer,
     // reverse creation order (an inner value built from an outer one goes
     // down before its dependency).

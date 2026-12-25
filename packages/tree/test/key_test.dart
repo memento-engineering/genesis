@@ -113,6 +113,8 @@ void main() {
       );
 
       expect(identical(root.children.single, before), isFalse);
+      // The dropped element stays mounted, inactive, until the tree is finalized.
+      root.owner!.finalizeTree();
       expect(before.mounted, isFalse);
     });
 
@@ -131,6 +133,81 @@ void main() {
         ),
         isFalse,
       );
+    });
+  });
+
+  group('global keys', () {
+    test('GlobalKey() equals only itself', () {
+      final a = GlobalKey();
+      final b = GlobalKey();
+      expect(a, equals(a));
+      expect(a, isNot(equals(b)));
+      expect(a, isA<Key>());
+    });
+
+    test('GlobalValueKey matches on type and value equality', () {
+      // Built at run time, so the two strings are equal and not identical.
+      final one = GlobalValueKey<String>(['step', '12'].join('/'));
+      final two = GlobalValueKey<String>(['step', '12'].join('/'));
+      expect(identical(one.value, two.value), isFalse);
+      expect(one, equals(two));
+      expect(one.hashCode, two.hashCode);
+      expect(one, isNot(equals(const GlobalValueKey<String>('step/13'))));
+      expect(
+        const GlobalValueKey<int>(1),
+        isNot(equals(const GlobalValueKey<num>(1))),
+      );
+      expect(one, isA<GlobalKey>());
+    });
+
+    test('GlobalObjectKey matches on identity', () {
+      final a = [1];
+      final b = [1];
+      expect(GlobalObjectKey(a), equals(GlobalObjectKey(a)));
+      expect(GlobalObjectKey(a).hashCode, GlobalObjectKey(a).hashCode);
+      expect(GlobalObjectKey(a), isNot(equals(GlobalObjectKey(b))));
+      expect(GlobalObjectKey(a), isA<GlobalKey>());
+    });
+
+    test('a global key and a local key of one value are different keys', () {
+      expect(
+        const GlobalValueKey<String>('k'),
+        isNot(equals(const ValueKey<String>('k'))),
+      );
+      final o = Object();
+      expect(GlobalObjectKey(o), isNot(equals(ObjectKey(o))));
+    });
+
+    test('a global key among siblings still reconciles by key', () {
+      const k = GlobalValueKey('g');
+      final owner = BuildOwner();
+      addTearDown(owner.dispose);
+      final root =
+          owner.mountRoot(
+                const Node(
+                  'root',
+                  children: [
+                    Leaf('a'),
+                    Leaf('b', key: k),
+                  ],
+                ),
+              )
+              as NodeElement;
+      final keyed = root.children[1];
+
+      root.update(
+        const Node(
+          'root',
+          children: [
+            Leaf('b', key: k),
+            Leaf('a'),
+          ],
+        ),
+      );
+      owner.finalizeTree();
+
+      expect(root.children[0], same(keyed));
+      expect(keyed.active, isTrue);
     });
   });
 }

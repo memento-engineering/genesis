@@ -88,7 +88,7 @@ void main() {
       final element = owner.mountRoot(_SimpleS()) as StatelessElement;
       final child = element.child!;
 
-      element.unmount();
+      owner.unmountRoot();
 
       expect(child.mounted, isFalse);
       expect(element.mounted, isFalse);

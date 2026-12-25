@@ -158,12 +158,19 @@ class InheritedElement<T> extends InheritedElementBase {
   }
 
   @override
+  void forgetChild(Element child) {
+    if (identical(_child, child)) _child = null;
+    super.forgetChild(child);
+  }
+
+  @override
   void unmount() {
+    // Normally empty: every dependent is beneath this element, and released
+    // its dependency when it was deactivated.
     for (final dep in List.of(_dependents)) {
       dep.removeDependency(this);
     }
     _dependents.clear();
-    _child = updateChild(_child, null, 0);
     super.unmount();
   }
 }

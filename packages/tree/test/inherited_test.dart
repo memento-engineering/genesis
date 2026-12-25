@@ -2,6 +2,8 @@
 import 'package:test/test.dart';
 import 'package:genesis_tree/genesis_tree.dart';
 
+import 'src/fixtures.dart' show takeDown;
+
 class _S extends Component {
   const _S({this.tag = ''});
   final String tag;
@@ -224,13 +226,13 @@ void main() {
 
     test('leaf unmount removes it from provider dependents (no leak)', () {
       expect(ip.dependents, contains(leaf));
-      leaf.unmount();
+      takeDown(leaf);
       expect(ip.dependents, isNot(contains(leaf)));
     });
 
     test('leaf unmount clears its own dependencies (no leak)', () {
       expect(leaf.dependencies, contains(ip));
-      leaf.unmount();
+      takeDown(leaf);
       expect(leaf.dependencies, isEmpty);
     });
   });
@@ -254,14 +256,14 @@ void main() {
       'provider unmount removes itself from dependent dependencies (no leak)',
       () {
         expect(leaf.dependencies, contains(ip));
-        ip.unmount();
+        takeDown(ip);
         expect(leaf.dependencies, isNot(contains(ip)));
       },
     );
 
     test('provider unmount clears its own dependents (no leak)', () {
       expect(ip.dependents, contains(leaf));
-      ip.unmount();
+      takeDown(ip);
       expect(ip.dependents, isEmpty);
     });
   });

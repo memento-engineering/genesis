@@ -184,14 +184,19 @@ final class _DerivedTeardownRead extends StatefulComponent {
 }
 
 final class _DerivedTeardownReadState extends State<_DerivedTeardownRead> {
+  _Derived? _derived;
+
+  @override
+  void didChangeDependencies() {
+    _derived = context.watch<_Derived?>();
+  }
+
   @override
   Component build(BuildContext context) => const _Leaf();
 
   @override
   void dispose() {
-    component.events.add(
-      'teardown read ${context.read<_Derived?>()?.values.single}',
-    );
+    component.events.add('teardown read ${_derived?.values.single}');
   }
 }
 

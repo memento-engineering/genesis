@@ -2,6 +2,8 @@
 import 'package:genesis_tree/genesis_tree.dart';
 import 'package:test/test.dart';
 
+import 'src/fixtures.dart' show takeDown;
+
 class _S extends Component {
   const _S();
   @override
@@ -223,7 +225,7 @@ void main() {
       final dep = _B(const _S())..mount(model, 0);
       dep.dependOnInheritedValueOfExactType<_Routing>(aspect: _Lane.coherence);
 
-      dep.unmount();
+      takeDown(dep);
 
       expect(model.aspectsOf(dep), isNull);
       expect(model.dependents, isNot(contains(dep)));
@@ -234,7 +236,7 @@ void main() {
       final dep = _B(const _S())..mount(model, 0);
       dep.dependOnInheritedValueOfExactType<_Routing>(aspect: _Lane.coherence);
 
-      model.unmount();
+      takeDown(model);
 
       expect(model.aspectsOf(dep), isNull);
       expect(model.dependents, isEmpty);

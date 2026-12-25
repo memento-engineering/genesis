@@ -38,7 +38,8 @@ abstract class State<T extends StatefulComponent> {
   T get seed => component;
 
   /// The owning element's capability handle: a separate object, never
-  /// the element itself; throws [StateError] when used after unmount.
+  /// the element itself; throws [StateError] when used while the element is
+  /// inactive or after it unmounts.
   BuildContext get context {
     assert(_element != null, 'context accessed outside element lifecycle');
     return _element!.context;
@@ -65,7 +66,35 @@ abstract class State<T extends StatefulComponent> {
   /// Describes the child subtree for the current configuration and state.
   Component build(BuildContext context);
 
-  /// Called when the owning element unmounts, before the subtree is released.
+  /// Called when the owning element is taken out of the tree: its parent
+  /// dropped it, or dropped an element above it.
+  ///
+  /// The element is then either put back under another parent that took it,
+  /// or a subtree it is in, by a `GlobalKey`, in which case [activate] runs
+  /// before the flush ends; or unmounted, in which case [dispose] runs when
+  /// the flush ends. Release here what ties this state to its place in the
+  /// tree, and take it again in [activate].
+  @protected
+  void deactivate() {}
+
+  /// Called when the owning element is put back into the tree after
+  /// [deactivate], under the parent that took it by a `GlobalKey`.
+  ///
+  /// The element is rebuilt afterwards, and [didChangeDependencies] runs
+  /// first if it watched anything: the providers above its new place may
+  /// differ from those above its old one.
+  @protected
+  void activate() {}
+
+  /// Called once, when the owning element unmounts at the end of the flush
+  /// in which it was dropped. The states beneath this one have already been
+  /// disposed.
+  ///
+  /// Nothing can be looked up through [context] here: the element has left
+  /// the tree, and `watch`, `read` and both inherited-value lookups throw
+  /// [StateError]. A state that must call something at disposal keeps the
+  /// handle: it takes it with `watch` in [didChangeDependencies], replaces
+  /// what it stored when that runs again, and calls what it stored here.
   @protected
   void dispose() {}
 
@@ -139,12 +168,32 @@ class StatefulElement extends BuildableElement {
   }
 
   @override
+  void deactivate() {
+    _state.deactivate();
+    super.deactivate();
+  }
+
+  @override
+  void activate() {
+    super.activate();
+    _state.activate();
+    // Flutter's rule: a state that was put back is always rebuilt, at its
+    // new place.
+    markNeedsRebuild();
+  }
+
+  @override
   void unmount() {
-    owner!.lifecyclePhaseGuard.runInPhase<void>(
-      TreeLifecyclePhase.dispose,
-      _state.dispose,
-    );
-    super.unmount();
+    // The element reaches its end even when the state's dispose throws: the
+    // error propagates, and nothing is left half unmounted.
+    try {
+      owner!.lifecyclePhaseGuard.runInPhase<void>(
+        TreeLifecyclePhase.dispose,
+        _state.dispose,
+      );
+    } finally {
+      super.unmount();
+    }
   }
 }
 

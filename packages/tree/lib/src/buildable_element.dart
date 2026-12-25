@@ -49,9 +49,9 @@ abstract class BuildableElement extends Element {
   }
 
   @override
-  void unmount() {
-    _child = updateChild(_child, null, 0);
-    super.unmount();
+  void forgetChild(Element child) {
+    if (identical(_child, child)) _child = null;
+    super.forgetChild(child);
   }
 }
 

@@ -252,4 +252,93 @@ void main() {
       expect(element.dependencies, isEmpty);
     },
   );
+
+  test('one GlobalKey at two places throws StateError naming the key', () {
+    const key = GlobalValueKey('twice');
+    final owner = BuildOwner();
+    expect(
+      () => owner.mountRoot(
+        const Node(
+          'root',
+          children: [
+            Node('left', children: [Leaf('a', key: key)]),
+            Node('right', children: [Leaf('b', key: key)]),
+          ],
+        ),
+      ),
+      throwsA(
+        isA<StateError>().having(
+          (error) => error.message,
+          'message',
+          allOf(contains('Duplicate GlobalKey'), contains("'twice'")),
+        ),
+      ),
+    );
+  });
+
+  test('a GlobalKey taken from a place that still declares it throws '
+      'StateError when the tree is finalized', () {
+    const key = GlobalValueKey('held');
+    const kept = Node('kept', children: [Leaf('a', key: key)]);
+    final owner = BuildOwner();
+    final root =
+        owner.mountRoot(const Node('root', children: [kept, Node('other')]))
+            as NodeElement;
+
+    // `kept` is the same instance, so it is not rebuilt and still declares
+    // the key that `other` now takes.
+    root.update(
+      const Node(
+        'root',
+        children: [
+          kept,
+          Node('other', children: [Leaf('b', key: key)]),
+        ],
+      ),
+    );
+    expect(
+      owner.finalizeTree,
+      throwsA(
+        isA<StateError>().having(
+          (error) => error.message,
+          'message',
+          allOf(contains('Duplicate GlobalKey'), contains("'held'")),
+        ),
+      ),
+    );
+  });
+
+  test('a context lookup in State.dispose throws StateError', () {
+    final owner = BuildOwner();
+    owner.mountRoot(
+      InheritedComponent<int>(value: 7, child: const _ReadAtDispose()),
+    );
+    expect(
+      owner.unmountRoot,
+      throwsA(
+        isA<StateError>().having(
+          (error) => error.message,
+          'message',
+          contains('while a State is being disposed'),
+        ),
+      ),
+    );
+  });
+}
+
+class _ReadAtDispose extends StatefulComponent {
+  const _ReadAtDispose();
+
+  @override
+  State<_ReadAtDispose> createState() => _ReadAtDisposeState();
+}
+
+class _ReadAtDisposeState extends State<_ReadAtDispose> {
+  @override
+  Component build(BuildContext context) => const Leaf('x');
+
+  @override
+  void dispose() {
+    context.getInheritedValueOfExactType<int>();
+  }
 }

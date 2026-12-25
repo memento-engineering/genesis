@@ -118,6 +118,8 @@ void main() {
       );
 
       expect(element.children.length, equals(1));
+      // The dropped element stays mounted, inactive, until the tree is finalized.
+      element.owner!.finalizeTree();
       expect(removed.mounted, isFalse);
     });
 
@@ -180,6 +182,8 @@ void main() {
       element.update(Node('root', children: [const Leaf('a')]));
 
       expect(element.children.length, equals(1));
+      // The dropped element stays mounted, inactive, until the tree is finalized.
+      element.owner!.finalizeTree();
       expect(removed.mounted, isFalse);
     });
   });

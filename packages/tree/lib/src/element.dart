@@ -5,12 +5,22 @@ import 'key.dart';
 import 'build_context.dart';
 import 'build_owner.dart';
 import 'component.dart';
+import 'tree_lifecycle_phase.dart';
+
+/// Where an [Element] is in its life.
+///
+/// An element is created `initial`, becomes `active` when it mounts, and is
+/// made `inactive` when its parent drops it. An inactive element either
+/// becomes `active` again, when another parent takes it by its [GlobalKey]
+/// before the flush ends, or `defunct`, when the owner unmounts it at the end
+/// of the flush. A defunct element is never used again.
+enum _ElementLifecycle { initial, active, inactive, defunct }
 
 /// Mounted, persistent node in the component tree.
 ///
 /// `Element` core is artifact-agnostic: it owns identity, lifecycle
-/// (mount/update/unmount), keyed reconciliation, dirtiness, and the single
-/// [performRebuild] hook. It carries no build contract — the composition layer
+/// (mount, update, deactivate, activate, unmount), keyed reconciliation,
+/// dirtiness, and the single [performRebuild] hook. It carries no build contract — the composition layer
 /// (`BuildableElement` and friends) defines the hook as re-running `build()`;
 /// other elements define their own rebuild behavior.
 ///
@@ -33,8 +43,13 @@ abstract class Element with Diagnosticable, DiagnosticableTree {
   Component get seed => component;
 
   /// Stable id for this mounted element; assigned at mount time via
-  /// [BuildOwner.issueId] and never changes during the element's lifetime.
+  /// [BuildOwner.issueId] and never changes during the element's lifetime,
+  /// a move to another parent by a [GlobalKey] included.
   late final String elementId;
+
+  // The owner's mount counter at this element's mount. Orders elements of
+  // equal depth in the owner's dirty set.
+  late final int _mountOrder;
 
   /// Legacy spelling for [elementId].
   @Deprecated('Use elementId instead.')
@@ -48,9 +63,10 @@ abstract class Element with Diagnosticable, DiagnosticableTree {
   /// The capability handle for this element.
   ///
   /// This is the object the composition layer passes to `build()` and
-  /// surfaces as `State.context`. It is never the element itself; after this
-  /// element unmounts the handle throws [StateError] on use — except
-  /// [BuildContext.mounted], which stays queryable as the staleness probe.
+  /// surfaces as `State.context`. It is never the element itself; while this
+  /// element is inactive and after it unmounts the handle throws [StateError]
+  /// on use — except [BuildContext.mounted], which stays queryable as the
+  /// staleness probe.
   BuildContext get context => _context ??= createBuildContext(this);
 
   // Providers (InheritedElementBase ancestors) this element currently depends
@@ -77,6 +93,7 @@ abstract class Element with Diagnosticable, DiagnosticableTree {
   /// under) and `X` an `InheritedComponent<X>`. Provided values are never
   /// null, so a null result always means no such ancestor exists.
   T? dependOnInheritedValueOfExactType<T>({Object? aspect}) {
+    _checkLookupAllowed('dependOnInheritedValueOfExactType<$T>()');
     final provider = _findInheritedProviderOfExactType<T>();
     if (provider == null) return null;
     provider.addDependent(this, aspect: aspect);
@@ -95,17 +112,29 @@ abstract class Element with Diagnosticable, DiagnosticableTree {
   ///
   /// The non-subscribing counterpart of [dependOnInheritedValueOfExactType]:
   /// the returned value is a snapshot — a later change to the provided value
-  /// does not rebuild this element. Use it for one-shot reads (grabbing an
-  /// ambient service in `State.initState`, inside an effect, during
-  /// teardown); use the depend variant wherever this element must rebuild
-  /// when the value changes.
+  /// does not rebuild this element. Use it for a call made now (reading an
+  /// ambient service in `State.initState` or inside an effect); use the
+  /// depend variant wherever this element must rebuild when the value
+  /// changes, and for any value that is kept.
+  ///
+  /// Both lookups throw [StateError] while a `State.dispose` is running: an
+  /// element that is being disposed has left the tree, so there is no
+  /// ancestor chain to read. A `State` that must call something at disposal
+  /// keeps the handle it took earlier and calls that.
   ///
   /// [T] may be a nullable type. The match stays exact, so `X?` resolves an
   /// `InheritedComponent<X?>` (the spelling the provider layer registers
   /// under) and `X` an `InheritedComponent<X>`. Provided values are never
   /// null, so a null result always means no such ancestor exists.
-  T? getInheritedValueOfExactType<T>() =>
-      _findInheritedProviderOfExactType<T>()?.getValueAs<T>();
+  T? getInheritedValueOfExactType<T>() {
+    _checkLookupAllowed('getInheritedValueOfExactType<$T>()');
+    return _findInheritedProviderOfExactType<T>()?.getValueAs<T>();
+  }
+
+  void _checkLookupAllowed(String member) {
+    final owner = this.owner;
+    if (owner != null) debugCheckNoLookupAtDisposal(owner, member);
+  }
 
   /// Legacy spelling for [getInheritedValueOfExactType].
   @Deprecated('Use getInheritedValueOfExactType instead.')
@@ -126,8 +155,12 @@ abstract class Element with Diagnosticable, DiagnosticableTree {
   }
 
   /// Marks this element dirty so the next [BuildOwner.flush] rebuilds it.
+  ///
+  /// Does nothing unless this element is [active]: an inactive element is
+  /// not built, and one that is taken again by its [GlobalKey] is rebuilt by
+  /// that take.
   void markNeedsRebuild() {
-    if (mounted && !_dirty) {
+    if (active && !_dirty) {
       _dirty = true;
       owner?.scheduleRebuildFor(this);
     }
@@ -138,16 +171,27 @@ abstract class Element with Diagnosticable, DiagnosticableTree {
   /// `StatefulElement` overrides this to also flag didChangeDependencies.
   void dependencyChanged() => markNeedsRebuild();
 
-  /// Runs [performRebuild] when this element is mounted and dirty (or when
+  /// Runs [performRebuild] when this element is active and dirty (or when
   /// [force] is true — the update path). Clears the dirty
   /// flag first, so a element force-rebuilt during reconciliation is skipped
   /// when the owner later drains it in the same flush.
   void rebuild({bool force = false}) {
-    if (mounted && (_dirty || force)) {
+    if (active && (_dirty || force)) {
       _dirty = false;
-      owner!.runElementBuild(this, performRebuild);
+      final owner = this.owner!;
+      owner.elementRebuilding(this);
+      final enclosing = _rebuilding;
+      _rebuilding = true;
+      try {
+        owner.runElementBuild(this, performRebuild);
+      } finally {
+        _rebuilding = enclosing;
+      }
     }
   }
+
+  // True while [rebuild] runs [performRebuild] for this element.
+  bool _rebuilding = false;
 
   /// The single rebuild hook. `Element` core attaches no meaning to it; the
   /// composition layer defines it as re-running `build()`, and non-component
@@ -158,8 +202,12 @@ abstract class Element with Diagnosticable, DiagnosticableTree {
   // --- Internal state ---
 
   Element? _parent;
-  bool _mounted = false;
+  _ElementLifecycle _lifecycle = _ElementLifecycle.initial;
   bool _dirty = false;
+
+  // Set by [deactivate] when it released at least one dependency, so that
+  // [activate] knows to run the dependency-changed path at the new position.
+  bool _hadDependencies = false;
 
   /// The [BuildOwner] this element is mounted under. Set by
   /// [BuildOwner.mountRoot] for roots and inherited from the parent in
@@ -169,8 +217,19 @@ abstract class Element with Diagnosticable, DiagnosticableTree {
   /// Depth from the root (root = 0). Drives the owner's depth-ordered flush.
   int depth = 0;
 
-  /// Whether this element is currently mounted in a tree.
-  bool get mounted => _mounted;
+  /// Whether this element has been mounted and not yet unmounted.
+  ///
+  /// True from [mount] until [unmount], the inactive interval included: an
+  /// element that its parent dropped stays mounted until the owner unmounts
+  /// it at the end of the flush. Use [active] to ask whether it is in the
+  /// tree.
+  bool get mounted =>
+      _lifecycle == _ElementLifecycle.active ||
+      _lifecycle == _ElementLifecycle.inactive;
+
+  /// Whether this element is in the tree: mounted, and not dropped by its
+  /// parent.
+  bool get active => _lifecycle == _ElementLifecycle.active;
 
   /// Whether this element is currently marked as needing rebuild.
   bool get dirty => _dirty;
@@ -232,8 +291,9 @@ abstract class Element with Diagnosticable, DiagnosticableTree {
   @mustCallSuper
   void mount(Element? parent, Object? slot) {
     assert(
-      !_mounted,
-      'mount() called on already-mounted element (id=$elementId).',
+      _lifecycle == _ElementLifecycle.initial,
+      'mount() called on an element that was already mounted '
+      '(id=$elementId). An element mounts once.',
     );
     _parent = parent;
     owner ??= parent?.owner;
@@ -243,8 +303,11 @@ abstract class Element with Diagnosticable, DiagnosticableTree {
       'for root elements, or mount under a parent that has an owner.',
     );
     elementId = owner!.issueId();
-    _mounted = true;
+    _mountOrder = owner!.issueMountOrder();
+    _lifecycle = _ElementLifecycle.active;
     depth = (parent?.depth ?? -1) + 1;
+    final key = _component.key;
+    if (key is GlobalKey) owner!.registerGlobalKey(key, this);
     // The owner records mounts only while a root mount runs.
     owner!.recordMount(this);
   }
@@ -260,33 +323,128 @@ abstract class Element with Diagnosticable, DiagnosticableTree {
   /// element's identity.
   @mustCallSuper
   void update(Component newComponent) {
-    assert(_mounted, 'update() called on unmounted element.');
+    assert(active, 'update() called on an element that is not active.');
     if (!Component.canUpdate(_component, newComponent)) {
       throw StateError(
         'update() called with a Component that fails canUpdate: mounted '
         '${_component.runtimeType} (key ${_component.key}) cannot be updated '
-        'with ${newComponent.runtimeType} (key ${newComponent.key}); use '
-        'unmount() + mount() '
-        'for type/key changes.',
+        'with ${newComponent.runtimeType} (key ${newComponent.key}); a '
+        'change of type or key takes a new element.',
       );
     }
     _component = newComponent;
     rebuild(force: true);
   }
 
-  /// Detaches this element from the tree.
+  /// Takes this element out of the tree. It stays mounted.
+  ///
+  /// Called for every element of a subtree that a parent dropped, parent
+  /// before child. Releases the inherited dependencies this element holds, so
+  /// that no provider keeps notifying an element that is out of the tree.
+  /// Before the flush ends the element is either made [active] again by
+  /// [activate], under a parent that took it by its [GlobalKey], or
+  /// unmounted.
+  ///
+  /// Called by the tree; never call it directly. An override calls `super`.
+  @protected
+  @mustCallSuper
+  void deactivate() {
+    assert(active, 'deactivate() called on an element that is not active.');
+    final deps = _dependencies;
+    if (deps != null && deps.isNotEmpty) {
+      _hadDependencies = true;
+      for (final dep in List.of(deps)) {
+        dep.removeDependent(this);
+      }
+    }
+    _lifecycle = _ElementLifecycle.inactive;
+    // An inactive element is not built. It stays dirty, so that [activate]
+    // files it again at its new depth.
+    if (_dirty) owner!.elementDeactivated(this);
+  }
+
+  /// Puts this element back into the tree under the parent that took it by
+  /// its [GlobalKey].
+  ///
+  /// Called for every element of the taken subtree, parent before child,
+  /// after the parent and the depth of each have been set. An element that
+  /// was dirty is filed for rebuild again; one that held inherited
+  /// dependencies gets [dependencyChanged], because the providers above its
+  /// new position may differ from those above its old one.
+  ///
+  /// Called by the tree; never call it directly. An override calls `super`.
+  @protected
+  @mustCallSuper
+  void activate() {
+    assert(
+      _lifecycle == _ElementLifecycle.inactive,
+      'activate() called on an element that is not inactive.',
+    );
+    final hadDependencies = _hadDependencies;
+    _hadDependencies = false;
+    _lifecycle = _ElementLifecycle.active;
+    owner!.elementActivated(this);
+    if (hadDependencies) dependencyChanged();
+  }
+
+  /// Ends this element's life.
+  ///
+  /// Called by the owner at the end of a flush for every element that is
+  /// still inactive, children before parents. An override releases what the
+  /// element itself holds; it does not unmount its children, which the owner
+  /// has already unmounted.
+  ///
+  /// Called by the tree; never call it directly. An override calls `super`.
   @mustCallSuper
   void unmount() {
-    assert(_mounted, 'unmount() called on already-unmounted element.');
+    assert(
+      _lifecycle == _ElementLifecycle.inactive,
+      'unmount() called on an element that is not inactive. A parent drops '
+      'a child with deactivateChild(), and the owner unmounts it at the end '
+      'of the flush; BuildOwner.unmountRoot() takes a whole tree down.',
+    );
+    // Normally empty: deactivate released them.
     final deps = _dependencies;
     if (deps != null) {
       for (final dep in List.of(deps)) {
         dep.removeDependent(this);
       }
     }
-    _mounted = false;
+    final key = _component.key;
+    if (key is GlobalKey) owner!.unregisterGlobalKey(key, this);
+    _lifecycle = _ElementLifecycle.defunct;
     _parent = null;
   }
+
+  /// Drops [child] from this element: takes its subtree out of the tree and
+  /// hands it to the owner, which unmounts it at the end of the flush unless
+  /// another parent takes it first by its [GlobalKey].
+  ///
+  /// An element that owns children calls this where it would once have
+  /// called `child.unmount()`. [updateChild] and [updateChildren] already do.
+  @protected
+  void deactivateChild(Element child) {
+    assert(
+      identical(child._parent, this),
+      'deactivateChild() called with an element that is not a child of this '
+      'element.',
+    );
+    child._parent = null;
+    final key = child._component.key;
+    if (key is GlobalKey) owner!.unplaceGlobalKey(key, this);
+    owner!.addInactive(child);
+  }
+
+  /// Removes [child] from the children this element holds, without touching
+  /// the child.
+  ///
+  /// Called when another parent takes [child] by its [GlobalKey] while this
+  /// element still holds it. Every element that owns children overrides this
+  /// to drop its reference, so that [visitChildren] no longer visits [child]
+  /// and the next reconcile does not match it.
+  @protected
+  @mustCallSuper
+  void forgetChild(Element child) {}
 
   /// Package-internal: called only by `InheritedElement.removeDependent`.
   void removeDependency(Element dep) {
@@ -321,23 +479,104 @@ abstract class Element with Diagnosticable, DiagnosticableTree {
   /// slot before returning.
   Element? updateChild(Element? child, Component? newComponent, Object? slot) {
     if (newComponent == null) {
-      child?.unmount();
+      if (child != null) deactivateChild(child);
       return null;
     }
     if (child != null) {
       // Identical-skip fast path: an identical config skips the rebuild
       // entirely.
       if (identical(child._component, newComponent)) {
+        _placeIfGlobal(newComponent);
         return child;
       }
       if (Component.canUpdate(child._component, newComponent)) {
+        _placeIfGlobal(newComponent);
         child.update(newComponent);
         return child;
       }
-      child.unmount();
+      deactivateChild(child);
+    }
+    return _inflate(newComponent, slot);
+  }
+
+  // Records that this element holds the GlobalKey of [component], if it has
+  // one. Throws when another active element holds the same key: one key
+  // names one place in the tree.
+  void _placeIfGlobal(Component component) {
+    final key = component.key;
+    if (key is GlobalKey) owner!.placeGlobalKey(key, this);
+  }
+
+  // Makes the element for [newComponent] under this element: a new one, or,
+  // when the component carries a [GlobalKey] that an element already holds,
+  // that element with its state and its subtree.
+  Element _inflate(Component newComponent, Object? slot) {
+    final key = newComponent.key;
+    if (key is GlobalKey) {
+      final taken = _takeByGlobalKey(key, newComponent);
+      if (taken != null) {
+        _activateWithParent(taken, this);
+        final updated = updateChild(taken, newComponent, slot);
+        assert(identical(updated, taken));
+        return updated!;
+      }
     }
     final element = newComponent.createElement();
     element.mount(this, slot);
+    return element;
+  }
+
+  // The element registered under [key], released from wherever it is, or null
+  // when a new element must be created.
+  Element? _takeByGlobalKey(GlobalKey key, Component newComponent) {
+    final owner = this.owner!;
+    // Throws when another active element placed this key since the last
+    // finalize and has not dropped it.
+    owner.placeGlobalKey(key, this);
+    final element = owner.elementForGlobalKey(key);
+    if (element == null) return null;
+    if (!Component.canUpdate(element._component, newComponent)) {
+      // Another type under the same key takes a new element. The old one must
+      // have left the tree by the end of the flush.
+      owner.expectDropped(key, element);
+      return null;
+    }
+    for (Element? e = this; e != null; e = e._parent) {
+      if (identical(e, element)) {
+        throw StateError(
+          'The component keyed $key was placed inside the subtree of the '
+          'element that already holds that key (element ${element.elementId}, '
+          '${element._component.runtimeType}). An element cannot be moved '
+          'under itself.',
+        );
+      }
+    }
+    final parent = element._parent;
+    if (parent != null) {
+      // Still held: by an active parent that has not rebuilt yet, or by an
+      // inactive one that was dropped with it.
+      parent.forgetChild(element);
+      var stillVisited = false;
+      parent.visitChildren((child) {
+        if (identical(child, element)) stillVisited = true;
+      });
+      if (stillVisited) {
+        throw StateError(
+          '${parent.runtimeType} still visits a child after forgetChild(). '
+          'An element that owns children must override forgetChild() and drop '
+          'its reference to the child it is given.',
+        );
+      }
+      // A parent that is building now, or builds later in this flush,
+      // reconciles its children without the key or throws on it. One that
+      // never builds still declares the key: that is found at finalize.
+      if (parent.active && !parent._rebuilding) {
+        owner.expectRebuild(key, parent);
+      }
+      element._parent = null;
+      owner.addInactive(element);
+    }
+    owner.removeInactive(element);
     return element;
   }
 
@@ -377,6 +616,9 @@ abstract class Element with Diagnosticable, DiagnosticableTree {
       Element? match;
       if (newComponent.key != null) {
         match = keyedOld.remove(newComponent.key);
+        // A child that another parent took by its GlobalKey earlier in this
+        // reconcile is no longer here to match.
+        if (match != null && !identical(match._parent, this)) match = null;
       } else if (unkeyedCursor < unkeyedOld.length) {
         match = unkeyedOld[unkeyedCursor++];
       }
@@ -388,10 +630,12 @@ abstract class Element with Diagnosticable, DiagnosticableTree {
     }
 
     for (final element in keyedOld.values) {
-      element.unmount();
+      // A keyed child that another parent took by its GlobalKey while this
+      // reconcile ran is no longer this element's to drop.
+      if (identical(element._parent, this)) deactivateChild(element);
     }
     for (int i = unkeyedCursor; i < unkeyedOld.length; i++) {
-      unkeyedOld[i].unmount();
+      deactivateChild(unkeyedOld[i]);
     }
 
     return result;
@@ -425,6 +669,68 @@ abstract class Element with Diagnosticable, DiagnosticableTree {
 /// without exposing mutable parent state.
 @internal
 Element? debugParentOf(Element element) => element._parent;
+
+/// Package-internal: the order in which [element] mounted under its owner.
+@internal
+int mountOrderOf(Element element) => element._mountOrder;
+
+/// Package-internal: takes [element] and its subtree out of the tree, parent
+/// before child. Does nothing to an element that is not active.
+@internal
+void deactivateRecursively(Element element) {
+  if (!element.active) return;
+  element.deactivate();
+  element.visitChildren(deactivateRecursively);
+}
+
+/// Package-internal: unmounts [element] and its subtree, children before
+/// parents. Every unmount that is owed runs even when one throws; the first
+/// error is passed to [onError] and the walk goes on.
+@internal
+void unmountRecursively(
+  Element element,
+  void Function(Object error, StackTrace stackTrace) onError,
+) {
+  if (!element.mounted) return;
+  element.visitChildren((child) => unmountRecursively(child, onError));
+  try {
+    element.unmount();
+  } catch (error, stackTrace) {
+    onError(error, stackTrace);
+  }
+}
+
+/// Package-internal: throws when a lookup named [member] is made while a
+/// `State.dispose` runs under [owner].
+@internal
+void debugCheckNoLookupAtDisposal(BuildOwner owner, String member) {
+  if (owner.lifecyclePhaseGuard.phase != TreeLifecyclePhase.dispose) return;
+  throw StateError(
+    '$member called while a State is being disposed. An element that is '
+    'being disposed has left the tree, so it has no ancestors to look up. '
+    'Take the handle earlier and keep it: call watch in '
+    'didChangeDependencies, replace the stored handle when that runs again, '
+    'and call the stored handle from dispose.',
+  );
+}
+
+// Puts [element], just taken by its GlobalKey, under [parent]: sets the parent
+// and the depth of the whole subtree, then activates it parent before child.
+void _activateWithParent(Element element, Element parent) {
+  element._parent = parent;
+  void setDepth(Element e, int depth) {
+    e.depth = depth;
+    e.visitChildren((child) => setDepth(child, depth + 1));
+  }
+
+  void activate(Element e) {
+    e.activate();
+    e.visitChildren(activate);
+  }
+
+  setDepth(element, parent.depth + 1);
+  activate(element);
+}
 
 /// Package-internal bridge. Defined alongside [Element] so that
 /// [Element._dependencies] can be typed `Set<InheritedElementBase>` without

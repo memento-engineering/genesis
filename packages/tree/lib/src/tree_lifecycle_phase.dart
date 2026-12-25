@@ -52,9 +52,10 @@ final class TreeLifecyclePhaseGuard {
   ///
   /// Dependency registration is legal during
   /// [TreeLifecyclePhase.didChangeDependencies] and
-  /// [TreeLifecyclePhase.building]. The historical initialization and
-  /// teardown diagnostics remain debug assertions; registration outside all
-  /// tree phases throws [StateError] in every build mode.
+  /// [TreeLifecyclePhase.building]. The historical initialization
+  /// diagnostic remains a debug assertion; registration during
+  /// [TreeLifecyclePhase.dispose] or outside all tree phases throws
+  /// [StateError] in every build mode.
   void checkCanDependOnInheritedValueOfExactType<T>() {
     switch (phase) {
       case TreeLifecyclePhase.didChangeDependencies:
@@ -72,14 +73,13 @@ final class TreeLifecyclePhaseGuard {
         );
         return;
       case TreeLifecyclePhase.dispose:
-        assert(
-          false,
+        throw StateError(
           'dependOnInheritedValueOfExactType<$T>() called from dispose. The '
-          'element is unmounting — a dependency registered now can never observe '
-          'a change. Use getInheritedValueOfExactType<$T>() for a last read '
-          'during teardown.',
+          'element has left the tree, so it has no ancestors to look up. Take '
+          'the handle earlier and keep it: call watch in '
+          'didChangeDependencies, replace the stored handle when that runs '
+          'again, and call the stored handle from dispose.',
         );
-        return;
       case TreeLifecyclePhase.notInTreePhase:
         throw StateError(
           'dependOnInheritedValueOfExactType<$T>() called outside a tree '

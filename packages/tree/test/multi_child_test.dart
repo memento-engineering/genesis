@@ -157,6 +157,8 @@ void main() {
       );
 
       expect(identical(root.children[0], a), isTrue, reason: 'ka preserved');
+      // The dropped element stays mounted, inactive, until the tree is finalized.
+      owner.finalizeTree();
       expect(b.mounted, isFalse, reason: 'kb dropped -> unmounted');
       expect(root.children.length, 2);
       expect((root.children[1].component as Leaf).tag, 'c');
@@ -175,34 +177,33 @@ void main() {
       // is false => unmount + mount-fresh.
       root.update(const _Container([_Container([], key: ValueKey('k'))]));
 
+      // The dropped element stays mounted, inactive, until the tree is finalized.
+      owner.finalizeTree();
       expect(original.mounted, isFalse);
       expect(root.children.single, isA<MultiChildElement>());
       expect(identical(root.children.single, original), isFalse);
     });
 
-    test(
-      'two MultiChildComponent kinds are distinct reconcile tags at one key',
-      () {
-        // The component's runtimeType is the reconcile tag, so a _Container and an
-        // _OtherContainer never update into one another even at the same key —
-        // the reason MultiChildComponent is abstract (one subclass per container kind).
-        final root =
-            owner.mountRoot(
-                  const _Container([_Container([], key: ValueKey('k'))]),
-                )
-                as MultiChildElement;
-        final original = root.children.single;
-        expect(original, isA<MultiChildElement>());
+    test('two MultiChildComponent kinds are distinct reconcile tags at one key', () {
+      // The component's runtimeType is the reconcile tag, so a _Container and an
+      // _OtherContainer never update into one another even at the same key —
+      // the reason MultiChildComponent is abstract (one subclass per container kind).
+      final root =
+          owner.mountRoot(
+                const _Container([_Container([], key: ValueKey('k'))]),
+              )
+              as MultiChildElement;
+      final original = root.children.single;
+      expect(original, isA<MultiChildElement>());
 
-        root.update(
-          const _Container([_OtherContainer([], key: ValueKey('k'))]),
-        );
+      root.update(const _Container([_OtherContainer([], key: ValueKey('k'))]));
 
-        expect(original.mounted, isFalse, reason: 'kind changed -> unmounted');
-        expect(root.children.single, isA<MultiChildElement>());
-        expect(identical(root.children.single, original), isFalse);
-      },
-    );
+      // The dropped element stays mounted, inactive, until the tree is finalized.
+      owner.finalizeTree();
+      expect(original.mounted, isFalse, reason: 'kind changed -> unmounted');
+      expect(root.children.single, isA<MultiChildElement>());
+      expect(identical(root.children.single, original), isFalse);
+    });
   });
 
   group('unkeyed (positional) reconcile', () {
@@ -226,6 +227,8 @@ void main() {
         // Shrink to one: the trailing unkeyed elements unmount.
         root.update(const _Container([Leaf('only')]));
         expect(identical(root.children.single, first), isTrue);
+        // The dropped element stays mounted, inactive, until the tree is finalized.
+        owner.finalizeTree();
         expect(second.mounted, isFalse);
         expect(third.mounted, isFalse);
         expect(_tags(_directChildren(root)), equals(['only']));

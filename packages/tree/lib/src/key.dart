@@ -9,12 +9,15 @@ import 'package:meta/meta.dart';
 /// the same key on the same position across a re-emission keeps the element —
 /// and its state — alive instead of tearing it down and rebuilding.
 ///
-/// Two concrete kinds ship on the spine:
+/// Two local kinds ship on the spine:
 ///
 /// - [ValueKey] — keyed by a value's `==`/`hashCode` (the common case; the
 ///   unnamed [Key] factory builds a `ValueKey<String>`).
 /// - [ObjectKey] — keyed by the *identity* of an object, for when two equal-by-
 ///   value objects must still be told apart.
+///
+/// A local key is matched among the children of one parent. A [GlobalKey] is
+/// matched across the whole tree of one `BuildOwner`.
 ///
 /// `Key` is intentionally **open** (abstract, not sealed): the spine ships the
 /// two common kinds, and domains/consumers (e.g. `the_grid`, or the render
@@ -22,21 +25,20 @@ import 'package:meta/meta.dart';
 /// and supplying `==`/`hashCode`. The reconciler only ever consults key
 /// equality, so any well-behaved subtype slots in.
 ///
-/// ## Deliberately no `GlobalKey`
+/// ## A global key moves an element; it does not find one
 ///
-/// Flutter's `Key` hierarchy has a `GlobalKey` that enables cross-tree lookup
-/// (find *any* element anywhere by its key, reparent across the tree). genesis
-/// **refuses that** by design: there is no `GlobalKey`, and no global key
-/// registry. Cross-boundary references (e.g. a workflow step that `needs`
-/// another) pass handles down through the parent, keeping the tree one-way and
-/// honest — a element can be reached only by walking from a root, never by a
-/// hidden global side-channel. If a genuine global-lookup need ever appears it
-/// must be a separate, explicit, opt-in mechanism, never the default `Key`.
+/// A component that carries a [GlobalKey] keeps its `Element`, its `State`
+/// and its whole subtree when it moves to another parent, where a local key
+/// keeps them only among the children of one parent. That is all a global
+/// key does here. Flutter's `GlobalKey` also lets any code reach the element,
+/// its context or its state from anywhere (`currentState`, `currentContext`);
+/// genesis **refuses that** by design. A [GlobalKey] has no such members, and
+/// the registry that maps a key to its element is internal to the owner. An
+/// element is reached by walking from a root and a value by an inherited
+/// lookup, never through a hidden side-channel.
 ///
-/// Because there is no `GlobalKey`, Flutter's intermediate `LocalKey` layer
-/// (whose sole job is to separate local keys from global ones) would be
-/// vacuous here, so it is omitted: every `Key` is local by construction, and
-/// the concrete kinds extend `Key` directly.
+/// There is no `LocalKey` layer: the local kinds extend `Key` directly, and
+/// the global kinds extend [GlobalKey].
 @immutable
 abstract class Key {
   /// Constructs a [ValueKey] that matches on the equality of the given string.
@@ -111,4 +113,106 @@ class ObjectKey extends Key {
         : '#${identityHashCode(value).toRadixString(16)}';
     return '[ObjectKey $type$id]';
   }
+}
+
+/// A [Key] that names one element in the whole tree of a `BuildOwner`.
+///
+/// A component with a `GlobalKey` that leaves one parent and appears under
+/// another in the same flush keeps its `Element`, its `State` and its
+/// subtree: nothing is disposed and nothing is initialized again. Each
+/// element of the moved subtree is deactivated at the old place and activated
+/// at the new one, and an element that watched a provider rebuilds against
+/// the providers above its new place.
+///
+/// A component whose key nobody takes by the end of the flush is unmounted
+/// like any other, and its key is free again.
+///
+/// One key names one place. A key used at two places in the tree at once
+/// throws a `StateError`, in release too.
+///
+/// A plain `GlobalKey()` is equal only to itself, so it must be created once
+/// and kept, in a `State` field or a top-level variable, never in a `build`.
+/// For a key that can be written where it is used, see [GlobalValueKey] and
+/// [GlobalObjectKey].
+///
+/// A global key offers no lookup: there is no way to get the element, the
+/// context or the state it names.
+class GlobalKey extends Key {
+  /// Creates a key that is equal only to itself.
+  ///
+  /// [debugLabel] appears in [toString] and has no other effect.
+  GlobalKey({String? debugLabel}) : _debugLabel = debugLabel, super.empty();
+
+  /// Const constructor for subclasses that define their own equality.
+  @protected
+  const GlobalKey.constructor() : _debugLabel = null, super.empty();
+
+  final String? _debugLabel;
+
+  @override
+  String toString() {
+    final label = _debugLabel == null ? '' : ' $_debugLabel';
+    return '[GlobalKey#${identityHashCode(this).toRadixString(16)}$label]';
+  }
+}
+
+/// A [GlobalKey] backed by a [value] of type [T]; equal when both the runtime
+/// type and the value are equal.
+///
+/// The global counterpart of [ValueKey]: two keys built at different times
+/// from equal values name the same element, so the key can be written where
+/// it is used, `const GlobalValueKey('step/12')`. As with [ValueKey], the type
+/// parameter is part of the identity: `GlobalValueKey<int>(1)` and
+/// `GlobalValueKey<num>(1)` are distinct.
+class GlobalValueKey<T> extends GlobalKey {
+  /// Creates a global key that delegates its identity to [value]'s
+  /// `==`/`hashCode`.
+  const GlobalValueKey(this.value) : super.constructor();
+
+  /// The value this key matches on.
+  final T value;
+
+  @override
+  bool operator ==(Object other) {
+    if (other.runtimeType != runtimeType) return false;
+    return other is GlobalValueKey<T> && other.value == value;
+  }
+
+  @override
+  int get hashCode => Object.hash(runtimeType, value);
+
+  @override
+  String toString() {
+    final valueString = T == String ? "<'$value'>" : '<$value>';
+    return '[GlobalValueKey<$T> $valueString]';
+  }
+}
+
+/// A [GlobalKey] backed by the *identity* of [value]; equal only when both
+/// keys wrap the identical (`identical`) object.
+///
+/// The global counterpart of [ObjectKey]: use it to tie an element to one
+/// object, such as a model object that the element shows wherever it is
+/// placed. Two strings or two numbers that are equal are not always
+/// identical, so key those with [GlobalValueKey].
+class GlobalObjectKey extends GlobalKey {
+  /// Creates a global key that matches on the identity of [value].
+  const GlobalObjectKey(this.value) : super.constructor();
+
+  /// The object this key matches on by identity.
+  final Object value;
+
+  @override
+  bool operator ==(Object other) {
+    if (other.runtimeType != runtimeType) return false;
+    return other is GlobalObjectKey && identical(other.value, value);
+  }
+
+  @override
+  int get hashCode => Object.hash(runtimeType, identityHashCode(value));
+
+  @override
+  String toString() =>
+      '[GlobalObjectKey ${value.runtimeType}'
+      '#${identityHashCode(value).toRadixString(16)}]';
 }
