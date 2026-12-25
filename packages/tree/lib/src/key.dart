@@ -20,8 +20,8 @@ import 'package:meta/meta.dart';
 /// matched across the whole tree of one `BuildOwner`.
 ///
 /// `Key` is intentionally **open** (abstract, not sealed): the spine ships the
-/// two common kinds, and domains/consumers (e.g. `the_grid`, or the render
-/// layer's render-scope key) define their own `Key` subtypes by extending it
+/// two common kinds, and domains and consumers (the render layer's
+/// render-scope key, for one) define their own `Key` subtypes by extending it
 /// and supplying `==`/`hashCode`. The reconciler only ever consults key
 /// equality, so any well-behaved subtype slots in.
 ///

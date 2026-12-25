@@ -15,8 +15,7 @@ typedef ProviderCreate<T extends Object> = T Function(BuildContext context);
 /// Disposes a value a [Provider] CREATED.
 ///
 /// Never called for an adopted ([Provider.value]) instance — ownership follows
-/// construction (`docs/STYLE.md` rule 2): the tree disposes only what the tree
-/// created. Runs only after the provider's subtree is FULLY unmounted, so a
+/// construction: the tree disposes only what the tree created. Runs only after the provider's subtree is FULLY unmounted, so a
 /// descendant `State` that kept a handle to the value (taken with `watch` in
 /// `didChangeDependencies`) can still call it from its own `dispose`, and a
 /// [Nest] chain disposes inner-before-outer (reverse creation order — a value
@@ -124,9 +123,9 @@ abstract class _ProviderComponentBase<R extends Object>
 /// a handle that a descendant `State` kept is still live in its `dispose`,
 /// and a [Nest] chain disposes inner-before-outer. A [Provider.value]
 /// provider ADOPTS an
-/// instance held by another owner and never disposes it (`docs/STYLE.md` rule
-/// 2). The build is pure: it projects the value over the child as an
-/// [InheritedComponent] and does nothing else (`docs/STYLE.md` rule 1).
+/// instance held by another owner and never disposes it. The build is pure:
+/// it projects the value over the child as an [InheritedComponent] and does
+/// nothing else.
 ///
 /// **Failed mount.** A `create` that throws fails the whole mount, and the
 /// unwind strands no owned value: every provider whose own mount encloses the
@@ -144,7 +143,7 @@ abstract class _ProviderComponentBase<R extends Object>
 /// **Availability.** Descendants bind with [ProviderBuildContext.watch] —
 /// nullable when asked: `watch<T>()` throws [StateError] when no provider of
 /// `T` is in scope, `watch<T?>()` returns null, which is how a caller declares
-/// absence a designed posture (`docs/STYLE.md` rules 3-4).
+/// absence a designed posture.
 /// Its arrival in the tree and its unmount are announced to the enclosing
 /// [ProviderScope] so availability notification is bidirectional; delivery
 /// is deferred past the announcing flush pass (see [ProviderScope] for the
@@ -154,7 +153,7 @@ final class Provider<T extends Object> extends _ProviderComponentBase<T> {
   /// mount and [dispose] (if any) runs at unmount with the created value.
   ///
   /// Never pass a pre-built instance through [create] — that falsely assigns
-  /// ownership to the tree (`docs/STYLE.md` rule 2); adopt it with
+  /// ownership to the tree; adopt it with
   /// [Provider.value] instead.
   const Provider({
     required ProviderCreate<T> create,
@@ -517,7 +516,7 @@ final class ProviderScope extends SingleChildStatefulComponent {
 /// type and the requesting element when no provider of `T` is in scope — a
 /// missing dependency is a composition defect. `watch<T?>()` / `read<T?>()`
 /// return null for absence — nullable when asked, which is how a caller
-/// declares absence a designed posture (`docs/STYLE.md` rules 3-4).
+/// declares absence a designed posture.
 extension ProviderBuildContext on BuildContext {
   /// The build-time BINDING verb: the nearest [T], registering the dependency
   /// edge UNCONDITIONALLY — with the provider's element on a hit, or with the
