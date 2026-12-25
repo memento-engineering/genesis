@@ -137,7 +137,7 @@ const _compatibilityAllowlist = <String, Set<String>>{
   'packages/dialogue/lib/src/surface.dart': {'rootBranch'},
   'packages/consent/lib/src/router.dart': {'rootBranch'},
   'packages/lint/lib/src/build_context_type.dart': {'TreeContext', 'Branch'},
-  'packages/lint/lib/src/tree_context_type.dart': const {},
+  'packages/lint/lib/src/tree_context_type.dart': {},
   'packages/lint/lib/src/rules/no_stored_build_context.dart': {'TreeContext'},
   'packages/lint/lib/src/rules/use_build_context_synchronously.dart': {
     'TreeContext',
