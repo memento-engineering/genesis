@@ -8,6 +8,12 @@
 library;
 
 export 'package:genesis_foundation/genesis_foundation.dart';
+export 'package:state_notifier/state_notifier.dart'
+    show
+        ErrorListener,
+        RemoveListener,
+        StateNotifier,
+        StateNotifierListenerError;
 
 export 'src/build_context.dart' hide createBuildContext, createTreeContext;
 export 'src/build_owner.dart';
