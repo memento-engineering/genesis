@@ -7,6 +7,7 @@ import 'src/rules/no_cached_dependency.dart';
 import 'src/rules/no_effects_in_build.dart';
 import 'src/rules/no_future_callback_chains.dart';
 import 'src/rules/no_stored_build_context.dart';
+import 'src/rules/no_stored_read.dart';
 import 'src/rules/state_flag_threshold.dart';
 import 'src/rules/use_build_context_synchronously.dart';
 import 'src/rules/watch_not_read_in_build.dart';
@@ -29,6 +30,7 @@ class LintExtension extends Plugin {
       ..registerWarningRule(UseBuildContextSynchronouslyRule())
       ..registerWarningRule(NoEffectsInBuildRule())
       ..registerWarningRule(NoCachedDependencyRule())
+      ..registerWarningRule(NoStoredReadRule())
       ..registerWarningRule(WatchNotReadInBuildRule())
       ..registerWarningRule(DeriveDontConstructRule())
       ..registerWarningRule(StateFlagThresholdRule())

@@ -6,7 +6,7 @@ import 'package:genesis_lint/main.dart';
 import 'package:test/test.dart';
 
 void main() {
-  test('entrypoint registers exactly the nine warnings', () {
+  test('entrypoint registers exactly the ten warnings', () {
     final registry = _RecordingPluginRegistry();
 
     expect(plugin, isA<LintExtension>());
@@ -23,6 +23,7 @@ void main() {
         'use_tree_context_synchronously',
         'no_effects_in_build',
         'no_cached_dependency',
+        'no_stored_read',
         'watch_not_read_in_build',
         'derive_dont_construct',
         'state_flag_threshold',
@@ -39,7 +40,7 @@ void main() {
       plugin.register(registry);
 
       final warningSeverityRules = registry.warningRules.skip(2).toList();
-      expect(warningSeverityRules, hasLength(7));
+      expect(warningSeverityRules, hasLength(8));
       for (final rule in warningSeverityRules) {
         for (final code in rule.diagnosticCodes) {
           expect(
