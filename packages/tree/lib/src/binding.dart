@@ -120,11 +120,13 @@ class TreeBinding {
     }
     _checkNotRunning('attachRoot');
     final marksBefore = _marks.length;
+    var mounted = false;
     _building = true;
     try {
       _root = owner.mountRoot(
         _BindingScope(value: _BindingRef(this), child: root),
       );
+      mounted = true;
     } catch (_) {
       // Nothing stayed mounted, so what the mount marked is gone with it.
       if (_marks.length > marksBefore) {
@@ -134,6 +136,12 @@ class TreeBinding {
       rethrow;
     } finally {
       _building = false;
+      // No frame follows a mount that threw. The owner waits for a flush
+      // before it announces again, so one it announced to gets its frame.
+      if (!mounted && _ownerAnnounced) {
+        _ownerAnnounced = false;
+        scheduleFrame();
+      }
     }
     pump();
   }
@@ -206,14 +214,23 @@ class TreeBinding {
   /// it is over that the work is still owed.
   @internal
   void renderTreeNeedsFrame() {
-    if (!_inFrame && !_building) scheduleFrame();
+    if (!_inFrame && !_building && !_detaching) scheduleFrame();
   }
 
+  // True when the owner announced a mark that no build step has followed.
+  bool _ownerAnnounced = false;
+
   // The owner announces a mark. Inside a frame, and while the root mounts,
-  // nothing is asked for: the running build may take the mark, and the end
-  // of the frame sees what is still owed.
+  // no frame is asked for at once: the build step that follows may take the
+  // mark. The owner announces once and then waits for a flush, so an
+  // announcement that no build step followed is answered with a frame when
+  // the running one is over, or no later mark would ever be announced.
   void _ownerNeedsFlush() {
-    if (!_inFrame && !_building) scheduleFrame();
+    if (_inFrame || _building) {
+      _ownerAnnounced = true;
+      return;
+    }
+    scheduleFrame();
   }
 
   // --- Frames ---
@@ -286,6 +303,8 @@ class TreeBinding {
         keep(error, stackTrace);
       } finally {
         _building = false;
+        // The flush that just ran answers every announcement so far.
+        _ownerAnnounced = false;
       }
       // What arrived while the tree was building builds in the next frame.
       _runMarks(keep);
@@ -320,6 +339,7 @@ class TreeBinding {
     // Work the frame left: a build that a throw cut short, a mark made while
     // the frame ran, a paint asked for after its tree had painted.
     if (_frameRequested ||
+        _ownerAnnounced ||
         owner.needsFlush ||
         _renderOwners.any(
           (renderOwner) => renderOwner.needsFlush || renderOwner.needsPaint,

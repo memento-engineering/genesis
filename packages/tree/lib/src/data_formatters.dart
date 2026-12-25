@@ -84,10 +84,11 @@ final class JsonFormatter implements Formatter {
 ///
 /// Names and values are written as they are: markdown syntax in them is not
 /// escaped. Three things are changed, so that a datum never ends its own
-/// line or its own cell and is never hidden: a line break is written as
-/// `<br>`; in a table cell a backslash is written as `\\` and a pipe as
-/// `\|`; and a field name that starts with `[` is written with `\[`, since
-/// the list item would otherwise define a link and show nothing.
+/// line or its own cell and no field is taken for a link definition: a line
+/// break is written as `<br>`; in a table cell a backslash is written as
+/// `\\` and a pipe as `\|`; and a field name that starts with `[` is written
+/// with `\[`, since the list item would otherwise define a link and show
+/// nothing.
 final class MarkdownFormatter implements Formatter {
   /// Creates a markdown formatter.
   const MarkdownFormatter();
@@ -155,7 +156,11 @@ final class MarkdownFormatter implements Formatter {
   // and show nothing.
   String _item(String name) {
     final line = _line(name);
-    return line.startsWith('[') ? '\\$line' : line;
+    // White space before the bracket does not stop a reader.
+    return line.replaceFirstMapped(
+      RegExp(r'^([ \t]*)\['),
+      (match) => '${match[1]}\\[',
+    );
   }
 
   // A datum is one line.

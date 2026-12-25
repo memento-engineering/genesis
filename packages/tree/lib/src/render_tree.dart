@@ -86,6 +86,10 @@ abstract class RenderObject {
 
   /// Called in the render step when [children] has been replaced by a list
   /// that differs from the one before. The tree is marked for paint already.
+  ///
+  /// A renderer that paints object by object decides here what the change
+  /// costs: an object that lost a child may have to paint over what that
+  /// child showed.
   @protected
   void childrenChanged() {}
 }
@@ -163,6 +167,16 @@ abstract class RenderElement extends Element {
   /// object above it.
   @protected
   RenderOwner? createRenderOwner() => null;
+
+  /// The render object of the nearest render element above this element, of
+  /// any renderer, or null when there is none.
+  ///
+  /// For the root of a render tree it is the object the tree stands inside,
+  /// which a renderer reads to refuse a place: from [createRenderOwner] when
+  /// the root mounts, and from [activate] when a [GlobalKey] moves it.
+  @protected
+  RenderObject? enclosingRenderObject() =>
+      getInheritedValueOfExactType<_RenderParentLink>()?.element._renderObject;
 
   /// Wraps [child] so that every render element that mounts inside it
   /// attaches under this element's object. A render element with children
@@ -309,7 +323,9 @@ abstract class RenderElement extends Element {
     if (owner == null) return;
     object
       .._leftOwner = owner
-      .._changesWhenLeft = object._changes;
+      // With a paint owed, the owner may not have shown the object as it is
+      // now, and may forget it once it is gone: it is told on return.
+      .._changesWhenLeft = owner._needsPaint ? -1 : object._changes;
     owner._dirtyChildren.remove(this);
     // Parents leave the tree before their children. One that has left has
     // no list to bring up to date.
@@ -350,7 +366,7 @@ abstract class RenderElement extends Element {
     object._children = List.unmodifiable([
       for (final element in elements) element.renderObject,
     ]);
-    object._owner?.requestPaint(object);
+    object._owner?._treeChanged();
     object.childrenChanged();
   }
 }
@@ -389,9 +405,23 @@ class RenderOwner {
       (_allChildrenDirty || _dirtyChildren.isNotEmpty) &&
       (_rootElement?.active ?? false);
 
+  /// Whether the root element of this tree is in the element tree. False
+  /// before the root mounts, after it unmounts, and between a reconcile that
+  /// dropped it and its unmount.
+  @protected
+  bool get hasActiveRoot => _rootElement?.active ?? false;
+
   // Marks the children list of [element] as out of date.
   void _markChildren(RenderElement element) {
     _dirtyChildren.add(element);
+    // A tree that is being taken down owes no frame.
+    if (hasActiveRoot) _requestFrame?.call();
+  }
+
+  // The tree has another shape: a children list changed.
+  void _treeChanged() {
+    if (_needsPaint) return;
+    _needsPaint = true;
     _requestFrame?.call();
   }
 
@@ -400,11 +430,16 @@ class RenderOwner {
   /// is between a reconcile that dropped it and its unmount.
   bool get needsPaint => _needsPaint && (_rootElement?.active ?? false);
 
-  /// Says that [object], which is in this tree, shows something else now.
-  /// Called by [RenderObject.markNeedsPaint].
+  /// Says that [object], which is in this tree, has to be painted: it shows
+  /// something else now, or it joined the tree. Called by
+  /// [RenderObject.markNeedsPaint], and for an object that joins unless it
+  /// comes back unchanged to a tree that has shown it as it is.
   ///
   /// The base keeps one flag for the whole tree. A renderer that paints
-  /// object by object overrides it to remember which, and calls `super`.
+  /// object by object overrides it to remember which, and calls `super`. A
+  /// children list that changes is not reported here: the tree is marked for
+  /// paint, and the object whose list it is hears of it through
+  /// [RenderObject.childrenChanged].
   @mustCallSuper
   void requestPaint(RenderObject object) {
     if (_needsPaint) return;
@@ -503,8 +538,9 @@ class RenderOwner {
   void _attachRoot(RenderElement element, void Function() requestFrame) {
     _rootElement = element;
     _requestFrame = requestFrame;
-    // The frame that mounts the root paints it.
-    _needsPaint = true;
+    // The frame that mounts the root paints it, and the owner is told of
+    // the root as it is of every object that joins the tree.
+    requestPaint(element.renderObject);
   }
 
   void _detachRoot() {
