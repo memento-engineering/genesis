@@ -130,7 +130,7 @@ dialogue layer.
 | **Mirrored** | Action message fields `{name, surfaceId, sourceComponentId, timestamp, context}` (a2ui.org Message Reference); `context` is the payload; `sourceComponentId` is the hit-test back-reference. |
 | **Dropped** | The earlier `rootId` extension. There is no wire `rootId` override — root is `id == "root"`, period (pure v0.9). |
 | **Diverged** | **`version` is now parsed STRICTLY** (must be present and `== "v0.9"`), where earlier drafts parsed it leniently. The default that keeps pure-v0.9 parsing unchanged: a real v0.9 message always carries `version: "v0.9"`, so it still parses; only a missing/wrong version is now rejected loudly rather than ignored. |
-| **Diverged** | Component vocabulary is the consumer's genesis catalog (the test catalog here binds `node`/`field` → perception `Node`/`Field`), not the A2UI standard catalog (`Text`, `Column`, `Button`, …). |
+| **Diverged** | Component vocabulary is the consumer's genesis catalog (the test catalog here binds `node`/`field` → the `Node`/`Field` of `package:genesis_tree/data.dart`), not the A2UI standard catalog (`Text`, `Column`, `Button`, …). |
 | **Diverged** | The action transport **envelope nesting is unverified** against the spec: the parser accepts both `{"action": {…}}` and a bare action object. |
 | **Diverged** | The action message's `timestamp` and `context` are parsed as **optional** (lenient-in: `timestamp` may be absent, `context` defaults to `{}`), where a2ui_core marks both required on `A2uiClientAction`. Well-formed v0.9 actions still parse; this only tolerates a thinner client. |
 | **Unknown** | Exact JSON-Schema text of the official v0.9 catalog definitions (the google/A2UI raw schema path 404'd when checked); field names are as quoted by a2ui.org reference pages. |
@@ -155,13 +155,13 @@ dialogue layer.
 
 ## Test catalog
 
-`test/src/dialogue_fixture.catalog.json` binds wire types to **real**
-`genesis_perception` species — `node` → `Node` (container), `field` → `Field`
-(leaf) — and `dart run build_runner build` projects it into the committed
+`test/src/dialogue_fixture.catalog.json` binds wire types to the **real**
+data components of `package:genesis_tree/data.dart` — `node` → `Node`
+(container), `field` → `Field` (leaf) — and `dart run build_runner build` projects it into the committed
 `dialogue_fixture.g.{dart,json}` fixtures. `registry_in_sync_test.dart` is the
 standing guard: the committed artifacts must equal an in-memory regeneration
 (re-run the builder if it is red). Envelopes in the surface tests therefore
-deserialize into real perception `Node`/`Field` trees.
+deserialize into real `Node`/`Field` trees.
 
 ## Run
 

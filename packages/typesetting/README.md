@@ -130,10 +130,10 @@ cursor) belong to the embedder.
 
 The render tree comes from `package:genesis_tree/rendering.dart`. A region's
 children are the regions of the nearest render elements beneath its element, in
-element order. `Watch`, stateless and inherited components, and the `Node` of
-`genesis_perception`, can stand between them, as component widgets stand
-between `RenderObjectWidget`s. This includes a component deep in the tree that
-rebuilds and replaces its render child.
+element order. `Watch`, stateless, inherited and multi-child components can
+stand between them, as component widgets stand between `RenderObjectWidget`s.
+This includes a component deep in the tree that rebuilds and replaces its
+render child.
 
 A removed region is not laid out or painted again, and the cells it held are
 cleared. A render element moved by a `GlobalKey` keeps its element and its
@@ -187,8 +187,8 @@ an identical value repaints but writes 0 bytes.
 ## Domain composition
 
 The library knows no domain node types. The tests and the demo use
-`genesis_perception` (a dev dependency) and map its vocabulary to render
-components with a stateless adapter:
+the `Node` and `Field` of `package:genesis_tree/data.dart` and map them to
+render components with a stateless adapter:
 `Node('ticker', children: [Field('count', 3)])` becomes
 `Box(title: 'ticker', children: [Text('count: 3')])`, the way widgets compose
 `RenderObjectWidget`s.

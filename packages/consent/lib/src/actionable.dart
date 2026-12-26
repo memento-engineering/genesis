@@ -11,9 +11,8 @@
 ///   rejection leave the tree byte-for-byte untouched by
 ///   construction, not by domain discipline.
 /// - [applyAction] — enforce. Applies the (already validated) action through
-///   the state's setState-analogue (`perceived()` in perception), so the
-///   rebuild flows through the standard dirty/flush pipeline and exactly the
-///   target subtree invalidates.
+///   the state's `setState`, so the rebuild flows through the standard
+///   dirty/flush pipeline and exactly the target subtree invalidates.
 library;
 
 import 'outcome.dart';

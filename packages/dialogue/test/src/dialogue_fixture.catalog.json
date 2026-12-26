@@ -1,9 +1,9 @@
 {
-  "$comment": "Dialogue test-catalog (ADR-0003, A22). dart run build_runner build projects this into dialogue_fixture.g.dart (typed factory registry binding the genesis_perception Node/Field species) and dialogue_fixture.g.json (LLM tool schema). Edit THIS file, then re-run the builder; the generator-in-sync test guards the committed artifacts. Envelopes deserialize into REAL perception Node/Field trees through this registry.",
+  "$comment": "Dialogue test-catalog (ADR-0003, A22). dart run build_runner build projects this into dialogue_fixture.g.dart (typed factory registry binding the Node/Field data components of genesis_tree) and dialogue_fixture.g.json (LLM tool schema). Edit THIS file, then re-run the builder; the generator-in-sync test guards the committed artifacts. Envelopes deserialize into REAL Node/Field trees through this registry.",
   "catalog": {
     "name": "dialogue_fixture",
     "version": "0.1.0",
-    "description": "Dialogue wire-layer test catalog binding the genesis_perception Node (container) and Field (leaf) species, so A2UI v0.9 envelopes deserialize into real measurement trees."
+    "description": "Dialogue wire-layer test catalog binding the genesis_tree data components Node (container) and Field (leaf), so A2UI v0.9 envelopes deserialize into real data trees."
   },
   "types": {
     "node": {
@@ -18,7 +18,7 @@
       },
       "dart": {
         "class": "Node",
-        "import": "package:genesis_perception/genesis_perception.dart",
+        "import": "package:genesis_tree/data.dart",
         "positionalProps": ["name"],
         "namedProps": [],
         "childrenParam": "children"
@@ -41,7 +41,7 @@
       },
       "dart": {
         "class": "Field",
-        "import": "package:genesis_perception/genesis_perception.dart",
+        "import": "package:genesis_tree/data.dart",
         "positionalProps": ["name", "value"],
         "namedProps": []
       }

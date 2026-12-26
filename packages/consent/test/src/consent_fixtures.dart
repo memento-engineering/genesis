@@ -1,16 +1,17 @@
 // Test fixtures for the consent action router.
 //
-// Per A22, expression-row tests consume genesis_perception's real Node/Field
-// rather than inventing a vocabulary. The one thing perception does not ship
-// is a *stateful, actionable* component, so this file adds [Counter] — a
-// StatefulPerception whose [CounterState] implements genesis_consent's
+// Tests take the real Node/Field of genesis_tree's data renderer rather than
+// inventing a vocabulary. The one thing it does not ship is a *stateful,
+// actionable* component, so this file adds [Counter] — a StatefulComponent
+// whose [CounterState] implements genesis_consent's
 // [Actionable] seam (the spike-5 CounterButton, productionized against the
 // as-built packages). It is the target the enforce/reject hit-test acts on.
 //
 // consent_fixture.g.dart (generated) binds `counter` -> [Counter] here, and
-// `node`/`field` -> the perception species.
+// `node`/`field` -> the data components.
 import 'package:genesis_consent/genesis_consent.dart';
-import 'package:genesis_perception/genesis_perception.dart';
+import 'package:genesis_tree/data.dart';
+import 'package:genesis_tree/genesis_tree.dart';
 
 /// Build-invocation counts keyed by counter label — the proof that ENFORCE
 /// invalidates exactly the target subtree (ADR-0005 Decision 4). Reset per
@@ -20,9 +21,9 @@ final Map<String, int> consentFixtureBuildCounts = {};
 /// A stateful integer counter leaf bound to catalog type `counter`.
 ///
 /// A wire leaf (the catalog declares no children) that internally builds a
-/// perception `Field` reflecting its live count — so the rendered projection
+/// `Field` reflecting its live count — so the rendered projection
 /// shows the count and a re-render is observable.
-class Counter extends StatefulPerception {
+class Counter extends StatefulComponent {
   /// Creates a counter labelled [label], counting from [start].
   const Counter(this.label, {this.start = 0, super.key});
 
@@ -42,9 +43,9 @@ class Counter extends StatefulPerception {
 /// The actionable element — the spike-5 "seam on elements": it implements
 /// [Actionable] and forwards to its [CounterState], so consent reaches the
 /// action seam via `element is Actionable` and never touches `.state` (which is
-/// `@protected`). The element is a `StatefulPerceptionElement` subclass, so its
+/// `@protected`). The element is a `StatefulElement` subclass, so its
 /// own `state` access is legitimate.
-class CounterElement extends StatefulPerceptionElement implements Actionable {
+class CounterElement extends StatefulElement implements Actionable {
   /// Creates the actionable element for [component].
   CounterElement(Counter super.component);
 
@@ -61,7 +62,7 @@ class CounterElement extends StatefulPerceptionElement implements Actionable {
 
 /// Live state for a [Counter]: holds the count, re-renders it as a `Field`,
 /// and honors the `press` / `set` affordances through [Actionable].
-class CounterState extends PerceptionState<Counter> implements Actionable {
+class CounterState extends State<Counter> implements Actionable {
   int _count = 0;
 
   /// The current live count. Exposed so tests can read live state directly.
@@ -70,18 +71,18 @@ class CounterState extends PerceptionState<Counter> implements Actionable {
   @override
   void initState() {
     super.initState();
-    _count = perception.start;
+    _count = component.start;
   }
 
   @override
-  Component build(PerceptionContext context) {
+  Component build(BuildContext context) {
     consentFixtureBuildCounts.update(
-      perception.label,
+      component.label,
       (n) => n + 1,
       ifAbsent: () => 1,
     );
-    // Render the live count as a perception leaf (A22 vocabulary).
-    return Field(perception.label, '$_count');
+    // Render the live count as a data leaf.
+    return Field(component.label, '$_count');
   }
 
   // --- Actionable (ADR-0005 Decisions 2 gate 3 and 4) ---
@@ -115,10 +116,10 @@ class CounterState extends PerceptionState<Counter> implements Actionable {
     switch (name) {
       case 'press':
         final amount = (payload['amount'] as int?) ?? 1;
-        perceived(() => _count += amount);
+        setState(() => _count += amount);
       case 'set':
         final value = payload['value']! as int;
-        perceived(() => _count = value);
+        setState(() => _count = value);
       default:
         throw StateError('counter received undeclared action "$name"');
     }

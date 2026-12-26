@@ -1,11 +1,13 @@
 // A surface that is given a TreeBinding mounts its tree through it, so the
 // binding's frames reach the tree.
 import 'package:genesis_dialogue/genesis_dialogue.dart';
-import 'package:genesis_perception/genesis_perception.dart';
 import 'package:genesis_taxonomy/genesis_taxonomy.dart';
+import 'package:genesis_tree/data.dart';
+import 'package:genesis_tree/genesis_tree.dart';
 import 'package:test/test.dart';
 
 import 'src/dialogue_fixture.g.dart';
+import 'src/document_surface.dart';
 
 UpdateComponents _form(String name) => UpdateComponents(
   surfaceId: 'main',
@@ -80,8 +82,7 @@ void main() {
 
     expect(identical(surface.rootElement, root), isTrue);
     expect(identical(binding.rootElement, root), isTrue);
-    late Element field;
-    root.visitChildren((child) => field = child);
+    final field = elementById(root, 'f_name');
     expect((field.component as Field).value, 'Ada');
   });
 

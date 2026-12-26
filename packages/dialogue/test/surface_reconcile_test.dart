@@ -1,11 +1,13 @@
 import 'package:genesis_dialogue/genesis_dialogue.dart';
-import 'package:genesis_perception/genesis_perception.dart';
 import 'package:genesis_taxonomy/genesis_taxonomy.dart';
+import 'package:genesis_tree/data.dart';
+import 'package:genesis_tree/genesis_tree.dart';
 import 'package:test/test.dart';
 
 import 'src/dialogue_fixture.g.dart';
+import 'src/document_surface.dart';
 
-/// v1 surface: root node + 4 keyed children, mixing node/field, including a
+/// v1 surface: a document over a form node + 4 keyed children, mixing node/field, including a
 /// nested subtree (n_addr → f_street).
 Map<String, Object?> v1() => {
   'version': 'v0.9',
@@ -14,6 +16,11 @@ Map<String, Object?> v1() => {
     'components': [
       {
         'id': 'root',
+        'component': 'document',
+        'children': ['form'],
+      },
+      {
+        'id': 'form',
         'component': 'node',
         'name': 'form',
         'children': ['f_name', 'f_email', 'n_addr', 'f_age'],
@@ -52,6 +59,11 @@ Map<String, Object?> v2() => {
     'components': [
       {
         'id': 'root',
+        'component': 'document',
+        'children': ['form'],
+      },
+      {
+        'id': 'form',
         'component': 'node',
         'name': 'form',
         'children': ['f_name', 'n_addr', 'f_email', 'f_phone'],
@@ -84,10 +96,6 @@ Map<String, Object?> v2() => {
     ],
   },
 };
-
-/// Returns the direct child of [node] whose Component key equals [id].
-Element childById(NodeElement node, String id) =>
-    node.children.firstWhere((c) => c.key == ValueKey(id));
 
 /// Counts its disposals into [onDispose].
 class _Disposable extends StatefulComponent {
@@ -137,133 +145,109 @@ UpdateComponents _form(Map<String, Map<String, Object?>> children) =>
     });
 
 void main() {
-  group('mount: deserialize -> buildComponentTree -> mountRoot', () {
-    test('tree structure, props, and component-id == Component-key', () {
-      final surface = DialogueSurface(registry: componentRegistry);
-      final root = surface.mount(parseUpdateComponents(v1()));
+  test('mount: deserialize -> buildComponentTree -> mountRoot gives the '
+      'document of the message, and every component id is a Component key', () {
+    final surface = DocumentSurface();
+    final root = surface.mount(v1());
 
-      // root is a Node mounted by id "root".
-      expect(root, isA<NodeElement>());
-      expect(root.key, const ValueKey('root'));
-      expect((root.component as Node).name, 'form');
+    // Names, values, nesting and order.
+    expect(
+      surface.document.toString(),
+      '{"form":{"Name":"Nico","Email":"a@b.c",'
+      '"address":{"Street":"1 Main"},"Age":"40"}}',
+    );
 
-      final rootEl = root as NodeElement;
-      expect(rootEl.children.map((c) => c.key), const [
-        ValueKey('f_name'),
-        ValueKey('f_email'),
-        ValueKey('n_addr'),
-        ValueKey('f_age'),
-      ]);
-
-      // A leaf field: props landed.
-      final name = childById(rootEl, 'f_name') as FieldElement;
-      expect(name.field.name, 'Name');
-      expect(name.field.value, 'Nico');
-
-      // The nested subtree: n_addr -> f_street.
-      final addr = childById(rootEl, 'n_addr') as NodeElement;
-      expect(addr.children.single.key, const ValueKey('f_street'));
-      final street = addr.children.single as FieldElement;
-      expect(street.field.value, '1 Main');
-
-      // Every component id surfaced as the Component key.
-      expect(name.component.key, const ValueKey('f_name'));
-      expect(addr.component.key, const ValueKey('n_addr'));
-    });
+    expect(root.key, const ValueKey('root'));
+    expect(elementById(root, 'root'), same(root));
+    for (final (id, name) in [
+      ('form', 'form'),
+      ('f_name', 'Name'),
+      ('f_email', 'Email'),
+      ('n_addr', 'address'),
+      ('f_street', 'Street'),
+      ('f_age', 'Age'),
+    ]) {
+      final component = elementById(root, id).component;
+      expect(component.key, ValueKey(id));
+      expect(switch (component) {
+        Node(:final name) || Field(:final name) => name,
+        _ => null,
+      }, name);
+    }
   });
 
   group(
     'reconcile by key (the crux: identity preserved across re-emission)',
     () {
+      const kept = ['root', 'form', 'f_name', 'f_email', 'n_addr', 'f_street'];
+
       test(
         'kept ids = same Element; prop-change = same Element; remove unmounts; '
         'insert is fresh; deep identity in a moved subtree',
         () {
-          final surface = DialogueSurface(registry: componentRegistry);
-          final root =
-              surface.mount(parseUpdateComponents(v1())) as NodeElement;
+          final surface = DocumentSurface();
+          final root = surface.mount(v1());
+          final before = {for (final id in kept) id: elementById(root, id)};
+          final ageBefore = elementById(root, 'f_age');
 
-          // Capture v1 instances.
-          final nameBefore = childById(root, 'f_name');
-          final emailBefore = childById(root, 'f_email');
-          final addrBefore = childById(root, 'n_addr') as NodeElement;
-          final ageBefore = childById(root, 'f_age');
-          final streetBefore =
-              addrBefore.children.single; // deep, inside n_addr
+          surface.document.clear();
+          surface.apply(v2());
+          surface.binding.pump();
 
-          surface.apply(parseUpdateComponents(v2()));
+          // The changed value, the new order, the removed and the inserted id.
+          expect(
+            surface.document.toString(),
+            '{"form":{"Name":"Nicholas","address":{"Street":"1 Main"},'
+            '"Email":"a@b.c","Phone":"555"}}',
+          );
 
-          // Root survived (stable key "root", canUpdate held).
-          expect(identical(surface.rootElement, root), isTrue);
-          expect(root.mounted, isTrue);
+          // The root survived: stable key "root", canUpdate held.
+          expect(surface.surface.rootElement, same(root));
 
-          final nameAfter = childById(root, 'f_name');
-          final emailAfter = childById(root, 'f_email');
-          final addrAfter = childById(root, 'n_addr') as NodeElement;
-          final phoneAfter = childById(root, 'f_phone');
-
-          // New child order reflects the re-emission.
-          expect(root.children.map((c) => c.key), const [
-            ValueKey('f_name'),
-            ValueKey('n_addr'),
-            ValueKey('f_email'),
-            ValueKey('f_phone'),
-          ]);
-
-          // Prop-changed id: SAME instance, new component/props.
-          expect(identical(nameAfter, nameBefore), isTrue);
-          expect((nameAfter as FieldElement).field.value, 'Nicholas');
-
-          // Reordered ids: SAME instances at their new index.
-          expect(identical(emailAfter, emailBefore), isTrue);
-          expect(identical(addrAfter, addrBefore), isTrue);
-
-          // DEEP identity: f_street nested inside the moved n_addr subtree.
-          final streetAfter = addrAfter.children.single;
-          expect(identical(streetAfter, streetBefore), isTrue);
+          // Kept ids are the same instances: the one whose prop changed, the
+          // reordered ones, and f_street deep inside the moved n_addr.
+          for (final MapEntry(key: id, value: element) in before.entries) {
+            expect(elementById(root, id), same(element), reason: id);
+            expect(element.mounted, isTrue, reason: id);
+          }
 
           // Removed id: old instance unmounted.
           expect(ageBefore.mounted, isFalse);
 
-          // Inserted id: fresh, mounted, distinct from every v1 instance.
-          expect(phoneAfter.mounted, isTrue);
-          expect(identical(phoneAfter, ageBefore), isFalse);
+          // Inserted id: fresh and mounted.
+          final phone = elementById(root, 'f_phone');
+          expect(phone.mounted, isTrue);
+          expect(phone, isNot(same(ageBefore)));
         },
       );
+
+      // Freshly deserialized components are never identical() to the mounted
+      // ones, so the wire path does not benefit from the reconcile's skip.
+      test('re-applying a structurally-identical v2 still reconciles by key, '
+          'yet identity is still preserved', () {
+        final surface = DocumentSurface();
+        final root = surface.mount(v1());
+        surface.apply(v2());
+        final before = {
+          for (final id in [...kept, 'f_phone']) id: elementById(root, id),
+        };
+        final nameComponent = before['f_name']!.component;
+
+        surface.apply(v2());
+
+        // The component object IS a new instance: nothing was skipped...
+        expect(
+          elementById(root, 'f_name').component,
+          isNot(same(nameComponent)),
+        );
+        // ...and every element is the one it was.
+        for (final MapEntry(key: id, value: element) in before.entries) {
+          expect(elementById(root, id), same(element), reason: id);
+          expect(element.mounted, isTrue, reason: id);
+        }
+      });
     },
   );
-
-  group('A18 honest-limit (the wire path does not benefit from the skip)', () {
-    test('re-applying a structurally-identical v2 still reconciles by key, '
-        'yet identity is still preserved', () {
-      final surface = DialogueSurface(registry: componentRegistry);
-      final root = surface.mount(parseUpdateComponents(v1())) as NodeElement;
-      surface.apply(parseUpdateComponents(v2()));
-
-      final nameElement = childById(root, 'f_name');
-      final addrElement = childById(root, 'n_addr') as NodeElement;
-      final streetElement = addrElement.children.single;
-      final nameSeedBefore = nameElement.component;
-
-      // Re-apply a freshly-deserialized, byte-identical v2. Fresh seeds are
-      // never identical() to the mounted ones, so the A18 fast path does
-      // NOT fire — update() runs and swaps the component instance...
-      surface.apply(parseUpdateComponents(v2()));
-
-      // ...the component object IS a new instance (the skip did not short-circuit)
-      expect(
-        identical(childById(root, 'f_name').component, nameSeedBefore),
-        isFalse,
-      );
-
-      // ...yet keyed identity preservation still holds: same Element
-      // instances, including deep into the n_addr subtree.
-      expect(identical(childById(root, 'f_name'), nameElement), isTrue);
-      final addrAfter = childById(root, 'n_addr') as NodeElement;
-      expect(identical(addrAfter, addrElement), isTrue);
-      expect(identical(addrAfter.children.single, streetElement), isTrue);
-    });
-  });
 
   test('an apply that throws part way has disposed what it removed', () {
     var disposed = 0;

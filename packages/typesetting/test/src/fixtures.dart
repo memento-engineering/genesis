@@ -1,23 +1,22 @@
 // Shared test fixtures: domain composition over the render vocabulary.
 //
 // Typesetting's LIB knows no domain node types — the domain here is the REAL
-// one: genesis_perception's `Node`/`Field` vocabulary (register A22; dev
-// dependency), mapped into render seeds by a Stateless adapter the way
-// widgets compose RenderObjectWidgets (register A23). Typesetting a live
-// perception tree is ADR-0004's sleeper win, so the fixture doubles as that
-// proof.
+// one: the `Node`/`Field` data components of genesis_tree, read as values and
+// mapped into render components by a Stateless adapter the way widgets compose
+// RenderObjectWidgets (register A23).
 import 'dart:async';
 
-import 'package:genesis_perception/genesis_perception.dart';
+import 'package:genesis_tree/data.dart';
+import 'package:genesis_tree/genesis_tree.dart';
 import 'package:genesis_typesetting/genesis_typesetting.dart';
 
-/// The A22+A23 adapter: maps a perception [Node] (with [Field] leaves) into
+/// The adapter: maps a data [Node] (with [Field] leaves) into
 /// a [Box] of `name: value` [Text] lines — domain vocabulary composing
-/// render seeds, exactly as widgets compose RenderObjectWidgets.
+/// render components, exactly as widgets compose RenderObjectWidgets.
 class NodeBox extends StatelessComponent {
   const NodeBox(this.node, {this.accent = -1, super.key});
 
-  /// The perception subtree to typeset.
+  /// The data to typeset. It is read, never mounted.
   final Node node;
 
   /// 256-color accent for the box border, or -1 for terminal default.
@@ -33,6 +32,12 @@ class NodeBox extends StatelessComponent {
           Text('${child.name}: ${child.value}', key: child.key),
     ],
   );
+}
+
+/// A container that shows nothing of its own: it is no render element, so what
+/// its [children] show attaches to the region above it.
+class Group extends MultiChildComponent {
+  const Group({super.children, super.key});
 }
 
 /// Static subtree that counts its builds — instrumentation for the
@@ -59,7 +64,7 @@ class CountingStaticBox extends StatelessComponent {
 
 /// The fixture scene: a [Stage] with three boxes — two live (Watch-driven
 /// off StreamControllers the caller controls) and one completely static.
-/// genesis_perception vocabulary over the typesetting render vocabulary.
+/// The data vocabulary over the typesetting render vocabulary.
 ///
 /// Box order: 0 = ticker (Watch&lt;int&gt;, 4 rows), 1 = static (4 rows),
 /// 2 = feed (Watch&lt;String&gt;, 3 rows).

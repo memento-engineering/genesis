@@ -89,8 +89,6 @@ Exhaustive `switch` expressions remain the house style.
 genesis_foundation   Diagnosticable · DiagnosticsProperty · TreeSnapshot · markers
         ▲
 genesis_tree         Component / Element — the keyed-reconcile spine
-        ▲
-genesis_perception   measurement domain on the spine
 ```
 
 Part of [genesis](https://github.com/memento-engineering/genesis).

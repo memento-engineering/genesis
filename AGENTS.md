@@ -6,22 +6,20 @@ this repo.
 ## Repo position
 
 **genesis is the shared substrate** — the Seed/Branch/keyed-reconcile engine
-extracted from Flutter (package `tree`) plus the measurement domain built on
-it (package `perception`). It owns the engine; its consumers own their
-domains:
+extracted from Flutter, with the data renderer that ships beside it (package
+`tree`), and the layers built on it. It owns the engine; its consumers own
+their domains:
 
-- `com.nicospencer/lenny` — the testing harness, via `perception`
+- `com.nicospencer/lenny` — the testing harness, via the data renderer of `tree`
 - `engineering.memento/the_grid` — the platform SDK
 
 Consumers wire in via sibling-checkout path dependencies during development,
 switching to git refs/tags at stabilization (ADR-0001 Decision 8). Design
-lineage: lenny ADR 0001 (declarative perception framework), which migrates
-here with the code.
+lineage: lenny ADR 0001 (declarative perception framework).
 
 | Package (dir · pub name) | Contents |
 |---|---|
 | `packages/tree` · `genesis_tree` | the engine: `Seed` → `Branch`, `TreeContext` (separate handle), `TreeOwner`, keyed reconcile; plus the frame (`TreeBinding`), the render-tree base (`rendering.dart`) and the data renderer (`data.dart`) |
-| `packages/perception` · `genesis_perception` | the measurement domain, rebuilt on the tree spine by subclassing |
 | `packages/taxonomy` · `genesis_taxonomy` | schema-first node catalog → a Dart factory registry **and** an LLM tool schema (codegen, one source of truth) |
 | `packages/typesetting` · `genesis_typesetting` | a bare-VM cell/ANSI render backend — render-bearing tree vocabulary for a terminal A2UI renderer |
 | `packages/dialogue` · `genesis_dialogue` | the A2UI v0.9 wire: the `updateComponents` codec, a receive-side surface that reconciles re-emissions by key, `action`-message parsing |
@@ -34,7 +32,7 @@ natural language.
 
 Naming scheme (register A16): pubspec names carry a `genesis_` prefix so we
 never squat generic pub names; directories stay short; **no `Genesis*` type
-prefixes** — `Seed`/`Branch`/`Perception` stay unprefixed. Package names are
+prefixes** — `Seed`/`Branch` stay unprefixed. Package names are
 human faculties/crafts/achievements, never agent-nouns (`typesetting`, not
 `etcher`).
 
@@ -118,11 +116,9 @@ publishing under the `memento.engineering` verified publisher, then tag
   docs, or names — the seam word is **extension** (e.g. `CatalogExtension`).
   "Plugin" is reserved for third-party artifacts named that way by their own
   ecosystems (e.g. Flutter platform-channel plugins).
-- **Fixtures (register A22):** do not invent fixture node vocabularies —
-  expression-row tests/demos dev-depend on `genesis_perception` and use
-  `Node`/`Field`, or take them from `package:genesis_tree/data.dart`. A11 is
-  one-directional: perception never imports the expression row; the reverse
-  is fine in test code.
+- **Fixtures (register A22):** do not invent a data vocabulary for fixtures —
+  tests and demos take `Node`, `Field` and `Sequence` from
+  `package:genesis_tree/data.dart`.
 - **Branch purity (ADR-0001 D3, register A31):** `Branch` stays identity +
   keyed reconcile + dirtiness + one abstract rebuild hook. Never add
   render/gesture/`addPostFrameCallback`/timer/listener machinery to `Branch` —
@@ -166,8 +162,8 @@ publishing under the `memento.engineering` verified publisher, then tag
   the six foundational ones — foundations, schema-first codegen, A2UI wire
   format, render backends, projection/action substrate, pull-free build. Read
   the foundations entry before changing anything structural.
-- `packages/` — the published packages (`foundation`, `tree`, `perception`,
-  `taxonomy`, `typesetting`, `dialogue`, `consent`, `tmux`, `lint`); `apps/`
+- `packages/` — the published packages (`foundation`, `tree`, `taxonomy`,
+  `typesetting`, `dialogue`, `consent`, `tmux`, `lint`); `apps/`
   holds the `console` driver app (`genesis_console`, `publish_to: none`).
 - `docs/evidence/` — durable evidence artifacts (spike results, conformance
   ledgers) backing register entries and ADRs.

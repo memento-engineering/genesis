@@ -53,7 +53,7 @@ walked fresh on every `route` call (no cached element refs):
    is `badPayload`.
 
 A valid intent is **enforced** through the target's `Actionable.applyAction` (the
-`perceived()`/setState path), so the rebuild flows through the standard
+`setState` path), so the rebuild flows through the standard
 dirty/flush pipeline and **exactly the target subtree** invalidates. Every
 rejection is **side-effect-free**: the tree is left byte-for-byte
 untouched (config props AND live state), and the structured `Rejected.message`
@@ -68,7 +68,7 @@ seam sits on the element — a component's `State` is `@protected` and out of th
 router's reach. The element forwards to its state, which holds the logic:
 
 ```dart
-class Counter extends StatefulPerception {
+class Counter extends StatefulComponent {
   const Counter({super.key});
 
   @override
@@ -78,7 +78,7 @@ class Counter extends StatefulPerception {
 }
 
 // The element is the seam: it implements Actionable and forwards to its state.
-class CounterElement extends StatefulPerceptionElement implements Actionable {
+class CounterElement extends StatefulElement implements Actionable {
   CounterElement(Counter super.component);
   CounterState get _state => state as CounterState;
 
@@ -90,7 +90,7 @@ class CounterElement extends StatefulPerceptionElement implements Actionable {
       _state.applyAction(name, payload);
 }
 
-class CounterState extends PerceptionState<Counter> {
+class CounterState extends State<Counter> {
   int _count = 0;
 
   // gate 3 — pure: throw ActionPayloadException on a bad payload, mutate nothing.
@@ -100,17 +100,17 @@ class CounterState extends PerceptionState<Counter> {
     }
   }
 
-  // Enforce via the setState-analogue, never by patching the tree directly.
+  // Enforce via setState, never by patching the tree directly.
   ActionChange applyAction(String name, Map<String, Object?> payload) {
     final from = _count;
-    perceived(() => _count = payload['value']! as int);
+    setState(() => _count = payload['value']! as int);
     return ActionChange(from: from, to: _count);
   }
 }
 ```
 
 `validateAction` is kept pure so a `badPayload` rejection is side-effect-free by
-construction. `applyAction` mutates through the state's setState-analogue, never
+construction. `applyAction` mutates through the state's `setState`, never
 by patching the tree directly — that is what makes "exactly the target subtree
 rebuilds" provable.
 
@@ -145,5 +145,5 @@ merge semantics) is a separate, explicitly-funded requirement.
   component's element implements (`element is Actionable`), so the tree core
   carries no action vocabulary. A sanctioned action-dispatch hook in the tree core
   is a possible future refinement (deferred).
-- Tests consume `genesis_perception`'s `Node`/`Field` plus a stateful `Counter`
-  fixture — no reinvented vocabulary.
+- Tests take `Node`/`Field` from `package:genesis_tree/data.dart`, plus a stateful
+  `Counter` fixture — no reinvented vocabulary.

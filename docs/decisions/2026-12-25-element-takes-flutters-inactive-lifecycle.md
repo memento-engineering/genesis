@@ -10,7 +10,6 @@ register:
   slug: "element-takes-flutters-inactive-lifecycle"
   surfaces:
     - "packages/tree/**"
-    - "packages/perception/lib/**"
     - "packages/typesetting/lib/**"
     - "packages/dialogue/lib/**"
   obsoletes: []

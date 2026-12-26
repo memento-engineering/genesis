@@ -8,7 +8,9 @@
 > record of the earlier position. What replaces it: the design
 > `docs/design/render-tree-and-global-keys.md` on the branch
 > `design/genesis-l71`, and `packages/tree/README.md`, section "Frames and the
-> render tree".
+> render tree". Since 2026-12-26 `genesis_perception` is retired too:
+> its worked example below, and every path under `packages/perception`, are a
+> record of what was.
 
 **Author:** AI (drafted from the tree, unattended) — an explanatory doc, not a decision
 **Date:** 2026-07-20

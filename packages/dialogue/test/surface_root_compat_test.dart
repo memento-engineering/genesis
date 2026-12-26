@@ -3,8 +3,9 @@
 //   dart test test/surface_root_compat_test.dart   (assertions ON)
 //   dart run  test/surface_root_compat_test.dart   (assertions OFF)
 import 'package:genesis_dialogue/genesis_dialogue.dart';
-import 'package:genesis_perception/genesis_perception.dart';
 import 'package:genesis_taxonomy/genesis_taxonomy.dart';
+import 'package:genesis_tree/data.dart';
+import 'package:genesis_tree/genesis_tree.dart';
 import 'package:test/test.dart';
 
 import 'src/dialogue_fixture.g.dart';

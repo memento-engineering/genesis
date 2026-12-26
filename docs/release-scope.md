@@ -2,7 +2,7 @@
 
 **Date:** 2026-06-14 · Honest ledger of the 1.0 boundary, so the deferred
 surface is visible rather than hidden. The `taxonomy → dialogue → consent` arc
-plus the `tree`/`perception`/`typesetting` substrate is built and tested; this
+plus the `tree`/`typesetting` substrate is built and tested; this
 records what ships and what is explicitly *not yet*.
 
 ## In scope (built, tested, shipping)
@@ -10,7 +10,7 @@ records what ships and what is explicitly *not yet*.
 | Area | Surface |
 |---|---|
 | Engine (`tree`) | `Component`/`Element`/`BuildContext`/`BuildOwner`, keyed reconcile, the A18 identical-skip fast path, the composition layer (`Stateless`/`Stateful`/`State`, `InheritedComponent`, `Watch`, `HookComponent`) — composition layer **EXPERIMENTAL** (may change pre-1.0) |
-| Measurement (`perception`) | `Perception`/`PerceptionContext`/`PerceptionOwner`, `Node`/`Field`, the harvest pipeline |
+| Data renderer (`tree`, `data.dart`) | `Node`/`Field`/`Sequence`, `Document` and `DataPainter`, the JSON, markdown and XML painters — **EXPERIMENTAL** (may change pre-1.0) |
 | Codegen (`taxonomy`) | catalog → factory registry + LLM tool schema (one source of truth), the extension seam, structured errors, build_runner integration |
 | Wire (`dialogue`) | A2UI v0.9 `updateComponents` codec, the receive-side `DialogueSurface` (reconcile re-emissions by key), `action`-message parsing |
 | Render (`typesetting`) | bare-VM cell/ANSI render-element backend (`Stage`/`Box`/`Text`), double-buffered diff emission |
@@ -29,7 +29,7 @@ records what ships and what is explicitly *not yet*.
 | **`tree` first-class action-dispatch hook** | `consent` dispatches via the element `Actionable` seam (actions live on the element, not in `tree`; A30 made `StatefulElement.state` `@protected`, so the earlier `state`-reach wart is resolved). A sanctioned element-level dispatch convenience remains a possible successor (A28 flag 1 / A29 — `HookComponent`'s `useAction` could subsume it) |
 | **`tree` optimization** | inherited-lookup cache (O(depth)→O(1)) + lazy `_dependencies`; measure-gated, not a release blocker |
 | **`taxonomy` generated affordance map** | `consent` reads affordances from a runtime `Catalog.parse(...)` lookup; a generated `componentActions` projection is an optional optimization (A28 flag 3) |
-| **`HookComponent` extras** | `useReducer`, a synchronous `useLayoutEffect`, a `PerceptionHookComponent` domain face — deferred until a real second consumer (A29) |
+| **`HookComponent` extras** | `useReducer`, a synchronous `useLayoutEffect` — deferred until a real second consumer (A29) |
 
 ## Known interop posture (A26)
 

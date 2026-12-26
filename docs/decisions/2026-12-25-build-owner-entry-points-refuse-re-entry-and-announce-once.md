@@ -11,7 +11,6 @@ register:
   surfaces:
     - "packages/tree/lib/src/build_owner.dart"
     - "packages/tree/lib/src/element.dart"
-    - "packages/perception/lib/src/perception_owner.dart"
   obsoletes: []
   updates:
     - "adr-0001-foundations"

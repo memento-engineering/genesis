@@ -344,11 +344,16 @@ void main() {
         ),
       );
 
+      final before = (paints.roots.last as RenderNode).children.toList();
+
       names = ['b', 'a'];
       signal.rebuild();
       binding.pump();
 
       expect(paints.last, 'n{b=0,a=0}');
+      final after = (paints.roots.last as RenderNode).children;
+      expect(after[0], same(before[1]));
+      expect(after[1], same(before[0]));
     });
   });
 
@@ -465,6 +470,37 @@ void main() {
       expect(paints.roots.last, same(first));
       expect(first.value, isNull);
       expect(paints.count, 4);
+    });
+
+    test('is updated on the same object when the node above it is given '
+        'another value for a keyed field', () {
+      final paints = Paints();
+      final signal = Signal();
+      var value = 1;
+      final binding = mount(
+        Document(
+          painter: paints.painter,
+          child: Host(
+            signal,
+            () => Node(
+              'reading',
+              children: [Field('a', value, key: const ValueKey('ka'))],
+            ),
+          ),
+        ),
+      );
+      RenderField field() =>
+          (paints.roots.last as RenderNode).children.single as RenderField;
+      final before = field();
+      expect(before.value, 1);
+
+      value = 99;
+      signal.rebuild();
+      binding.pump();
+
+      expect(paints.count, 2);
+      expect(field(), same(before));
+      expect(before.value, 99);
     });
   });
 
@@ -668,6 +704,79 @@ void main() {
       expect(side(1).children.single, same(object));
       expect(object.parent, same(side(1)));
     });
+
+    // The two parents reconcile in tree order, so a move to the right drops the
+    // old place first and a move to the left builds the new place first.
+    for (final (from, to, order) in [
+      ('left', 'right', 'old place dropped first'),
+      ('right', 'left', 'new place built first'),
+    ]) {
+      test('keeps every object beneath it, moved $from to $to ($order)', () {
+        final paints = Paints();
+        final signal = Signal();
+        final key = GlobalKey();
+        var under = from;
+        var reading = 1;
+        final binding = mount(
+          Document(
+            painter: paints.painter,
+            child: Host(signal, () {
+              final moved = Node(
+                'moved',
+                key: key,
+                children: [
+                  Node('inner', children: [Field('reading', reading)]),
+                ],
+              );
+              return Node(
+                'root',
+                children: [
+                  for (final side in ['left', 'right'])
+                    Node(side, children: [if (under == side) moved]),
+                ],
+              );
+            }),
+          ),
+        );
+        RenderNode parent(String name) => (paints.roots.last as RenderNode)
+            .children
+            .cast<RenderNode>()
+            .singleWhere((node) => node.name == name);
+        List<RenderData> subtree(RenderData datum) => [
+          datum,
+          for (final child in datum.children.cast<RenderData>())
+            ...subtree(child),
+        ];
+        final before = subtree(parent(from).children.single);
+        expect(before.map((datum) => datum.name), [
+          'moved',
+          'inner',
+          'reading',
+        ]);
+
+        under = to;
+        reading = 2;
+        signal.rebuild();
+        binding.pump();
+        binding.pump();
+
+        expect(paints.count, 2);
+        final after = subtree(parent(to).children.single);
+        expect(after, hasLength(before.length));
+        for (var i = 0; i < before.length; i++) {
+          expect(after[i], same(before[i]));
+        }
+        expect(after.first.parent, same(parent(to)));
+        expect(parent(from).children, isEmpty);
+        const shown = 'moved{inner{reading=2}}';
+        expect(
+          paints.last,
+          to == 'right'
+              ? 'root{left{},right{$shown}}'
+              : 'root{left{$shown},right{}}',
+        );
+      });
+    }
 
     test('keeps its object when it moves to another document', () {
       final first = Paints();
