@@ -19,6 +19,7 @@ register:
   obsoleted-by: null
   updated-by:
     - a-document-tells-its-painter-what-changed
+    - json-data-shows-what-json-encode-takes-as-node-sequence-and-field
   bead: "genesis-5vo"
   legacy-id: null
 ---

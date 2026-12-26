@@ -181,6 +181,7 @@ that write it or say what changed in it.
 | `Node(name, children: [...])` | a named group |
 | `Field(name, value)` | a named scalar: null, a bool, a number, a string or an enum |
 | `Sequence(name, children: [...])` | a named, ordered list |
+| `JsonData(name, value)` | a decoded JSON value, an enum, or an object with a `toJson` method that takes no argument, as the three above: a map as a `Node`, a list as a `Sequence`, a scalar as a `Field`, and an object or an enum with a `toJson` by what that returns |
 | `Document(painter: ..., child: ...)` | the root of one data tree, which the painter paints |
 
 ```dart

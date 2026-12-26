@@ -26,6 +26,7 @@ const _renderFiles = {
   'data_renderer.dart',
   'data_painters.dart',
   'change_painter.dart',
+  'json_data.dart',
 };
 
 bool _isRender(String directive) =>
@@ -110,6 +111,25 @@ void main() {
     expect(exports, contains('src/iterable_changes.dart'));
     expect(exports, isNot(contains('src/json_pointer.dart')));
     expect(exports, isNot(contains('src/written_alike.dart')));
+  });
+
+  test('only data.dart exports json_data.dart', () {
+    final exporters = [
+      for (final file in Directory('lib').listSync(recursive: true))
+        if (file is File && file.path.endsWith('.dart'))
+          if (_directives(
+            file.path,
+            keyword: 'export',
+          ).any((path) => path.endsWith('json_data.dart')))
+            file.uri.pathSegments.last,
+    ];
+    expect(exporters, ['data.dart']);
+  });
+
+  test('the README and the comment of data.dart name JsonData', () {
+    expect(_source('README.md'), contains('| `JsonData(name, value)` |'));
+    final comment = _source('lib/data.dart').split('\nlibrary;').first;
+    expect(comment, contains('[JsonData]'));
   });
 
   test('no library file declares a Report or a Formatter', () {

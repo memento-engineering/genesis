@@ -2,10 +2,11 @@
 /// lists, and painters that write it as JSON, markdown or XML or say what
 /// changed in it.
 ///
-/// [Node], [Field] and [Sequence] are the vocabulary. A [Document] is the
-/// root of one data tree, and has a [DataPainter] paint it in each frame in
-/// which it changed. [JsonPainter], [MarkdownPainter] and [XmlPainter] each
-/// write the whole document on a sink:
+/// [Node], [Field] and [Sequence] are the vocabulary, and [JsonData] builds
+/// them for a decoded JSON value or an object with a `toJson`. A [Document]
+/// is the root of one data tree, and has a [DataPainter] paint it in each
+/// frame in which it changed. [JsonPainter], [MarkdownPainter] and
+/// [XmlPainter] each write the whole document on a sink:
 ///
 /// ```dart
 /// binding.attachRoot(
@@ -33,8 +34,10 @@ library;
 import 'src/change_painter.dart';
 import 'src/data_painters.dart';
 import 'src/data_renderer.dart';
+import 'src/json_data.dart';
 
 export 'src/change_painter.dart';
 export 'src/data_painters.dart';
 export 'src/data_renderer.dart' hide DocumentOwner;
 export 'src/iterable_changes.dart';
+export 'src/json_data.dart';
