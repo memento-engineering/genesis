@@ -6,6 +6,8 @@ import 'package:genesis_tree/genesis_tree.dart';
 import 'package:genesis_tree/rendering.dart';
 import 'package:test/test.dart';
 
+import 'src/painting_render_owner.dart';
+
 enum Mode { idle, busy }
 
 class Handle {
@@ -729,10 +731,7 @@ class Items extends MultiChildComponent {
 }
 
 class LayoutOwner extends RenderOwner {
-  LayoutOwner._(this.log) : super(onPaint: ((_) => log.add('paint')));
-  factory LayoutOwner() => LayoutOwner._([]);
-
-  final List<String> log;
+  final List<String> log = [];
   final List<String> asked = [];
 
   @override
@@ -746,6 +745,9 @@ class LayoutOwner extends RenderOwner {
     super.flush(rebuilt);
     log.add('layout ${root!.children.length}');
   }
+
+  @override
+  void performPaint(RenderObject root) => log.add('paint');
 }
 
 class ScreenObject extends RenderObject {}
@@ -774,7 +776,7 @@ class ScreenElement extends RenderElement {
 
   @override
   RenderOwner createRenderOwner() =>
-      _screen.owner ?? RenderOwner(onPaint: _screen.onPaint!);
+      _screen.owner ?? PaintingRenderOwner(_screen.onPaint!);
 
   @override
   void mount(Element? parent, Object? slot) {

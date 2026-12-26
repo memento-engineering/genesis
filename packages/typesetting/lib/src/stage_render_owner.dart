@@ -44,11 +44,7 @@ class StageRenderOwner extends RenderOwner {
     void Function(FrameRecord frame)? onFrame,
   }) : grid = CellGrid(width, height),
        _sink = sink,
-       _onFrame = onFrame,
-       super(onPaint: _paintRoot);
-
-  static void _paintRoot(RenderObject root) =>
-      (root.owner! as StageRenderOwner)._paintFrame(root as RenderRegion);
+       _onFrame = onFrame;
 
   final Sink<List<int>> _sink;
   final void Function(FrameRecord frame)? _onFrame;
@@ -196,7 +192,9 @@ class StageRenderOwner extends RenderOwner {
     _renderFailed = false;
   }
 
-  void _paintFrame(RenderRegion root) {
+  @override
+  @protected
+  void performPaint(RenderObject root) {
     _takesFrame = false;
     final first = !_painted;
     _painted = true;

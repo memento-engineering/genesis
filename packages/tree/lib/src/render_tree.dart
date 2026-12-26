@@ -393,21 +393,19 @@ abstract class RenderElement extends Element {
   bool _hookOwed = false;
 }
 
-/// Holds one render tree: what in it is out of date, and its painter.
+/// Holds one render tree and what in it is out of date, and paints it.
 ///
 /// The root of a render tree creates its owner and registers it with the
 /// [TreeBinding], which calls [flush] in the render step of every frame and
 /// [paint] in the paint step of a frame in which the tree changed.
 ///
-/// A renderer with passes of its own, such as layout, subclasses it and
-/// overrides [flush] to run them after `super.flush`.
-class RenderOwner {
-  /// Creates an owner whose [paint] calls [onPaint] with the root of the
-  /// tree.
-  RenderOwner({required void Function(RenderObject root) onPaint})
-    : _onPaint = onPaint;
-
-  final void Function(RenderObject root) _onPaint;
+/// A renderer subclasses it and paints in [performPaint]. One with passes of
+/// its own, such as layout, also overrides [flush] to run them after
+/// `super.flush`.
+abstract class RenderOwner {
+  /// Creates an owner that holds no tree until the root element that created
+  /// it mounts.
+  RenderOwner();
 
   RenderElement? _rootElement;
   void Function()? _requestFrame;
@@ -568,8 +566,8 @@ class RenderOwner {
     }
   }
 
-  /// The paint step: clears the paint that was asked for and calls the
-  /// painter with the root.
+  /// The paint step: clears the paint that was asked for and calls
+  /// [performPaint] with the root. Without a root it paints nothing.
   ///
   /// The binding calls it only when [needsPaint] is true. A renderer that
   /// overrides [needsPaint] to report work of its own gets its paint step
@@ -578,8 +576,16 @@ class RenderOwner {
     final root = this.root;
     _needsPaint = false;
     if (root == null) return;
-    _onPaint(root);
+    performPaint(root);
   }
+
+  /// Paints the tree beneath [root]. Called by [paint].
+  ///
+  /// The paint that was asked for is already cleared when it runs, so a paint
+  /// asked for from inside it is owed to the next frame. An error it throws
+  /// leaves the frame, and the base does not ask for that paint again.
+  @protected
+  void performPaint(RenderObject root);
 
   void _attachRoot(RenderElement element, void Function() requestFrame) {
     _rootElement = element;

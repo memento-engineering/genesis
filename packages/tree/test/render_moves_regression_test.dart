@@ -7,6 +7,8 @@ import 'package:genesis_tree/genesis_tree.dart';
 import 'package:genesis_tree/rendering.dart';
 import 'package:test/test.dart';
 
+import 'src/painting_render_owner.dart';
+
 /// Thrown on purpose by a component of this file.
 class Planned implements Exception {
   Planned(this.what);
@@ -242,13 +244,11 @@ class Root extends BoxElement {
   @override
   RenderOwner createRenderOwner() {
     final log = this.log;
-    return renderOwner = log.owner = RenderOwner(
-      onPaint: (root) {
-        final shown = (root as Shape).describe();
-        paints.add(shown);
-        log.paints.add(shown);
-      },
-    );
+    return renderOwner = log.owner = PaintingRenderOwner((root) {
+      final shown = (root as Shape).describe();
+      paints.add(shown);
+      log.paints.add(shown);
+    });
   }
 }
 

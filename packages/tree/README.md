@@ -161,13 +161,15 @@ The base every renderer builds its own vocabulary on:
 | `RenderObject` | a node of a render tree: parent, children, owner, `markNeedsPaint()` | `RenderObject` |
 | `RenderComponent` | configures one: `createRenderObject`, `updateRenderObject` | `RenderObjectWidget` |
 | `RenderElement` | creates it at mount and attaches it under the nearest render object above | `RenderObjectElement` |
-| `RenderOwner` | holds one render tree, what in it is out of date, and its painter | `PipelineOwner` |
+| `RenderOwner` | holds one render tree and what in it is out of date; a renderer subclasses it and paints in `performPaint` | `PipelineOwner` |
 
 A render object's children are the render objects of the nearest render
 elements beneath its own, in element order, however many other components
 lie between. A `GlobalKey` move takes the render object along. A renderer's
-root is a `RenderElement` that creates a `RenderOwner`; several roots can
-stand in one tree, each with a render tree of its own.
+root is a `RenderElement` that creates the renderer's own subclass of
+`RenderOwner`, whose `performPaint(root)` paints the tree in each frame in
+which it changed. Several roots can stand in one tree, each with a render tree
+of its own.
 
 ### `package:genesis_tree/data.dart`
 

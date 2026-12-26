@@ -267,6 +267,17 @@ final class _RenderReport extends RenderObject {
   bool acceptsChild(RenderObject child) => child is RenderData;
 }
 
+/// Paints a report through its element, whose component may be replaced by one
+/// with another `onPaint`.
+final class _ReportRenderOwner extends RenderOwner {
+  _ReportRenderOwner(this._element);
+
+  final _ReportElement _element;
+
+  @override
+  void performPaint(RenderObject root) => _element._paint(root);
+}
+
 final class _ReportElement extends RenderElement {
   _ReportElement(Report super.component);
 
@@ -275,7 +286,7 @@ final class _ReportElement extends RenderElement {
   Report get _report => component as Report;
 
   @override
-  RenderOwner createRenderOwner() => RenderOwner(onPaint: _paint);
+  RenderOwner createRenderOwner() => _ReportRenderOwner(this);
 
   void _paint(RenderObject root) {
     final top = root.children;

@@ -111,7 +111,7 @@ class _ScreenElement extends RenderElement {
 }
 
 class _LoggingRenderOwner extends RenderOwner {
-  _LoggingRenderOwner(this.log) : super(onPaint: (_) => log.onPaint?.call());
+  _LoggingRenderOwner(this.log);
 
   final ScreenLog log;
 
@@ -129,6 +129,9 @@ class _LoggingRenderOwner extends RenderOwner {
     log.events.add('paint${log.name}');
     super.paint();
   }
+
+  @override
+  void performPaint(RenderObject root) => log.onPaint?.call();
 }
 
 class Counter extends StateNotifier<int> {

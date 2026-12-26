@@ -3,6 +3,8 @@ import 'package:genesis_tree/genesis_tree.dart';
 import 'package:genesis_tree/rendering.dart';
 import 'package:test/test.dart';
 
+import 'src/painting_render_owner.dart';
+
 /// Shows [initial] until its state is told to show something else.
 class _Host extends StatefulComponent {
   const _Host(this.initial, this.onCreate);
@@ -108,7 +110,7 @@ class _BoxElement extends RenderElement {
   @override
   RenderOwner? createRenderOwner() {
     final onPaint = _box.onPaint;
-    return onPaint == null ? null : RenderOwner(onPaint: onPaint);
+    return onPaint == null ? null : PaintingRenderOwner(onPaint);
   }
 
   @override

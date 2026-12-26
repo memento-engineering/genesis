@@ -2,6 +2,8 @@ import 'package:genesis_tree/genesis_tree.dart';
 import 'package:genesis_tree/rendering.dart';
 import 'package:test/test.dart';
 
+import 'src/painting_render_owner.dart';
+
 /// Runs [hook] at the named point of a state's life.
 class _Probe extends StatefulComponent {
   const _Probe({this.onInit, this.onBuild, this.onDispose});
@@ -56,8 +58,8 @@ class _Box extends RenderObject {
 }
 
 /// Counts the render steps it is asked for.
-class _CountingOwner extends RenderOwner {
-  _CountingOwner({required super.onPaint});
+class _CountingOwner extends PaintingRenderOwner {
+  _CountingOwner(super.onPaint);
 
   int renders = 0;
 
@@ -193,7 +195,7 @@ void main() {
       addTearDown(binding.dispose);
       var paints = 0;
       final app = _Render(
-        renderOwner: RenderOwner(onPaint: (_) => paints++),
+        renderOwner: PaintingRenderOwner((_) => paints++),
         child: _Probe(
           onInit: (_) => binding.deferMark(() => throw StateError('mark')),
         ),
@@ -211,7 +213,7 @@ void main() {
     test('a provided value that changes takes one frame', () async {
       final binding = TreeBinding();
       addTearDown(binding.dispose);
-      final renderOwner = _CountingOwner(onPaint: (_) {});
+      final renderOwner = _CountingOwner((_) {});
       late _ProbeState state;
       var value = 0;
       final seen = <int?>[];
@@ -248,12 +250,10 @@ void main() {
       final box = _Box();
       var firstPaints = 0;
       var secondPaints = 0;
-      final first = RenderOwner(onPaint: (_) => firstPaints++);
-      final second = RenderOwner(
-        onPaint: (_) {
-          if (secondPaints++ == 0) box.markNeedsPaint();
-        },
-      );
+      final first = PaintingRenderOwner((_) => firstPaints++);
+      final second = PaintingRenderOwner((_) {
+        if (secondPaints++ == 0) box.markNeedsPaint();
+      });
       binding.attachRoot(
         _Group(
           children: [
@@ -281,7 +281,7 @@ void main() {
           onInit: (s) => state = s,
           onBuild: (_) => show
               ? _Render(
-                  renderOwner: RenderOwner(onPaint: (_) => paints++),
+                  renderOwner: PaintingRenderOwner((_) => paints++),
                   child: _Probe(onBuild: (_) => throw StateError('build')),
                 )
               : const _Leaf(),
@@ -308,7 +308,7 @@ void main() {
           show ? const _Render() : const _Leaf();
       binding.attachRoot(
         _Render(
-          renderOwner: RenderOwner(onPaint: (_) {}),
+          renderOwner: PaintingRenderOwner((_) {}),
           child: _Group(
             children: [
               _Render(
@@ -421,7 +421,7 @@ void main() {
               counter,
               child: _Render(
                 box: box,
-                renderOwner: RenderOwner(onPaint: (_) => fire('paint')),
+                renderOwner: PaintingRenderOwner((_) => fire('paint')),
                 child: _Group(
                   children: [
                     watcher,

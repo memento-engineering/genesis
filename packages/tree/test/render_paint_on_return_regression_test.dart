@@ -10,6 +10,8 @@ import 'package:genesis_tree/genesis_tree.dart';
 import 'package:genesis_tree/rendering.dart';
 import 'package:test/test.dart';
 
+import 'src/painting_render_owner.dart';
+
 /// Thrown on purpose by a component of this file.
 class Planned implements Exception {
   Planned(this.what);
@@ -61,8 +63,8 @@ class Shape extends RenderObject {
 
 /// Remembers each object it was told of, as a renderer that paints object by
 /// object does.
-class RecordingOwner extends RenderOwner {
-  RecordingOwner({required super.onPaint});
+class RecordingOwner extends PaintingRenderOwner {
+  RecordingOwner(super.onPaint);
 
   final Set<RenderObject> heard = Set.identity();
 
@@ -86,7 +88,7 @@ class Screen {
   int idlePaints = 0;
   final List<String> untold = [];
   final Map<Shape, String> _known = Map.identity();
-  late final RecordingOwner owner = RecordingOwner(onPaint: _paint);
+  late final RecordingOwner owner = RecordingOwner(_paint);
   void Function()? onPaint;
 
   void _paint(RenderObject root) {
@@ -157,20 +159,8 @@ class Box extends RenderComponent {
 /// Draws again only the objects it was told of since the last paint, and puts
 /// the document together from what it drew.
 class ObjectPainter extends RenderOwner {
-  ObjectPainter._(this._drawn, this.documents)
-    : super(
-        onPaint: (root) {
-          String put(RenderObject object) =>
-              '${_drawn[object] ?? 'never drawn'}'
-              '(${object.children.map(put).join(' ')})';
-          documents.add(put(root));
-        },
-      );
-
-  factory ObjectPainter() => ObjectPainter._(Map.identity(), []);
-
-  final Map<RenderObject, String> _drawn;
-  final List<String> documents;
+  final Map<RenderObject, String> _drawn = Map.identity();
+  final List<String> documents = [];
   final Set<RenderObject> _told = Set.identity();
 
   @override
@@ -189,6 +179,14 @@ class ObjectPainter extends RenderOwner {
     }
     _told.clear();
     super.paint();
+  }
+
+  @override
+  void performPaint(RenderObject root) {
+    String put(RenderObject object) =>
+        '${_drawn[object] ?? 'never drawn'}'
+        '(${object.children.map(put).join(' ')})';
+    documents.add(put(root));
   }
 }
 

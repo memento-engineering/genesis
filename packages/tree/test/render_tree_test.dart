@@ -6,6 +6,8 @@ import 'package:genesis_tree/genesis_tree.dart';
 import 'package:genesis_tree/rendering.dart';
 import 'package:test/test.dart';
 
+import 'src/painting_render_owner.dart';
+
 // --- The test renderer ---
 
 /// A labelled render object.
@@ -148,8 +150,8 @@ class SurfaceElement extends BoxElement {
   @override
   RenderOwner createRenderOwner() {
     final log = (component as Surface).log;
-    return log.owner = RenderOwner(
-      onPaint: (root) => log.paints.add((root as Shape).describe()),
+    return log.owner = PaintingRenderOwner(
+      (root) => log.paints.add((root as Shape).describe()),
     );
   }
 }

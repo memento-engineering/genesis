@@ -64,14 +64,15 @@ class _RenderGroup extends RenderObject {
 
 /// An owner whose [rebuiltBeneath] throws while [fail] is set.
 class _FailingHookOwner extends RenderOwner {
-  _FailingHookOwner() : super(onPaint: (_) {});
-
   bool fail = false;
 
   @override
   void rebuiltBeneath(RenderObject above) {
     if (fail) throw StateError('rebuiltBeneath');
   }
+
+  @override
+  void performPaint(RenderObject root) {}
 }
 
 class _Counter extends StateNotifier<int> {

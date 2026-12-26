@@ -85,7 +85,7 @@ class _Box extends RenderObject {}
 
 /// A render owner with a hook at the end of its render step.
 class _HookedOwner extends RenderOwner {
-  _HookedOwner(this.hooks) : super(onPaint: ((_) => hooks.paint()));
+  _HookedOwner(this.hooks);
 
   final _Hooks hooks;
 
@@ -96,6 +96,9 @@ class _HookedOwner extends RenderOwner {
     hooks.onRender = null;
     onRender?.call();
   }
+
+  @override
+  void performPaint(RenderObject root) => hooks.paint();
 }
 
 /// Each hook runs once, the next time its step does.

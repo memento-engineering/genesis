@@ -7,6 +7,8 @@ import 'package:genesis_tree/genesis_tree.dart';
 import 'package:genesis_tree/rendering.dart';
 import 'package:test/test.dart';
 
+import 'src/painting_render_owner.dart';
+
 /// Counts its flushes, and stops asking for more after [limit], so that a run
 /// without end fails a test instead of hanging it.
 class _CountingBuildOwner extends BuildOwner {
@@ -99,7 +101,7 @@ class _SurfaceElement extends RenderElement {
 
   @override
   RenderOwner createRenderOwner() =>
-      RenderOwner(onPaint: (component as _Surface).onPaint);
+      PaintingRenderOwner((component as _Surface).onPaint);
 }
 
 class _Counter extends StateNotifier<int> {
