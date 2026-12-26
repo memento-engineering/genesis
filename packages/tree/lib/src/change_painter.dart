@@ -63,15 +63,18 @@ final class ChangePainter extends DataPainter {
   Object? _document;
 
   /// The document as the last paint that returned was told of it, or null
-  /// when it shows nothing or has not been painted.
+  /// before the first paint and after one of a document that had come to show
+  /// nothing.
   ///
   /// It can trail the tree by one paint. When something changes the tree
   /// between the render step and the paint step of one frame, such as a
   /// painter of another document that updates an element directly, a datum it
-  /// moved or removed may stand here with an earlier value. The next paint of
-  /// the document puts it right.
+  /// moved or removed may stand here with an earlier value. The document is
+  /// painted again in the next frame, and that paint puts it right.
   ///
   /// It stays as it was when a paint throws and when the document unmounts.
+  /// A document that has shown no datum yet is not painted, so a painter that
+  /// held another document before still holds that one.
   DataSnapshot? get current => _current;
 
   /// What changed since the last call, or since this painter was made. The
@@ -95,9 +98,16 @@ final class ChangePainter extends DataPainter {
     // Written to the table only when the whole copy is made, so that a paint
     // that throws leaves nothing behind.
     final made = Map<RenderData, DataSnapshot>.identity();
-    final next = root == null
+    var next = root == null
         ? null
         : _copy(root, isWhole ? null : _outdated(context.dirty), made);
+    // The way up by the parents and the way down by the children lists differ
+    // when a datum was moved after the render step. The walk can then miss a
+    // datum the paint was told of, which no later paint need name again.
+    if (root != null && !isWhole && !context.dirty.every(made.containsKey)) {
+      made.clear();
+      next = _copy(root, null, made);
+    }
     made.forEach((datum, copy) => _copies[datum] = copy);
     _current = next;
     _document = context.document;

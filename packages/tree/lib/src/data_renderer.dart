@@ -409,9 +409,9 @@ final class DataPaintingContext {
   /// of another document that updates an element directly. The painter then
   /// reads the children lists of the render step, and a changed object that
   /// such an update moved or removed, or that stands beneath one it did, can
-  /// be missing from [dirty] in that one paint. The next frame's paint holds
-  /// the parents whose lists changed, and the object too if it is still in
-  /// this document.
+  /// be missing from [dirty] in that one paint. The document is painted again
+  /// in the next frame. That paint holds the parents whose lists changed, and
+  /// the object too if it is still in this document.
   final List<RenderData> dirty;
 }
 
@@ -608,12 +608,18 @@ final class DocumentOwner extends RenderOwner {
 
     // The painter may have had the document given another painter.
     if (_whole) return;
-    // An object can join between the render step and this paint. Its parent
-    // lists it one frame later, and it is painted then.
+    // An object can join or move between the render step and this paint. Its
+    // parent lists it one frame later, and it is painted then.
     bool isAwaited(RenderData datum) =>
         !reached.contains(datum) && identical(datum.owner, this);
     _changed.addAll(changed.where(isAwaited));
     _joined.addAll(joined.where(isAwaited));
+    // Asked for here: when the object is moved back before the next render
+    // step, no list differs and nothing else asks for that paint.
+    final document = this.root;
+    if (document != null && (_changed.isNotEmpty || _joined.isNotEmpty)) {
+      requestPaint(document);
+    }
   }
 
   // What is dirty, breadth first from [root]. Goes only into an object that

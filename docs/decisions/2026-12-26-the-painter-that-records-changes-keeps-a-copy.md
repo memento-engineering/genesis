@@ -63,7 +63,10 @@ snapshot or to the entries keeps that test.
 
 **D6. The copy may trail the tree by one paint.** That happens when something
 changes the tree between the render step and the document's paint of the same
-frame. The painter does not try to detect it, and the next paint repairs it.
+frame. The document asks for a paint in the next frame, and that paint repairs
+the copy. When the painter's walk does not come past a datum that `dirty`
+names, it copies the whole document, because no later paint need name that
+datum again.
 
 ### Which calls were the agent's
 
@@ -75,7 +78,9 @@ in the build bead genesis-wwe or in its build:
 * The parent id of the top datum is null, since the document is not a datum.
 * An entry does not say whether its parent is a list or a group, and a value
   change does not say where its field stands. The document after holds both.
-* D6, which follows from a limit that the review of the document found.
+* D6, which follows from a limit that the review of the document found. The
+  paint that is asked for and the whole copy were added after the review of
+  the painter: without them the copy could stay wrong.
 
 ### Consequences
 

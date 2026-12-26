@@ -456,6 +456,168 @@ void main() {
           find(painter.current, name).id,
       ], ids);
     });
+
+    test('keeps no render object alive that was removed, nor the tree once its '
+        'document is gone', () async {
+      late WeakReference<RenderData> node;
+      late WeakReference<RenderData> removed;
+      var hasExtra = true;
+      var hasDocument = true;
+      final wrapper = WrappingPainter(
+        painter,
+        after: (context) {
+          final root = context.root! as RenderNode;
+          node = WeakReference(root);
+          if (hasExtra) removed = WeakReference(root.children.last);
+        },
+      );
+      final scene = Scene(
+        () => Group([
+          if (hasDocument)
+            Document(
+              painter: wrapper,
+              child: Node(
+                'n',
+                children: [
+                  const Field('a', 1),
+                  if (hasExtra) const Field('x', 1),
+                ],
+              ),
+            ),
+        ]),
+      );
+      // Nothing asks for a collection, so allocate until there was one.
+      Future<void> expectCollected(WeakReference<RenderData> datum) async {
+        for (var i = 0; i < 1000 && datum.target != null; i++) {
+          List.filled(200000, i);
+          await Future<void>.delayed(Duration.zero);
+        }
+        expect(datum.target, isNull);
+      }
+
+      final before = painter.current;
+      hasExtra = false;
+      scene.pump();
+      await expectCollected(removed);
+      expect(node.target, isNotNull);
+      expect(describe(before), '"n"{"a"=1,"x"=1}');
+
+      hasDocument = false;
+      scene.pump();
+      await expectCollected(node);
+      expect(describe(painter.current), '"n"{"a"=1}');
+    });
+  });
+
+  group('when the painter of an earlier document moves a datum with a changed '
+      'field after the render step', () {
+    // The second document is top{A{g{x}},B{}}, where the first one's painter
+    // moves g to B. [extra] is the value of a further field in A, if any.
+    late int x;
+    late bool isMoved;
+    int? extra;
+    late int paints;
+    late RenderData root;
+    late void Function()? between;
+
+    Component top() {
+      final moving = Node(
+        'g',
+        key: const GlobalObjectKey('g'),
+        children: [Field('x', x)],
+      );
+      return Node(
+        'top',
+        children: [
+          Node(
+            'A',
+            children: [
+              if (!isMoved) moving,
+              if (extra case final value?) Field('y', value),
+            ],
+          ),
+          Node('B', children: [if (isMoved) moving]),
+        ],
+      );
+    }
+
+    Scene mount() {
+      x = 1;
+      isMoved = false;
+      extra = null;
+      paints = 0;
+      between = null;
+      final reader = WrappingPainter(
+        painter,
+        after: (context) {
+          paints++;
+          root = context.root!;
+        },
+      );
+      final first = WrappingPainter(
+        ChangePainter(),
+        before: (_) => between?.call(),
+      );
+      return Scene(
+        () => Group([
+          Document(painter: first, child: Field('first', x)),
+          Document(painter: reader, child: top()),
+        ]),
+      );
+    }
+
+    test('the copy is right after the next frame, though that frame moves it '
+        'back and no list differs', () {
+      final scene = mount();
+      final element = scene.elementWhere((c) => c is Node && c.name == 'top');
+      between = () {
+        between = null;
+        isMoved = true;
+        element.update(top());
+      };
+      x = 2;
+      scene.pump();
+      expect(between, isNull);
+
+      isMoved = false;
+      scene.pump();
+      expect(describeRendered(root), '"top"{"A"{"g"{"x"=2}},"B"{}}');
+      expect(describe(painter.current), describeRendered(root));
+
+      // It is delivered, so no further paint is owed.
+      final last = paints;
+      scene.binding.pump();
+      expect(paints, last);
+    });
+
+    for (final stays in [true, false]) {
+      test('and adds a field where the datum stood, the copy is right after '
+          'the next frame, which moves the datum back and '
+          '${stays ? 'keeps' : 'removes'} the field', () {
+        final scene = mount();
+        final element = scene.elementWhere((c) => c is Node && c.name == 'top');
+        between = () {
+          between = null;
+          isMoved = true;
+          extra = 1;
+          element.update(top());
+        };
+        x = 2;
+        scene.pump();
+        expect(between, isNull);
+        // The paint was told of the field, where the render step had it.
+        expect(describe(painter.current), describeRendered(root));
+
+        isMoved = false;
+        if (!stays) extra = null;
+        scene.pump();
+        expect(
+          describeRendered(root),
+          '"top"{"A"{"g"{"x"=2}${stays ? ',"y"=1' : ''}},"B"{}}',
+        );
+        expect(describe(painter.current), describeRendered(root));
+      });
+    }
   });
 
   group('take', () {
@@ -522,6 +684,22 @@ void main() {
       value = 1;
       scene.pump();
       value = -double.nan;
+      scene.pump();
+      expect(painter.current, isNot(same(before)));
+      expect(painter.take().isEmpty, isTrue);
+    });
+
+    test('has no value change for a string that was replaced and came back as '
+        'another object', () {
+      String text() => String.fromCharCodes([120, 121]);
+      var value = text();
+      expect(value, isNot(same(text())));
+      final scene = show(painter, () => Field('a', value));
+      painter.take();
+      final before = painter.current;
+      value = 'other';
+      scene.pump();
+      value = text();
       scene.pump();
       expect(painter.current, isNot(same(before)));
       expect(painter.take().isEmpty, isTrue);
@@ -610,6 +788,32 @@ void main() {
         '/top: rename b to a, was "b"=2',
         '/top: 1 to 0',
         '/top: 2 to 1',
+      ]);
+    });
+
+    test('has the renames, and then what changed in each child, in the order '
+        'the children have now, a group before a field too', () {
+      var isChanged = false;
+      final scene = show(painter, () {
+        final value = isChanged ? 1 : 0;
+        final suffix = isChanged ? '1' : '';
+        final field = Field('b$suffix', value, key: const ValueKey('b'));
+        final group = Node(
+          'a$suffix',
+          key: const ValueKey('a'),
+          children: [Field('in', value)],
+        );
+        return Node('n', children: isChanged ? [group, field] : [field, group]);
+      });
+      painter.take();
+      isChanged = true;
+      scene.pump();
+      expect(lines(painter.take()), [
+        '/n: move 1 to 0',
+        '/n: rename a to a1, was "a"{"in"=0}',
+        '/n: rename b to b1, was "b"=0',
+        '/n/a1: 0 to 1',
+        '/n: 0 to 1',
       ]);
     });
 

@@ -395,6 +395,49 @@ void main() {
       expect(owner.debugRecordedCount, 0);
     });
 
+    test('in the next frame, a changed field that was moved between the render '
+        'step and the paint, also when that frame moves it back', () {
+      const key = GlobalObjectKey('moved');
+      var value = 0;
+      var isMoved = false;
+      void Function()? between;
+      Component top() {
+        final field = Field('f', value, key: key);
+        return Node(
+          'n',
+          children: [
+            Node('from', children: [if (!isMoved) field]),
+            Node('to', children: [if (isMoved) field]),
+          ],
+        );
+      }
+
+      final first = RecordingPainter((_) => between?.call());
+      final scene = Scene(
+        (painter) => Group([
+          Document(painter: first, child: Field('first', value)),
+          Document(painter: painter, child: top()),
+        ]),
+      );
+      final element = elementOf(scene.binding, 'n');
+      between = () {
+        between = null;
+        isMoved = true;
+        element.update(top());
+      };
+      value = 1;
+      expect(scene.paint().names, isEmpty);
+
+      isMoved = false;
+      expect(
+        scene.paint(),
+        isPaint(shown: 'n{from{f=1},to{}}', isWhole: false, names: ['f']),
+      );
+      final owner = scene.paints.last.context.root!.owner! as DocumentOwner;
+      expect(owner.debugRecordedCount, 0);
+      expect(owner.needsPaint, isFalse);
+    });
+
     test('nothing that left before the paint, and it is not kept', () {
       var full = true;
       final scene = Scene.of(
