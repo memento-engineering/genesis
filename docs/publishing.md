@@ -40,10 +40,12 @@ between.)
 2. **The scrub gate:** nothing the archive ships or pub.dev renders carries
    internal references — no ADR/register numbers, no spike/evidence names, no
    sibling-repo domain nouns. Covers `README.md`, `CHANGELOG.md`, all `lib/`
-   doc comments, and `example/`. The pattern and its one exemption (`A2UI`)
-   live in `tool/publish_scrub.txt`. The publish guard's `scrub` check refuses
-   a tag whose package carries a hit, and CI's `Publish scrub` step runs the
-   scrub over every publishable package on each pull request. To run it by
+   doc comments, and `example/`. `test/` and `tool/` are not shipped, because
+   each package's `.pubignore` keeps them out; the scrub also
+   refuses a package that would ship them. The pattern and its one exemption
+   (`A2UI`) live in `tool/publish_scrub.txt`. The publish guard's `scrub` check
+   refuses a tag whose package carries a hit, and CI's `Publish scrub` step runs
+   the scrub over every publishable package on each pull request. To run it by
    hand from the repository root:
 
    ```bash
