@@ -883,9 +883,11 @@ Where this document was wrong or silent, as the drafters found by reading the br
   `DataMoved`, `DataRenamed`, `DataValueChanged`.
 - **Sections 6.4 and 7:** an entry does not say whether its parent is a list or a group, nor the
   name or index of a field whose value changed. A reader looks both up in `after`.
-- **Section 9** says `JsonData` takes what `jsonEncode` takes. Its table differs in two cases:
-  an enum that declares `toJson` is shown by its name, and a `toJson` that returns an object
-  with a `toJson` is followed. The bead follows the table. Each map entry is keyed by a private
+- **Section 9** says `JsonData` takes what `jsonEncode` takes. Its table put an enum before
+  `toJson`, so an enum that declares `toJson` would be shown by its name. The owner ruled on
+  2026-12-26: "yes, match jsonEncode for the enum with toJson". So such an enum is shown by what
+  its `toJson` returns, and the bead says so. One difference stays: a `toJson` that returns an
+  object with a `toJson` is followed, where `jsonEncode` refuses it. Each map entry is keyed by a private
   key type, so an entry named like a wire id does not answer to it.
 - **Section 10.2** says typesetting's tests use `Node` and `Field` only. A data `Node` cannot
   stand inside a `Stage`, so those tests get a test-only container. Dialogue and consent have
