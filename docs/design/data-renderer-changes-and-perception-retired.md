@@ -1,7 +1,8 @@
 # The data renderer reports what changed, and `genesis_perception` is retired
 
 **Status:** every point is ruled by the owner, the last on 2026-12-26 (sections 1 and 13). Nothing is open.
-**Bead:** genesis-26p.
+**Bead:** genesis-26p, the design. The build beads are genesis-9ld, genesis-6ex, genesis-wwe,
+genesis-ibf, genesis-did and genesis-ubx (section 15).
 **Date:** 2026-12-25, changed on 2026-12-26.
 **Author:** drafted by an AI with Nico Spencer in the design session of 2026-12-25. His rulings
 from that session are listed in section 1. Section 2 lists where this design departs from what
@@ -110,9 +111,9 @@ the JSON Patch formatter was to turn "was at 2, is at 0" into operations that ea
 as the earlier ones left it. Here `IterableChanges` does that itself (section 6.3), so the
 formatter and the replay proof both read the same tested sequence.
 
-**2.4 A paint that throws is offered again when the document next changes.** In the session it
-was "the next good frame hands it over again". Section 5.3 gives the reason for the narrower
-rule.
+**2.4 A paint that throws makes the next paint whole, when the document next changes.** In the
+session it was "the next good frame hands it over again". Section 5.3 gives the reason for the
+narrower rule.
 
 ## 3. What exists
 
@@ -763,7 +764,7 @@ earlier sessions of this branch were. A grid station cannot build them: it build
 | # | Bead | Depends on |
 |---|---|---|
 | 1 | `RenderOwner` has a protected paint hook and takes no callback | |
-| 2 | `Report` becomes `Document` with a painter; the three formatters become painters, each made with its sink; `dirty` and `isWhole` are handed to `paint`; a paint that throws is offered again; the data components describe themselves | 1 |
+| 2 | `Report` becomes `Document` with a painter; the three formatters become painters, each made with its sink; `dirty` and `isWhole` are handed to `paint`; a paint that throws makes the next paint whole; the data components describe themselves | 1 |
 | 3 | `IterableChanges`, `DataSnapshot`, `ChangePainter` and `DocumentChanges`, with the three proofs of section 8 | 2 |
 | 4 | `JsonPatchFormatter` | 3 |
 | 5 | `JsonData` | 2 |
@@ -849,3 +850,44 @@ result. Nothing was built on the branch.
 What this check did not run: the fixes for the four faults, several readers on one document, a
 `childrenChanged` that throws, and the size of `RenderField` in the real package with one more
 field.
+
+## 15. What the build beads add to this design
+
+The six beads were drafted from this document and the branch, one agent each, and reviewed as a
+set by a seventh. Each bead is the binding text for its builder. Where a bead decides what this
+document left open, the bead holds, and the calls are listed here.
+
+| # | Bead | Id |
+|---|---|---|
+| 1 | `RenderOwner` has a protected paint hook and takes no callback | genesis-9ld |
+| 2 | `Report` becomes `Document` with a painter; the three formatters become painters | genesis-6ex |
+| 3 | `ChangePainter`, `IterableChanges`, `DataSnapshot` and `DocumentChanges`, with the replay proofs | genesis-wwe |
+| 4 | `JsonPatchFormatter` | genesis-ibf |
+| 5 | `JsonData` | genesis-did |
+| 6 | `genesis_perception` is retired | genesis-ubx |
+
+Where this document was wrong or silent, as the drafters found by reading the branch:
+
+- **Section 12** leaves out an entry to amend: D9 of
+  `render-tree-and-binding-build-calls-made-without-the-owner` says a root that shows no datum
+  does not paint, which section 5.2 changes. Three beads also record an entry of their own: the
+  paint hook, the change record, and the patch format.
+- **Section 5.2:** `dirty` can hold an object that did not change, one that left and came back
+  in one frame while a paint was owed. The spine reports it, and the design leaves the spine
+  alone.
+- **Section 5.2:** the context has a fourth member, internal to the library, that names the
+  document that paints. Section 6.2 needs it.
+- **Section 6.4:** the parent id of the top datum is null and its pointer is the empty string.
+  An id survives a whole paint. The cases of `DataSnapshot` and of `DataChange` are named in the
+  bead: `NodeSnapshot`, `SequenceSnapshot`, `FieldSnapshot`, `DataInserted`, `DataRemoved`,
+  `DataMoved`, `DataRenamed`, `DataValueChanged`.
+- **Sections 6.4 and 7:** an entry does not say whether its parent is a list or a group, nor the
+  name or index of a field whose value changed. A reader looks both up in `after`.
+- **Section 9** says `JsonData` takes what `jsonEncode` takes. Its table differs in two cases:
+  an enum that declares `toJson` is shown by its name, and a `toJson` that returns an object
+  with a `toJson` is followed. The bead follows the table. Each map entry is keyed by a private
+  key type, so an entry named like a wire id does not answer to it.
+- **Section 10.2** says typesetting's tests use `Node` and `Field` only. A data `Node` cannot
+  stand inside a `Stage`, so those tests get a test-only container. Dialogue and consent have
+  more tests to move than the 17 places counted. Two more entries, ADR-0001 and ADR-0004,
+  describe the retired package and get no edge.
