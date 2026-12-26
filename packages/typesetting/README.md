@@ -138,6 +138,8 @@ literal: a live perception tree typeset in the terminal.
 
 ## Run
 
+These commands run from a checkout of the repository.
+
 ```bash
 dart test                                        # property + render suites
 dart run tool/demo.dart --demo                   # real ANSI, live terminal
