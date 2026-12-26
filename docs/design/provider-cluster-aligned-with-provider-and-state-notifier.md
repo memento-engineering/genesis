@@ -10,7 +10,7 @@ no ruling covers.
 
 | What | Version | Commit |
 |---|---|---|
-| genesis, branch `feature/render-tree` | `genesis_tree` 0.6.1 | `f1a000f` |
+| genesis, branch `feature/render-tree` | `genesis_tree` 0.6.1 | `f1a000f`. The branch moved to `6d901aa` during the review; none of the files this design names changed. |
 | `provider` | 6.1.6 | `9843b26` (github.com/rrousselGit/provider) |
 | `state_notifier` | 1.0.0 | `3881475` (github.com/rrousselGit/state_notifier) |
 | `flutter_state_notifier` | 1.0.0 | `3881475` (same repository) |
@@ -83,8 +83,9 @@ stateful element. Its build returns `_ProviderInherited` (`:750`), whose element
 component (`state_notifier_provider.dart:56`) that builds a `Provider<Controller>` (two
 elements), then `_StateProjection` (`:101`, one stateful element), then a
 `Provider<Value>.value` (`:175`, two elements). The one in `flutter_state_notifier` is five
-elements: a stateless wrapper (`flutter_state_notifier.dart:225`), an `InheritedProvider`
-(`:243`) and a `DeferredInheritedProvider` (`:299`), each of two.
+elements with `create:`: a stateless wrapper (`flutter_state_notifier.dart:225`), an
+`InheritedProvider` (`:243`) and a `DeferredInheritedProvider` (`:299`), each of two. Its
+`.value` form is six (`:196-210`).
 
 **The ancestor walk skips an inherited element that holds null.** `Element` finds a provider
 with `ancestor is InheritedElementBase && ancestor.getValueAs<T>() != null`
@@ -139,8 +140,9 @@ dependency on that element and returns `getValueAs<T>()`, which may be null.
 What changes for a caller:
 
 - A null result from either lookup means "no such ancestor, or an ancestor that holds no
-  value". The two sentences in `build_context.dart` that say a provided value is never null are
-  rewritten.
+  value". The sentences that say a provided value is never null are rewritten:
+  `build_context.dart:56-57` and `:81-82`, `element.dart:93-94` and `:134-135`, and
+  `provider.dart:748-749`.
 - A plain `InheritedComponent<X?>(value: null)` is now found. Today it is skipped.
 - **A provider with no value shadows an outer provider of the same type.** The nearest provider
   answers, and "no value" is an answer. Today a proxy that withholds does not shadow. `provider`
@@ -160,7 +162,8 @@ after. This is inherited-value propagation, the exception to the purity invarian
   their dependency on the element.
 - A provider can come to stand above an element that is already mounted only when a global key
   moves one of them. `Element.activate` already gives `dependencyChanged` to an element that
-  "held inherited dependencies, or looked for a provider and found none" (`element.dart:468-478`).
+  "held inherited dependencies, or looked for a provider and found none" (`element.dart:460-462`,
+  for the method at `:466-479`).
 - In any other case a provider that appears above a position changes the component at that
   position, and the subtree beneath is mounted fresh. A link added to a `Nest` does the same:
   each hook is keyed by its link's key or type (`single_child.dart:355-366`).
@@ -178,7 +181,8 @@ to break it, and the bead that removes the scope carries a test for each case ab
 Removed with it: `AvailabilityRegistry`, the per-provider mirror set of live dependents
 (`provider.dart:778`), the list of departed dependents (`:774`), the registry lookup at each
 provider's mount and activation, and the debug assertion for a `watch` that misses without a
-scope (`:551-558`). The grid's `lib` has six `ProviderScope(` calls to delete.
+scope (`:551-558`). The grid has six `ProviderScope(` calls in its `lib` directories to
+delete, and 43 more in 24 other files, mostly tests.
 
 ## 4. The nullable spelling (Q5)
 
@@ -199,7 +203,7 @@ Provider<SomeService?>(create: ...)   // create may return null
 - `watch<Foo>()` and `read<Foo>()` throw a `StateError` in both cases, with two messages: one
   says no provider of `Foo` is in scope, the other says the provider above holds no value and
   names `watch<Foo?>()`. `provider` has two exception types for this,
-  `ProviderNotFoundException` and `ProviderNullException` (`provider.dart:455`, `:480`).
+  `ProviderNotFoundException` (`provider.dart:480`) and `ProviderNullException` (`:455`).
   genesis keeps `StateError`, which D1 of the entry above rules.
 
 A watcher that asked for `Foo` and whose provider goes absent throws in its next build. That
@@ -347,9 +351,11 @@ mounted. When a watched value changes: `didChangeDependencies`, then `buildWithC
 the configuration changes: `didUpdateComponent`, then `buildWithChild`. At unmount, after the
 subtree: `dispose`, then `disposeValue` for the value still held.
 
-The phase guard (`tree_lifecycle_phase.dart`) runs each hook in its phase, as
-`StatefulElement` does (`stateful.dart`). So `watch` in `initState` asserts, and any lookup
-after the element has left the tree throws.
+The phase guard (`tree_lifecycle_phase.dart`) runs each hook in its phase, and
+`InheritedProviderElement` asks the guard before it registers a dependency, as
+`StatefulElement` does (`stateful.dart:137`); the base `Element` makes no such check
+(`element.dart:95-107`). So `watch` in `initState` asserts, and any lookup after the element
+has left the tree throws.
 
 ### 5.4 `setValue` from inside and from outside a build
 
@@ -408,8 +414,10 @@ what the tree then does is genesis-h23.
 
 ### 6.2 The proxy family
 
-`ProxyProvider0` is added with `provider`'s signature (`proxy_provider.dart`,
-`class ProxyProvider0<R> extends InheritedProvider<R>`):
+`ProxyProvider0` is added with `provider`'s name and its `create`, `update` and `dispose`
+parameters (`proxy_provider.dart:73-82`, `class ProxyProvider0<R> extends
+InheritedProvider<R>`). `provider`'s also has `updateShouldNotify`, `lazy` and `builder`, which
+section 11 leaves out:
 
 ```dart
 final class ProxyProvider0<R> extends InheritedProvider<R> {
@@ -424,9 +432,11 @@ final class ProxyProvider0<R> extends InheritedProvider<R> {
 ```
 
 `update` may `watch`. It runs after `create` at mount, and again whenever a value it watched
-changes or the provider is rebuilt with a new configuration, which is when `provider` runs it
-(`inherited_provider.dart:843-847`). The value it returns is held; a null return from a
-nullable `R` means the provider holds none.
+changes or the provider is rebuilt with a new configuration. The two occasions for running it
+again are `provider`'s (`inherited_provider.dart:533`, `:550`, `:843-847`). The first run is
+not: `provider` runs `create` and `update` at the first read unless `lazy` is false
+(`:739-795`, `:556-558`), and never runs `update` again for a value nobody has read. The value
+`update` returns is held; a null return from a nullable `R` means the provider holds none.
 
 The provider the owner described on 2026-12-24 is then:
 
@@ -458,9 +468,19 @@ is mounted throughout, so its watchers are not remounted when the inputs arrive.
 
 The mechanism is the one that exists: `BuildOwner.runAfterFinalize` (`build_owner.dart:323`).
 
-Two things change in behaviour. A proxy that loses a required input disposes its value at the
-end of that flush; today it keeps the value until unmount. And when the inputs return, `update`
-receives null as `previous`, because the earlier value is gone.
+On the branch the time does not change for a proxy that loses a required input. Its
+inherited element is dropped and unmounted when that flush ends, and the value is disposed
+with it (`provider.dart:850-852`); when the inputs return, `update` receives null as
+`previous`. On `main`, as genesis-edx recorded it on 2026-12-24, the value was kept until the
+provider was unmounted. What changes on the branch is the route: the element stays, so the
+disposal is scheduled with `runAfterFinalize`.
+
+One case does change. A proxy that loses its input and finds it again before the tree is
+finalized keeps its value today
+(`packages/tree/test/provider_lifecycle_regression_test.dart:123-146`). After this design the
+value that was cleared is disposed when the tree is finalized, and `update` makes a new one
+from a null `previous`. One value is alive afterwards, and it is the one provided, which is
+what those tests assert.
 
 A value that is replaced by one that is not identical to it is always given to `disposeValue`,
 whether or not dependents were notified. `provider` disposes the previous value only when it
@@ -504,7 +524,8 @@ after the running flush (section 5.4).
 
 `genesis_tree` exports `LocatorMixin`, `Locator` and `DependencyNotFoundException` from
 `state_notifier`, beside the four names it exports today. `Listener` stays out, as it does in
-`flutter_state_notifier` (`:10`).
+`flutter_state_notifier` (`:10`). The test "the library exports exactly four names of
+state_notifier" in `packages/tree/test/state_notifier_provider_test.dart` changes to seven.
 
 `StateNotifierProvider(create:)` drives a notifier that mixes `LocatorMixin` in, in the order
 `flutter_state_notifier` uses (`:259-264`, `:276-297`):
@@ -522,14 +543,15 @@ What `read` and `watch` do:
 | Call | Result |
 |---|---|
 | `read<T>()`, a provider of `T` holds a value | the value, with no dependency |
-| `read<T>()`, none in scope or none held, `T` non-nullable | throws `DependencyNotFoundException<T>`, as `flutter_state_notifier` does (`:105-113`) |
+| `read<T>()`, no provider of `T` in scope, `T` non-nullable | throws `DependencyNotFoundException<T>`, as `flutter_state_notifier` does (`:105-113`) |
+| `read<T>()`, the provider holds no value, `T` non-nullable | throws `DependencyNotFoundException<T>`. `flutter_state_notifier` converts only `ProviderNotFoundException` (`:107-111`) and lets `provider`'s `ProviderNullException` through |
 | `read<T?>()`, none in scope or none held | null |
 | `read` inside `update` | throws a `StateError`, in every build mode |
 | `read` once the provider's element is inactive or unmounted | throws a `StateError`, as every lookup from an element that has left the tree does (D4 of the kept-handle entry) |
 | `watch<T>()` inside `update` | as `read`, and registers the dependency |
-| `watch`, called after `update` has returned | throws a `StateError`: the phase guard refuses a dependency registered outside a tree phase |
+| `watch`, called after `update` has returned | throws a `StateError`: the provider revokes the function it passed when `update` returns |
 
-The last row but two is how the kept-handle rule reaches a notifier. Its `dispose` runs after
+The row for an element that has left the tree is how the kept-handle rule reaches a notifier. Its `dispose` runs after
 the subtree is unmounted, when its provider's element has left the tree, so `read` throws
 there. A notifier that must call something at its disposal takes it with `watch` in `update`,
 keeps it, replaces it when `update` runs again, and calls what it kept from `dispose`. `read`
@@ -553,13 +575,15 @@ Every user, by `git grep` on tracked files on 2026-12-26:
 | genesis | `packages/tree/lib/genesis_tree.dart:38`, `:45` (the two exports) | deleted |
 | genesis | `packages/tree/test/lifecycle_provider_test.dart` (the whole file; first use at `:6`) | deleted; the same cases are pinned for `LocatorMixin` in the test of `StateNotifierProvider` |
 | genesis | `packages/tree/test/provider_lifecycle_regression_test.dart:67`, `:330`, `:335` | the failed-mount case is rewritten for a `StateNotifierProvider` |
-| genesis | `packages/tree/test/watch_nullability_test.dart:152`, `:172`, `:193` | rewritten for `LocatorMixin.read` and `update(watch)` |
-| genesis | `packages/tree/CHANGELOG.md:38`, `:41`, `:42` | history, left as it is; the removal gets its own entry |
+| genesis | `packages/tree/test/watch_nullability_test.dart:152`, `:172`, `:193`, and the reader tests at `:367-421` | rewritten for `LocatorMixin.read` and `update(watch)` |
+| genesis | `packages/tree/CHANGELOG.md:18`, `:38`, `:41`, `:42` | history, left as it is; the removal gets its own entry |
+| genesis | `packages/lint/test/support/tree_rule_test.dart:50`, a stub of `TreeSnapshotReader`, and `packages/lint/test/no_stored_read_test.dart:425`, the test that a `read` of that class is silent | the stub and the test are rewritten for `LocatorMixin`, whose `read` the rule now reports (bead 11) |
 | genesis | `docs/component-element-migration.md:64-65` | the sentence is corrected |
 | grid, `main` at `b08fa814` | `packages/grid_core/test/structure/admission_test.dart:92`, a type name in a lint's list of types that keep state | the name is dropped from the list; `LocatorMixin` takes its place if the lint should cover a notifier |
 | lenny, `main` at `1640973` | none | nothing |
 
-No other genesis package names them, and nothing in the `lib` of the grid or of lenny does.
+No `lib` directory in genesis outside `packages/tree` names them, and nothing in the `lib` of
+the grid or of lenny does.
 
 Two repositories that the bead does not ask about do use them: `the_grid`
 (`packages/grid_engine/lib/src/circuit/capability_host.dart:172`, `:206`, `:1406`;
@@ -651,14 +675,16 @@ It is `provider`'s `Consumer<T>` (`consumer.dart`): it calls `builder` with
 
 `static T of<T>(BuildContext context, {bool listen = true})` is `provider`'s
 (`provider.dart:306`). `watch<T>()` is `Provider.of<T>(context)` and `read<T>()` is
-`Provider.of<T>(context, listen: false)`, as there (`:683`, `:727`). With `listen: true`
-outside a build it throws a `StateError` in every build mode, where `provider` asserts.
+`Provider.of<T>(context, listen: false)`, as there (`:683`, `:727`). With `listen: true` it
+binds where `watch` may bind: in a build, in `didChangeDependencies`, and in the `update` of a
+proxy provider. Anywhere else it throws a `StateError` in every build mode. `provider` asserts
+the same, a build or a provider's `update` (`:307-310`).
 
 ### 8.4 What is not taken
 
 | `provider` has | genesis | Why |
 |---|---|---|
-| `lazy` | No parameter. A provider's value is created at mount, always. | The owner: "Provider is life-cycle management." A provider's `create` is what mounting it does. `provider` creates at the first read unless `lazy` is false (`inherited_provider.dart:556`), so there a `create` runs inside the build of whichever element reads first. |
+| `lazy` | No parameter. A provider's value is created at mount, always. | The owner: "Provider is life-cycle management." A provider's `create` is what mounting it does. `provider` creates at the first read unless `lazy` is false (`inherited_provider.dart:556`), so there a `create` runs inside whichever call reads first: another element's build, or an event handler. |
 | `builder` on every provider | Not taken. | A callback for what a component beneath the provider does. |
 | `Selector`, `Selector0` to `Selector6` | Not taken. | `select` does it without an element. |
 | `Consumer2` to `Consumer6` | Not taken. | The ruling names `Consumer<T>`. |
@@ -682,19 +708,25 @@ class MultiProvider extends Nest {
 child, TransitionBuilder? builder})`, and it extends `Nested` (`provider.dart:61`, `:125-129`).
 `Nest` stays as the generic chain.
 
-`provider`'s `MultiProvider` also merges consecutive providers so that each costs one element
-(`_collapseProviders`, `:140-172`). In genesis after this design, a provider in a chain is two
-elements: the chain's hook and the provider. Merging would make it one. The owner ruled that
+`provider`'s `MultiProvider` also merges the leading run of its providers so that each of
+them costs one element (`_collapseProviders`, `:140-172`). The run ends at the first entry that
+is not an `InheritedProvider` (`:147-163`), and the rest pass through unmerged; a
+`StateNotifierProvider` of `flutter_state_notifier` ends it. In genesis after this design, a
+provider in a chain is two elements: the chain's hook and the provider. Merging would make it
+one. The owner ruled that
 this is measured before it is built; section 12 has a spike for it.
 
 `Provider.value` and `StateNotifierProvider.value` take `value:` by name, as `provider`
-(`:271-273`) and `flutter_state_notifier` (`:173-175`) do. The grid's `lib` has 91 positional
-`Provider<...>.value(` calls to change.
+(`:271-273`) and `flutter_state_notifier` (`:173-175`) do. The grid has 93 positional
+`Provider<...>.value(` calls in its `lib` directories to change, and 213 more in 50 other
+files, mostly tests. genesis has one outside `packages/tree`:
+`packages/typesetting/test/render_region_test.dart:426`.
 
 ## 10. `Availability<T>` stays in the grid (Q9)
 
-`Availability<T>` (`grid/packages/grid/lib/src/availability.dart:42`) is used by three files,
-all in the grid. `Failed(error, retryAt)` carries the grid's retry policy. After sections 3
+`Availability<T>` (`grid/packages/grid/lib/src/availability.dart:42`) is used only in the
+grid: by that file, by `grid_workflows/lib/src/harness/interactive.dart`, by one example and
+by tests. `Failed(error, retryAt)` carries the grid's retry policy. After sections 3
 and 4 the cluster needs nothing from it: a service that may be absent is a nullable provider,
 and a live thing whose readiness changes is a value its owner provides. The grid's
 `AvailabilityProvider` is already `Provider<Availability<T>>.value(...)`. Neither `provider`
@@ -708,7 +740,8 @@ removed as signatures.
 
 | genesis | `provider` / `flutter_state_notifier` | Difference kept | Reason |
 |---|---|---|---|
-| `InheritedProvider<T>`, abstract, with `InheritedProviderState` | `InheritedProvider<T>` with a callback constructor and a private `_DelegateState` | The state and its hooks are public; there is no callback constructor. | An interface with protected hooks comes before a callback (the owner, 2026-12-24). |
+| `InheritedProvider<T>`, abstract, with `InheritedProviderState` | `InheritedProvider<T>` with a callback constructor, an `InheritedProvider.value` constructor (`inherited_provider.dart:82`) and a private `_DelegateState` | The state and its hooks are public; there is neither constructor. | An interface with protected hooks comes before a callback (the owner, 2026-12-24). |
+| `InheritedProviderState.hasValue`, `.value`, `.setValue` | `InheritedContext<T>` with `value`, `hasValue`, `markNeedsNotifyDependents` (`:319-338`) | The members are on the state, and there is no context subtype. | A custom provider holds its state, not its element. |
 | `InheritedProviderElement<T>`, one element | `_InheritedProviderElement` and `_InheritedProviderScopeElement`, two | One element. | Cost on the tree. |
 | `Provider({create, dispose, child, key})` | `Provider({key, create, dispose, lazy, builder, child})` | No `lazy`, no `builder`. | Section 8.4. |
 | `Provider.value({value, child, key})` | `Provider.value({key, value, updateShouldNotify, builder, child})` | No `updateShouldNotify` parameter, no `builder`. | The hook on the state is the interface; a parameter is a callback and waits until it is asked for. |
@@ -720,14 +753,18 @@ removed as signatures.
 | `ProxyProvider0<R>`, `ProxyProvider<T, R>` to `ProxyProvider6` | the same | No `lazy`, `builder` or `updateShouldNotify` parameter. A required input that is absent means no value; `provider` throws from `Provider.of`. | Section 8.4; D3 of the nullability entry. |
 | `ProxyProviderBuilder<T, R>` to `ProxyProviderBuilder6` | the same | None. | |
 | `MultiProvider({providers, child, key})` | `MultiProvider({key, providers, child, builder})` | No `builder`. No merging until it is measured. | Section 8.4; row 8 of section 1. |
-| `Nest`, `SingleChildComponent`, `SingleChildStatelessComponent`, `SingleChildStatefulComponent` | `Nested`, `SingleChildWidget`, `SingleChildStatelessWidget`, `SingleChildStatefulWidget` (`package:nested`) | `Nest` for `Nested`; `Component` for `Widget`. | `Component` is genesis's word for `Widget` throughout. `Nest` stays by row 8. |
+| `Nest`, `SingleChildComponent`, `SingleChildStatelessComponent`, `SingleChildStatefulComponent`, `SingleChildState` | `Nested`, `SingleChildWidget`, `SingleChildStatelessWidget`, `SingleChildStatefulWidget`, `SingleChildState` (`package:nested`) | `Nest` for `Nested`; `Component` for `Widget`. | `Component` is genesis's word for `Widget` throughout. `Nest` stays by row 8. |
+| not taken | `SingleChildBuilder` (`package:nested`) | | A callback component; this design adds no user for it. |
 | `Consumer<T>` | `Consumer<T>` | None. | |
 | not taken | `Consumer2` to `Consumer6`, `Selector`, `Selector0` to `Selector6` | | Section 8.4. |
 | `StateNotifierProvider({create, child, key})` | `StateNotifierProvider({key, create, lazy, builder, child})` | No `lazy`, no `builder`. Two elements, not five. `read` is refused inside `update` in every mode, not under `assert` only (`:281-288`). `update(watch)` runs when a watched value changes and not on every rebuild of the parent. | Section 8.4; cost; release invariants; the mixin's `update` cannot see the new configuration. |
 | `StateNotifierProvider.value({value, child, key})` | `StateNotifierProvider.value({key, value, builder, child})` | No `builder`. | Section 8.4. |
-| `StateNotifier`, `RemoveListener`, `ErrorListener`, `StateNotifierListenerError`, `LocatorMixin`, `Locator`, `DependencyNotFoundException` | the same, exported from `state_notifier` | `flutter_state_notifier` hides `Locator` because `provider` declares the same typedef (`provider.dart:743`). genesis exports `state_notifier`'s. | genesis has one declaration of it. |
+| `StateNotifier`, `RemoveListener`, `ErrorListener`, `StateNotifierListenerError`, `LocatorMixin`, `Locator`, `DependencyNotFoundException` | the same, exported from `state_notifier` | `flutter_state_notifier` hides `Locator` (`:10`), and `provider` declares the same typedef (`provider.dart:743`). genesis exports `state_notifier`'s. | genesis has one declaration of it. |
 | not taken | `StateNotifierBuilder` | | A callback; `watch` beneath a `StateNotifierProvider.value` does it. |
-| not taken | `ChangeNotifierProvider`, `ListenableProvider`, `ValueListenableProvider`, `FutureProvider`, `StreamProvider`, `DeferredInheritedProvider` | | `state_notifier` is the one reactive primitive. A stream is `Watch`, which this design does not touch. |
+| not taken | `ChangeNotifierProvider`, `ChangeNotifierProxyProvider` and its `0` and `2` to `6` forms, `ListenableProvider`, `ListenableProxyProvider` and its `0` and `2` to `6` forms, `ValueListenableProvider`, `FutureProvider`, `StreamProvider`, `DeferredInheritedProvider`, and the typedefs `StartListening`, `DeferredStartListening`, `ErrorBuilder` | | `state_notifier` is the one reactive primitive. A stream is `Watch`, which this design does not touch. |
+| not taken | the typedefs `UpdateShouldNotify`, `ProviderBuilder`, `ShouldRebuild` | | They type parameters genesis does not take: `updateShouldNotify`, and the builders of `Selector`. |
+| not taken | `Provider.debugCheckInvalidValueType` (`provider.dart:418`), which rejects a `Listenable` or a `Stream` given to a plain `Provider` | | genesis has no listenable provider to send the author to. A `StateNotifier` given to a plain `Provider` is provided as a value and nothing listens to it; the README says so. |
+| not taken | `ReassembleHandler`, `ProviderBinding` | | Hot reload and Flutter's devtools. |
 | none | none | `ProviderScope`, `AvailabilityRegistry` are removed. | Section 3.2. |
 
 ## 12. The order of work
@@ -771,7 +808,7 @@ In other repositories, each filed in its own store once bead 12 has released:
 
 | Repository | What changes |
 |---|---|
-| grid | 91 positional `Provider<...>.value(` calls take `value:`; six `ProviderScope(` calls are deleted; `admission_test.dart:92` drops `TreeLifecycleParticipant`. Its `ProvidingEffect` classes are the subject of grid-6158, which waited on this design for what a provider is. |
+| grid | 306 positional `Provider<...>.value(` calls take `value:` (93 in `lib` directories, 213 in tests and examples); 49 `ProviderScope(` calls are deleted (six in `lib`); `admission_test.dart:92` drops `TreeLifecycleParticipant`. Its `ProvidingEffect` classes are the subject of grid-6158, whose draft has a step mount a provider and so builds on what a provider is here. |
 | lenny | Nothing today. `grid_assets/leonard_grid_assets` pins `genesis_tree: ^0.4.0`; it gets a bead when it moves to the new version. |
 
 Not part of this work: `ProcessProvider` and `Process` (genesis-ax3), a build that throws
@@ -844,6 +881,9 @@ Register entries this amends, each through the docket when the beads are built:
 | `genesis#state-notifier-is-the-reactive-primitive-of-genesis` | D3 held the locator back "until genesis has designed it". The new entry is that design. |
 | `genesis#a-kept-handle-is-watched-and-nothing-is-looked-up-at-disposal` | D5 gains the case of a value that goes absent. Its surfaces gain the new provider files. |
 | `genesis#lifecycle-phase-guard-is-public-tree-api` | Unchanged in force. `InheritedProviderElement` is one more driver that uses the guard, and `LifecycleProvider` is one fewer. |
+| `genesis#a-binding-drives-the-frame-and-each-renderer-has-its-own-vocabulary` | D5 says "The provider registry and the notifier provider deliver through it when the tree has a binding". The registry is removed, and the delivery of a notifier's change moves into the base of every provider. |
+| `genesis#a-value-from-read-is-not-stored` | Its Confirmation says the entry is falsified by a report "on a `read` declared outside `genesis_tree`". `LocatorMixin.read` is declared in `state_notifier`, so bead 11 needs that clause changed before it reports there. |
+| `genesis#a-failed-build-leaves-no-element-unheld-and-is-finished` | Its surfaces name `lifecycle_provider.dart`, which is deleted, and `provider.dart`, which is split. |
 
 ## 14. Proposals that no ruling covers
 
@@ -870,7 +910,11 @@ attack each, and the owner approves them with the document or changes them.
 10. **The typedef names**: `ProxyProviderBuilder` taken from `provider`; `ProviderCreate` and
     `ProviderDispose` kept (section 11).
 11. **One extension, `ProviderBuildContext`**, where `provider` has three (section 11).
-12. **`flutter_state_notifier` sets the notifier's `onError`** to report through Flutter
+12. **The hook for a new configuration is named `didUpdateComponent`**, after Flutter's
+    `State.didUpdateWidget` (section 5.1). The recommendation the owner approved under Q3 called
+    it `didUpdateProvider`. genesis's `State` has no such hook today.
+13. **`flutter_state_notifier` sets the notifier's `onError`** to report through Flutter
     (`:252-258`) and asserts that the notifier has no listeners yet (`:267-275`). genesis does
     neither: an error from a listener goes to the zone, as `state_notifier` does when
-    `onError` is null (`state_notifier.dart:232-236`).
+    `onError` is null (`state_notifier.dart:232-236`), and the assignment to `state` then
+    throws `StateNotifierListenerError` to its caller (`:239-241`), as it always does.
