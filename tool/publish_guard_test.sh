@@ -176,8 +176,11 @@ expect_no_pass_line
 expect_curl_log
 ok
 
+# The package also has a test/ directory and no .pubignore: a hit of each shape
+# is relayed as its own refusal.
 run_guard scrub-register genesis_scrubbed-v1.0.0
 expect_status 1
+expect_stderr_line 'publish_guard: refused: scrub: packages/scrubbed/.pubignore: does not keep /test/ out of the archive'
 expect_stderr_line 'publish_guard: refused: scrub: packages/scrubbed/CHANGELOG.md:5: - Lands per the register.'
 expect_only_refused scrub
 expect_no_pass_line
