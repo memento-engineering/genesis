@@ -3,11 +3,13 @@
 # refuses known internal references and lets clean text (and its exemption)
 # through, tool/publish_scrub.sh's exit 0/1/2 cases, that it refuses a package
 # whose .pubignore does not keep an existing test/ or tool/ directory out of the
-# archive (no .pubignore, one line of the two, near misses of the line) and
-# passes one that keeps both out or has neither, that the pattern has one copy
-# in the repository, that docs/publishing.md points at the file rather than
-# carrying a literal grep, and that the runner's no-argument scan skips exactly
-# the packages whose pubspec says `publish_to: none`.
+# archive (no .pubignore, one line of the two, near misses of the line, a later
+# negation) and passes one that keeps both out or has neither, that it reports
+# every hit of a package that has several, that the pattern has one copy in the
+# repository, that docs/publishing.md points at the file rather than carrying a
+# literal grep, that the runner's no-argument scan skips exactly the packages
+# whose pubspec says `publish_to: none`, and that every package here keeps both
+# directories out.
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -130,6 +132,31 @@ run bash "$runner" "$work/bare"
 run bash "$runner" "$work/near"
 refused_only_for near test 'a near miss of the ignore line is refused'
 
+# Ignore files are read in order, so only a negation after the line undoes it.
+mkdir -p "$work/negated/test" "$work/restored/test"
+printf '%s\n' '/test/' '!/test/' >"$work/negated/.pubignore"
+printf '%s\n' '!/test/' '/test/' >"$work/restored/.pubignore"
+
+run bash "$runner" "$work/negated"
+refused_only_for negated test 'a negation after the ignore line is refused'
+
+run bash "$runner" "$work/restored"
+[ "$status" -eq 0 ] ||
+  fail "a negation before the ignore line passes (exit $status)"
+
+# Several hits in one package: each is printed and counted.
+mkdir -p "$work/several/test" "$work/several/tool"
+printf '%s\n' '- Lands per ADR-0003' >"$work/several/CHANGELOG.md"
+
+run bash "$runner" "$work/several"
+[ "$status" -eq 1 ] || fail "a package with several hits is refused (exit $status)"
+[ "$(cat "$work/stdout")" = "$work/several/.pubignore: does not keep /test/ out of the archive
+$work/several/.pubignore: does not keep /tool/ out of the archive
+$work/several/CHANGELOG.md:1: - Lands per ADR-0003" ] ||
+  fail 'every hit of a package with several is printed'
+grep -Fq -- 'publish_scrub: refused: 3 hit(s):' "$work/stderr" ||
+  fail 'the closing line counts every hit'
+
 # 5. The pattern has exactly one copy in the repository. In a git checkout the
 # files are those `git ls-files` lists, plus untracked files git does not
 # ignore (so a copy not yet committed counts too); in an export with no
@@ -210,5 +237,16 @@ run scrub_in_scan
   fail "the no-argument scan refuses a publish_to: none#x package (exit $status)"
 grep -Fxq -- "packages/odd/CHANGELOG.md:1: $reference" "$work/stdout" ||
   fail 'the no-argument scan scans a publish_to: none#x package'
+
+# 8. Every package here keeps both directories out, whether or not it has them
+# yet, and packages/tmux its handoff too.
+for directory in "$repo_root"/packages/*/; do
+  for line in /test/ /tool/; do
+    grep -Fxqs -- "$line" "$directory.pubignore" ||
+      fail "packages/$(basename "$directory")/.pubignore holds $line"
+  done
+done
+grep -Fxqs -- 'HANDOFF.md' "$repo_root/packages/tmux/.pubignore" ||
+  fail 'packages/tmux/.pubignore holds HANDOFF.md'
 
 echo 'test_publishing_scrub: passed'

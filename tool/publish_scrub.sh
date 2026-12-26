@@ -8,8 +8,11 @@
 # Also refuses a package that would ship its tests or its tools: one that has a
 # test/ or a tool/ directory which its .pubignore does not keep out of the
 # archive. The files under those directories are not scanned. The check asks for
-# the exact line "/test/" or "/tool/", and does not read the archive's file list
-# from "dart pub publish --dry-run", because that needs the network.
+# the exact line "/test/" or "/tool/" with no negation (a line that starts with
+# "!") after it, because a later negation can put the directory back. It does not
+# judge what a negation names: put the two lines last. It does not read the
+# archive's file list from "dart pub publish --dry-run", because that needs the
+# network.
 #
 # The pattern and its one exemption are read from tool/publish_scrub.txt
 # (override with PUBLISH_SCRUB_PATTERNS): line 1 is an extended regular
@@ -80,12 +83,22 @@ else
   done
 fi
 
+# keeps_out <package directory> <name>: exits 0 when the package's .pubignore
+# holds the exact line "/<name>/" and no negation after it. A missing or
+# unreadable .pubignore keeps nothing out.
+keeps_out() {
+  awk -v want="/$2/" '
+    $0 == want { kept = 1 }
+    /^!/ { kept = 0 }
+    END { exit kept ? 0 : 1 }
+  ' "$1/.pubignore" 2>/dev/null
+}
+
 hits=0
 for directory in ${directories[@]+"${directories[@]}"}; do
   for unshipped in test tool; do
     [ -d "$directory/$unshipped" ] || continue
-    # A missing or unreadable .pubignore keeps nothing out.
-    if ! grep -Fxqs -- "/$unshipped/" "$directory/.pubignore"; then
+    if ! keeps_out "$directory" "$unshipped"; then
       echo "$directory/.pubignore: does not keep /$unshipped/ out of the archive"
       hits=$((hits + 1))
     fi
