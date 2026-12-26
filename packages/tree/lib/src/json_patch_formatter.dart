@@ -24,6 +24,12 @@ import 'json_pointer.dart';
 /// The patch turns [document] of [DocumentChanges.before] into [document] of
 /// [DocumentChanges.after]. So the first patch a reader gets applies to `{}`.
 ///
+/// The call above loses changes when [format] throws, as it does for a NaN:
+/// [ChangePainter.take] has moved on by then, and the next patch starts from a
+/// document the reader never got. Where that can happen, keep the
+/// [ChangePainter.current] that was last sent and compare with
+/// [DocumentChanges.between].
+///
 /// It uses the operations `add`, `remove`, `replace` and `move`. A datum that
 /// a group kept under another name is a `remove` and an `add` of the datum as
 /// it was, and what changed inside it follows under the new name.
