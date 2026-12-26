@@ -19,10 +19,6 @@
 /// The base types these stand on, such as `RenderObject`, come from
 /// `package:genesis_tree/rendering.dart`. A painter needs only this library.
 ///
-/// `genesis_perception` declares components called `Node` and `Field` too. A
-/// file that imports both libraries hides one pair or imports one library
-/// with a prefix.
-///
 /// EXPERIMENTAL: this API may change before 1.0.
 library;
 

@@ -34,7 +34,7 @@ import 'outcome.dart';
 ///   (the same source of truth the LLM saw as `x-actions` in the tool schema),
 ///   for the affordance gate;
 /// - the target state's [Actionable] seam — for payload validation (gate 3)
-///   and enforcement (the `perceived()`/setState path).
+///   and enforcement (the `setState` path).
 final class ConsentRouter {
   /// Creates a router over a live [surface] and its [catalog].
   ///

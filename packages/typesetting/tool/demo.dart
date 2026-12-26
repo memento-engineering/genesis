@@ -5,7 +5,7 @@
 /// Run on a real terminal to watch the boxes update in place:
 ///   dart run tool/demo.dart --demo
 ///
-/// A live genesis_perception tree (`Node`/`Field`) typeset in the terminal:
+/// Data components of genesis_tree (`Node`/`Field`) typeset in the terminal:
 /// domain vocabulary mapped into render components by a stateless adapter,
 /// the way widgets compose RenderObjectWidgets. The entry shape is the whole
 /// point: attach a Stage through a binding, and painting just happens.
@@ -14,7 +14,8 @@ library;
 import 'dart:async';
 import 'dart:io';
 
-import 'package:genesis_perception/genesis_perception.dart';
+import 'package:genesis_tree/data.dart';
+import 'package:genesis_tree/genesis_tree.dart';
 import 'package:genesis_typesetting/genesis_typesetting.dart';
 
 Future<void> main(List<String> args) async {
@@ -122,7 +123,7 @@ Future<void> main(List<String> args) async {
   await feed.close();
 }
 
-/// The adapter: a perception [Node] (with [Field] leaves) rendered
+/// The adapter: a data [Node] (with [Field] leaves) rendered
 /// as a [Box] of `name: value` [Text] lines.
 class NodeBox extends StatelessComponent {
   const NodeBox(this.node, {this.accent = -1, super.key});

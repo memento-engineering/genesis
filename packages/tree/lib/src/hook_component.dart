@@ -1,5 +1,4 @@
-/// EXPERIMENTAL: this API may change before 1.0; it freezes only after a
-/// second consumer beyond perception adopts it.
+/// EXPERIMENTAL: this API may change before 1.0.
 ///
 /// `HookComponent` is the hooks-style stateful primitive — one class, one [build],
 /// state declared inline. It removes the `StatefulComponent` + separate `State<T>`

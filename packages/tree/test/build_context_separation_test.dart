@@ -29,7 +29,7 @@ class _StatefulProbeState extends State<_StatefulProbe> {
 }
 
 class _CaptureComponent extends StatelessComponent {
-  _CaptureComponent(this.onBuild);
+  _CaptureComponent(this.onBuild, {super.key});
   final void Function(BuildContext context) onBuild;
   @override
   Component build(BuildContext context) {
@@ -126,6 +126,20 @@ void main() {
       final rebuilt = owner.flush();
       expect(builds, 2);
       expect(rebuilt, equals([root]));
+    });
+
+    test('key is the key of the component', () {
+      final owner = BuildOwner();
+      addTearDown(owner.dispose);
+      BuildContext? captured;
+      owner.mountRoot(
+        _CaptureComponent(
+          (context) => captured = context,
+          key: const ValueKey('k'),
+        ),
+      );
+
+      expect(captured!.key, const ValueKey('k'));
     });
 
     test('handle captured in build() throws StateError after its element '

@@ -1,5 +1,11 @@
 # Conformance delta ledger — perception rebuild (A10 campaign)
 
+> **`genesis_perception` is retired (2026-12-26).** The package and the tests
+> this ledger names are gone from the repository, and what they still pinned is
+> in `packages/tree/test/`. The ledger stays as the record of the rebuild. For
+> what replaces each name, see
+> [`component-element-migration.md`](component-element-migration.md#genesis_perception-is-retired).
+
 lenny's perception test suite (`com.nicospencer/lenny/packages/perception/test/`)
 is the conformance gate for the perception rebuild on the tree spine
 (ADR-0001 Decision 8: one campaign, perception's existing suite as the gate,

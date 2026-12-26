@@ -3,8 +3,9 @@ import 'dart:io';
 
 import 'package:genesis_consent/genesis_consent.dart';
 import 'package:genesis_dialogue/genesis_dialogue.dart';
-import 'package:genesis_perception/genesis_perception.dart';
 import 'package:genesis_taxonomy/genesis_taxonomy.dart';
+import 'package:genesis_tree/data.dart';
+import 'package:genesis_tree/genesis_tree.dart';
 import 'package:test/test.dart';
 
 import 'src/consent_fixture.g.dart';
@@ -496,6 +497,7 @@ void main() {
         'a': {'component': 'live'},
       }),
     );
+    final a = findByKey(root, 'a')!;
     expect(
       () => router.apply(
         _form({
@@ -506,9 +508,9 @@ void main() {
         isA<StateError>().having((e) => e.message, 'message', 'dispose boom'),
       ),
     );
-    final keys = <Object?>[];
-    root.visitChildren((c) => keys.add(c.key));
-    expect(keys, [const ValueKey('c')]);
+    expect(findByKey(root, 'c')!.mounted, isTrue);
+    expect(findByKey(root, 'a'), isNull);
+    expect(a.mounted, isFalse);
     expect(router.route(press('c')), isA<Applied>());
   });
 }

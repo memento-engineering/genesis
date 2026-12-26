@@ -4,7 +4,6 @@ environment:
   sdk: ^3.11.0
 workspace:
   - packages/tree
-  - packages/perception
   - packages/foundation
   - packages/taxonomy
   - packages/typesetting
@@ -39,7 +38,7 @@ melos:
     # ---------- private sub-scripts (not listed by melos run) ----------
     test:dart:
       private: true
-      description: dart test on pure-Dart packages (tree, perception)
+      description: dart test on pure-Dart packages
       exec: dart test
       packageFilters:
         flutter: false

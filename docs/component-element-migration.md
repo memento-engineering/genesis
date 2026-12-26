@@ -64,7 +64,7 @@ shows the new shape.
 `TreeLifecycleParticipant`, `TreeSnapshotReader`, `TreeWatchingReader`, and
 `TreeDependencyScope` remain. They describe composition, attention, hook
 values, or tree-wide lifecycle rather than the retired configuration/mounted
-node metaphor. Perception/Node/Field and render-domain nouns remain meaningful
+node metaphor. `Node`, `Field` and render-domain nouns remain meaningful
 domain vocabulary.
 
 The source API is `TreeNode.componentType`, but diagnostics contract version 1
@@ -78,13 +78,34 @@ for existing analyzer configurations while their messages name `BuildContext`.
 |---|---|
 | `genesis_foundation` | `TreeNode.componentType`; deprecated `seedType` source bridges; stable wire key |
 | `genesis_tree` | canonical spine, composition families, hooks, providers, and forwarding compatibility |
-| `genesis_perception` | rebased public tree signatures; domain vocabulary and harvest behavior unchanged |
+| `genesis_perception` | retired: see [below](#genesis_perception-is-retired) |
 | `genesis_taxonomy` | component factories and builder; generated registries regenerated from catalogs |
 | `genesis_typesetting` | render component/element descendants and parent links |
 | `genesis_dialogue` | `BuildOwner`, `rootElement`, canonical keyed reconciliation |
 | `genesis_consent` | fresh `Element` traversal and `rootElement`; action gates unchanged |
 | `genesis_lint` | canonical and legacy context/element recognition; stable diagnostic codes |
 | `genesis_console` | canonical owner, state, render, and dump terminology |
+
+## genesis_perception is retired
+
+The package is gone from this repository. The data renderer of `genesis_tree`
+holds its vocabulary, and the spine holds the rest. There is no compatibility
+library: a consumer moves to these names.
+
+| In the package | Replacement |
+|---|---|
+| `Node`, `Field` | the same names from `package:genesis_tree/data.dart`; `Field` takes null, a bool, a number, a string or an enum |
+| `Perception`, `PerceptionElement`, `NodeElement`, `FieldElement` | none; the elements of the data renderer are private |
+| `PerceptionOwner`, `flushHarvest`, `onNeedsHarvest` | `TreeBinding` |
+| `PerceptionContext`, `perceptionId`, `markNeedsHarvest` | `BuildContext`, `elementId`, `markNeedsRebuild` |
+| `StatelessPerception`, `StatefulPerception`, `PerceptionState`, `perceived`, `InheritedPerception` | `StatelessComponent`, `StatefulComponent`, `State`, `setState`, `InheritedComponent` |
+| `serializePerceptionFragment` | a `Document` with a `JsonPainter` |
+| `projectPerceptionTree` | none; `toStringDeep()` dumps an element tree as text |
+
+A data `Node` is a render component, which the package's `Node` was not. It
+stands beneath a `Document`, and not inside another renderer such as a
+`Stage`. `visitChildren` of its element gives an internal element around each
+child, not the child itself.
 
 ## Behavioral contract
 

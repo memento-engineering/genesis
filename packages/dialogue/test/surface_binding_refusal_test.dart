@@ -1,11 +1,13 @@
 // Guards a surface whose mount the binding refuses: it must be left as it
 // was before the call, with nothing mounted and nothing to apply to.
 import 'package:genesis_dialogue/genesis_dialogue.dart';
-import 'package:genesis_perception/genesis_perception.dart';
 import 'package:genesis_taxonomy/genesis_taxonomy.dart';
+import 'package:genesis_tree/data.dart';
+import 'package:genesis_tree/genesis_tree.dart';
 import 'package:test/test.dart';
 
 import 'src/dialogue_fixture.g.dart';
+import 'src/document_surface.dart';
 
 UpdateComponents _form(String surfaceId, String name) => UpdateComponents(
   surfaceId: surfaceId,
@@ -44,8 +46,7 @@ void main() {
     expect(refused.surfaceId, isNull);
     expect(refused.appliedMessage, isNull);
     expect(() => refused.apply(_form('b', 'from b')), throwsStateError);
-    late Element field;
-    attached.rootElement!.visitChildren((child) => field = child);
+    final field = elementById(attached.rootElement!, 'f_name');
     expect((field.component as Field).value, 'from a');
   });
 }

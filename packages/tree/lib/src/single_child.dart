@@ -1,5 +1,4 @@
-/// EXPERIMENTAL: this API may change before 1.0; it freezes only after a
-/// second consumer beyond perception adopts it.
+/// EXPERIMENTAL: this API may change before 1.0.
 ///
 /// The single-child *link* vocabulary: a declarative way to stack a list of
 /// wrapping seeds into a vertical spine — the `Nested`/`MultiProvider` shape,

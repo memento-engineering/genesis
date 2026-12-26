@@ -2,14 +2,14 @@
 /// render-tree structure suite.
 ///
 /// Threading is asserted as explicit render-tree adjacency: the regions of
-/// render elements separated by Watch/Stateless wrappers (and perception's
-/// Node) still attach to the right parent region, exactly as
+/// render elements separated by Watch/Stateless wrappers (and a
+/// container component) still attach to the right parent region, exactly as
 /// RenderObjectWidgets compose across component widgets.
 library;
 
 import 'dart:async';
 
-import 'package:genesis_perception/genesis_perception.dart';
+import 'package:genesis_tree/genesis_tree.dart';
 import 'package:genesis_tree/rendering.dart';
 import 'package:genesis_typesetting/genesis_typesetting.dart';
 import 'package:test/test.dart';
@@ -109,7 +109,7 @@ void main() {
       binding.dispose();
     });
 
-    test('render elements under a perception Node attach across it', () {
+    test('render elements under a container component attach across it', () {
       final binding = TreeBinding();
       binding.attachRoot(
         Stage(
@@ -117,8 +117,7 @@ void main() {
           height: 10,
           sink: RecordingSink(),
           children: const [
-            Node(
-              'group',
+            Group(
               children: [
                 Box(title: 'a', key: ValueKey('a')),
                 Box(title: 'b', key: ValueKey('b')),
@@ -135,7 +134,8 @@ void main() {
         expect(
           identical(box.parent, stage.region),
           isTrue,
-          reason: 'perception Node must be transparent to the render tree',
+          reason:
+              'a container component must be transparent to the render tree',
         );
       }
 
@@ -240,8 +240,7 @@ void main() {
           children: [
             Watch<List<String>>(
               order.stream,
-              (keys) => Node(
-                'boxes',
+              (keys) => Group(
                 children: [
                   for (final k in keys)
                     Box(

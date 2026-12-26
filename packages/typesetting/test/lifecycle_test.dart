@@ -6,7 +6,7 @@ library;
 
 import 'dart:async';
 
-import 'package:genesis_perception/genesis_perception.dart';
+import 'package:genesis_tree/genesis_tree.dart';
 import 'package:genesis_typesetting/genesis_typesetting.dart';
 import 'package:test/test.dart';
 
@@ -104,7 +104,7 @@ List<RenderRegion> _regions(StageElement stage) => stage.region.regions;
 
 /// Shows [child] and logs its disposal.
 class _Logged extends StatefulComponent {
-  const _Logged(this.name, this.log, {this.child = const Node('leaf')});
+  const _Logged(this.name, this.log, {this.child = const Group()});
 
   final String name;
   final List<String> log;
@@ -292,7 +292,7 @@ void main() {
         if (visible) return _LoggedBox(log, title: 'gone');
         // A repaint queued in the removing frame must not survive removal.
         box.markNeedsPaint();
-        return const Node('empty');
+        return const Group();
       }, initialValue: true),
     ]);
     box = _regions(stage).last;
@@ -376,17 +376,16 @@ void main() {
           },
           children: [
             _Logged('ctl', log, child: _Logged('gone', log)),
-            _Live((s) => other = s, (_) => const Node('other')),
+            _Live((s) => other = s, (_) => const Group()),
           ],
         ),
       );
       final ctl = _find(binding.rootElement!, (e) => e.component is _Logged);
-      void update() =>
-          ctl.update(_Logged('ctl', log, child: const Node('none')));
+      void update() => ctl.update(_Logged('ctl', log, child: const Group()));
       await pumpEventQueue();
       if (inFrame) {
         onFrame = update;
-        // Node is no render element, so the rebuild alone gives a frame.
+        // Group is no render element, so the rebuild alone gives a frame.
         other.poke();
       } else {
         update();

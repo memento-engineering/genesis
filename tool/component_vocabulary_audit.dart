@@ -114,11 +114,6 @@ const _compatibilityAllowlist = <String, Set<String>>{
     'SproutContext',
     'SproutBranch',
   },
-  'packages/perception/lib/src/perception_context.dart': {
-    'branchId',
-    'dependOnInheritedSeedOfExactType',
-    'getInheritedSeedOfExactType',
-  },
   'packages/taxonomy/lib/src/component_tree_builder.dart': {'buildSeedTree'},
   'packages/taxonomy/lib/src/tree_builder.dart': {'buildSeedTree'},
   'packages/taxonomy/lib/src/registry_runtime.dart': {'SeedFactoryFn'},
@@ -231,7 +226,6 @@ void _checkReleaseMetadata(List<String> failures) {
   const versions = <String, String>{
     'foundation': '0.3.0',
     'tree': '0.5.0',
-    'perception': '0.4.0',
     'taxonomy': '0.2.0',
     'typesetting': '0.2.0',
     'dialogue': '0.2.0',
@@ -258,25 +252,16 @@ void _checkReleaseMetadata(List<String> failures) {
 
   const floors = <String, List<String>>{
     'packages/tree/pubspec.yaml': ['genesis_foundation: ^0.3.0'],
-    'packages/perception/pubspec.yaml': [
-      'genesis_foundation: ^0.3.0',
-      'genesis_tree: ^0.5.0',
-    ],
     'packages/taxonomy/pubspec.yaml': ['genesis_tree: ^0.5.0'],
-    'packages/typesetting/pubspec.yaml': [
-      'genesis_tree: ^0.5.0',
-      'genesis_perception: ^0.4.0',
-    ],
+    'packages/typesetting/pubspec.yaml': ['genesis_tree: ^0.5.0'],
     'packages/dialogue/pubspec.yaml': [
       'genesis_taxonomy: ^0.2.0',
       'genesis_tree: ^0.5.0',
-      'genesis_perception: ^0.4.0',
     ],
     'packages/consent/pubspec.yaml': [
       'genesis_dialogue: ^0.2.0',
       'genesis_taxonomy: ^0.2.0',
       'genesis_tree: ^0.5.0',
-      'genesis_perception: ^0.4.0',
     ],
     'apps/console/pubspec.yaml': [
       'genesis_consent: ^0.2.0',

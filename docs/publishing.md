@@ -14,8 +14,8 @@ between.)
   links) is a bug in the release state, not a steady state.
 - **Docs-only refresh** — pub.dev renders the README/CHANGELOG/dartdoc frozen
   into the archive at publish time, never GitHub. Docs-only releases are cheap
-  and encouraged (precedent: `genesis_perception` 0.1.1, `genesis_tree`
-  0.1.5); say "Docs only, no API changes" in the CHANGELOG.
+  and encouraged (precedent: `genesis_tree` 0.1.5); say "Docs only, no API
+  changes" in the CHANGELOG.
 
 ## Version discipline (pre-1.0, with real consumers)
 
@@ -30,7 +30,7 @@ between.)
   handle just delegates.
 - **Cross-package coherence:** when a sibling consumes API introduced in
   version X, tighten the sibling's constraint to `^X` in the same change
-  (precedent: `perception` → `genesis_tree: ^0.1.4`) and release in
+  (precedent: a sibling that consumes a new `genesis_tree` API) and release in
   dependency order so a resolved pair is always coherent.
 
 ## Pre-publish gates — all mandatory, in order
@@ -62,7 +62,7 @@ between.)
 ## Publishing
 
 - **Dependency order:** `foundation` → `tree` →
-  { `perception`, `taxonomy`, `typesetting` } → `dialogue` → `consent`.
+  { `taxonomy`, `typesetting` } → `dialogue` → `consent`.
   `tmux` and `lint` depend on no sibling and are released at any time.
   Only `dependencies` entries set this order: a sibling under `dev_dependencies`
   does not count.

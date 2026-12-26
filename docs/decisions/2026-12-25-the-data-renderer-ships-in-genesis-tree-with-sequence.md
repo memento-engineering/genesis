@@ -19,6 +19,7 @@ register:
   obsoleted-by: null
   updated-by:
     - a-document-tells-its-painter-what-changed
+    - genesis-perception-is-retired
   bead: "genesis-5vo"
   legacy-id: null
 ---
