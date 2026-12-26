@@ -1,5 +1,6 @@
 import 'dart:collection';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:genesis_tree/data.dart';
 import 'package:genesis_tree/genesis_tree.dart';
@@ -187,6 +188,39 @@ Matcher refusesCycle(String name) => throwsA(
       ),
 );
 
+/// The message of the [ArgumentError] that building [value] throws.
+String refusalOf(Object? value) {
+  try {
+    write(value);
+  } on ArgumentError catch (error) {
+    return '${error.message}';
+  }
+  fail('$value was not refused');
+}
+
+/// A random value of the kinds that [JsonData] and [jsonEncode] both take.
+Object? randomValue(Random random, int depth) => switch (random.nextInt(
+  depth == 0 ? 6 : 9,
+)) {
+  0 => null,
+  1 => random.nextBool(),
+  2 => random.nextInt(2000) - 1000,
+  3 => random.nextDouble(),
+  4 => 'text "${random.nextInt(100)}"\n',
+  5 => Level.low,
+  6 => {
+    for (var i = random.nextInt(4); i > 0; i--)
+      'k${random.nextInt(9)}': randomValue(random, depth - 1),
+  },
+  7 => [
+    for (var i = random.nextInt(4); i > 0; i--) randomValue(random, depth - 1),
+  ],
+  _ => () {
+    final inner = {'told': randomValue(random, depth - 1)};
+    return Told(() => inner);
+  }(),
+};
+
 void main() {
   group('a scalar', () {
     test('is written as it is, and an enum by its name', () {
@@ -269,6 +303,34 @@ void main() {
       expect(write(<int, int>{}), '{"v":{}}');
     });
 
+    test('is written as jsonEncode writes it, for random values', () {
+      for (var seed = 0; seed < 300; seed++) {
+        final value = randomValue(Random(seed), 4);
+        expect(write(value), jsonEncode({'v': value}), reason: 'seed $seed');
+      }
+    });
+
+    test('mounts one element of its own for a whole value', () {
+      final value = {
+        'a': [
+          1,
+          {'b': null},
+        ],
+        'c': 'x',
+      };
+      final mounted = Mounted(value);
+      var count = 0;
+      void visit(Element element) {
+        if (element.component is JsonData) count++;
+        element.visitChildren(visit);
+      }
+
+      visit(mounted.binding.rootElement!);
+
+      expect(count, 1);
+      expect(mounted.text, jsonEncode({'v': value}));
+    });
+
     test('builds a node, a sequence of items and fields', () {
       final root =
           Mounted({
@@ -290,6 +352,31 @@ void main() {
 
     test('may be a Map<dynamic, dynamic> whose keys are strings', () {
       expect(write(<dynamic, dynamic>{'a': 1, 'b': 2}), '{"v":{"a":1,"b":2}}');
+    });
+
+    test('keeps a key given to JsonData on JsonData alone', () {
+      final key = GlobalKey();
+      final binding = TreeBinding();
+      addTearDown(binding.dispose);
+      binding.attachRoot(
+        Document(
+          painter: JsonPainter(StringBuffer()),
+          child: JsonData('v', 1, key: key),
+        ),
+      );
+
+      final below = <Key?>[];
+      void visit(Element element) {
+        if (element.component is JsonData) {
+          expect(element.component.key, same(key));
+          element.visitChildren((child) => below.add(child.component.key));
+        }
+        element.visitChildren(visit);
+      }
+
+      visit(binding.rootElement!);
+
+      expect(below, [isNull]);
     });
 
     test('gives no element the key of a wire id', () {
@@ -344,6 +431,50 @@ void main() {
 
       expect(told.calls, 2);
       expect(mounted.text, '{"v":{"count":2}}');
+
+      final nested = Told(() => 'in');
+      final deep = Mounted({
+        'a': [nested],
+      });
+      expect(nested.calls, 1);
+
+      deep.rebuild();
+
+      expect(nested.calls, 2);
+      expect(deep.text, '{"v":{"a":["in"]}}');
+    });
+
+    test('may change the map or list it stands in, which is read before', () {
+      final grown = <Object?>[];
+      grown.add(
+        Told(() {
+          grown.add(2);
+          return 1;
+        }),
+      );
+      expect(write(grown), '{"v":[1]}');
+
+      final shrunk = <Object?>[];
+      shrunk.addAll([Told(() => (shrunk..removeLast()).length), 2]);
+      expect(write(shrunk), '{"v":[1,2]}');
+
+      final added = <String, Object?>{};
+      added['a'] = Told(() => added['b'] = 2);
+      expect(write(added), '{"v":{"a":2}}');
+
+      final removed = <String, Object?>{};
+      removed['a'] = Told(() => removed.remove('b'));
+      removed['b'] = 2;
+      expect(write(removed), '{"v":{"a":2,"b":2}}');
+
+      final changed = <String, Object?>{};
+      changed['a'] = Told(() => changed['b'] = 9);
+      changed['b'] = 2;
+      expect(write(changed), '{"v":{"a":9,"b":2}}');
+
+      final changedList = <Object?>[];
+      changedList.addAll([Told(() => changedList[1] = 9), 2]);
+      expect(write(changedList), '{"v":[9,2]}');
     });
 
     test('that throws is not taken for a missing one', () {
@@ -408,6 +539,16 @@ void main() {
         }),
         refuses(Untold, 'item'),
       );
+
+      String message(String name) =>
+          'JsonData cannot show the Untold given for "$name". It shows null, '
+          'a bool, a number, a string, an enum, a map whose keys are all '
+          'strings, a list, and an object whose toJson takes no argument and '
+          'returns one of these.';
+      expect(refusalOf(Untold()), message('v'));
+      expect(refusalOf({'inner': Untold()}), message('inner'));
+      expect(refusalOf([Untold()]), message('item'));
+      expect(refusalOf({'told': Told(Untold.new)}), message('told'));
     });
   });
 
@@ -429,6 +570,24 @@ void main() {
       expect(told.calls, 1);
     });
 
+    test('is refused two levels down, by the name it stands under', () {
+      final inList = <Object?>[];
+      inList.add({'again': inList});
+      expect(
+        refusalOf(inList),
+        'The ${inList.runtimeType} given for "again" contains itself, so it '
+        'has no end and cannot be shown.',
+      );
+
+      final inMap = <String, Object?>{};
+      inMap['list'] = [inMap];
+      expect(
+        refusalOf(inMap),
+        'The ${inMap.runtimeType} given for "item" contains itself, so it '
+        'has no end and cannot be shown.',
+      );
+    });
+
     test('makes the frame throw when an update brings it', () {
       final mounted = Mounted({'a': 1});
       final list = <Object?>[];
@@ -441,6 +600,13 @@ void main() {
       final list = [1];
 
       expect(write({'a': list, 'b': list}), '{"v":{"a":[1],"b":[1]}}');
+      expect(
+        write({
+          'a': [list],
+          'b': {'c': list},
+        }),
+        '{"v":{"a":[[1]],"b":{"c":[1]}}}',
+      );
     });
   });
 
@@ -467,6 +633,48 @@ void main() {
       expect(after, hasLength(3));
       for (final child in after) {
         expect(child, same(before[child.name]));
+      }
+
+      final nested = Mounted({
+        'a': 1,
+        'b': {'x': 2},
+      });
+      RenderData child(RenderData parent, String name) => parent.children
+          .cast<RenderData>()
+          .singleWhere((child) => child.name == name);
+      final a = child(nested.root!, 'a');
+      final b = child(nested.root!, 'b');
+      final x = child(b, 'x');
+
+      nested.show({
+        'b': {'x': 2},
+        'a': 1,
+      });
+
+      expect(nested.text, '{"v":{"b":{"x":2},"a":1}}');
+      expect(child(nested.root!, 'a'), same(a));
+      expect(child(nested.root!, 'b'), same(b));
+      expect(child(b, 'x'), same(x));
+    });
+
+    test('keeps the render object of each entry, whatever its kind', () {
+      final kinds = <String, (Object?, Object?)>{
+        'maps': ({'x': 1}, {'x': 2}),
+        'lists': ([1], [2]),
+        'enums': (Colour.red, Colour.green),
+        'objects shown as a scalar': (Told(() => 1), Told(() => 2)),
+        'objects shown as a map': (Told(() => {'x': 1}), Told(() => {'x': 2})),
+      };
+      for (final MapEntry(key: kind, value: (a, b)) in kinds.entries) {
+        final mounted = Mounted({'a': a, 'b': b});
+        final before = mounted.root!.children.cast<RenderData>().toList();
+
+        mounted.show({'b': b, 'a': a});
+
+        final after = mounted.root!.children.cast<RenderData>();
+        expect(after.map((child) => child.name), ['b', 'a'], reason: kind);
+        expect(after.first, same(before.last), reason: kind);
+        expect(after.last, same(before.first), reason: kind);
       }
     });
 

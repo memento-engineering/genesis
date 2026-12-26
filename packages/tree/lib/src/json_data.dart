@@ -29,6 +29,10 @@ import 'stateless.dart';
 /// ])
 /// ```
 ///
+/// One element builds the whole tree, however deep [value] is: no [JsonData]
+/// stands inside another. A value that is refused anywhere in it is refused
+/// before any of the tree is built.
+///
 /// `toJson` is called in every build of this component, once for a value, and
 /// its result is not kept. It has to return a scalar, an enum that declares no
 /// `toJson`, a map or a list. The items of that map or list are values in
@@ -60,9 +64,7 @@ final class JsonData extends StatelessComponent {
   ///
   /// It checks nothing: a [value] that cannot be shown throws [ArgumentError]
   /// when the component builds.
-  const JsonData(this.name, this.value, {super.key}) : _enclosing = null;
-
-  const JsonData._within(this._enclosing, this.name, this.value, {super.key});
+  const JsonData(this.name, this.value, {super.key});
 
   /// The name of the datum within its parent.
   final String name;
@@ -75,76 +77,86 @@ final class JsonData extends StatelessComponent {
   /// is then shown.
   final Object? value;
 
-  // The values this one stands inside, or null at the top.
-  final _Enclosing? _enclosing;
-
   @override
-  Component build(BuildContext context) {
-    final value = this.value;
-    final shown = _show(value, _enclosing);
-    if (shown != null) return shown;
-
-    final toJson = _toJsonOf(value);
-    if (toJson == null) throw _unsupported(value);
-    final enclosing = _enter(value!, _enclosing);
-    final json = toJson();
-    return _show(json, enclosing) ?? (throw _unsupported(json));
-  }
-
-  // The component for a value that is shown as it is, or null for one that
-  // has to be asked for its `toJson` or refused.
-  Component? _show(Object? value, _Enclosing? enclosing) {
-    switch (value) {
-      case null || bool() || num() || String():
-        return Field(name, value);
-      case Enum() when _toJsonOf(value) == null:
-        return Field(name, value);
-      case Map<Object?, Object?>()
-          when value.keys.every((entry) => entry is String):
-        final inside = _enter(value, enclosing);
-        return Node(
-          name,
-          children: [
-            for (final MapEntry(key: entry as String, :value) in value.entries)
-              JsonData._within(inside, entry, value, key: _EntryKey(entry)),
-          ],
-        );
-      case List<Object?>():
-        final inside = _enter(value, enclosing);
-        return Sequence(
-          name,
-          children: [
-            for (final item in value) JsonData._within(inside, 'item', item),
-          ],
-        );
-      default:
-        return null;
-    }
-  }
-
-  // The chain for what is built beneath [value].
-  _Enclosing _enter(Object value, _Enclosing? enclosing) {
-    for (var outer = enclosing; outer != null; outer = outer.outer) {
-      if (identical(outer.value, value)) {
-        throw ArgumentError(
-          'The ${value.runtimeType} given for "$name" contains itself, so it '
-              'has no end and cannot be shown.',
-          'value',
-        );
-      }
-    }
-    return _Enclosing(value, enclosing);
-  }
-
-  // The value is left out of the error: it may be a whole document.
-  ArgumentError _unsupported(Object? value) => ArgumentError(
-    'JsonData cannot show the ${value.runtimeType} given for "$name". It '
-        'shows null, a bool, a number, a string, an enum, a map whose keys '
-        'are all strings, a list, and an object whose toJson takes no '
-        'argument and returns one of these.',
-    'value',
-  );
+  Component build(BuildContext context) => _componentFor(name, value);
 }
+
+// The complete tree for [value], which stands inside [outer] and is keyed by
+// [key]. A value that a `toJson` [returned] is not asked for its own.
+//
+// A map or a list is copied before anything in it is shown, because a `toJson`
+// in it may change it.
+Component _componentFor(
+  String name,
+  Object? value, {
+  _Enclosing? outer,
+  Key? key,
+  bool returned = false,
+}) {
+  switch (value) {
+    case null || bool() || num() || String():
+      return Field(name, value, key: key);
+    case Enum() when _toJsonOf(value) == null:
+      return Field(name, value, key: key);
+    case Map<Object?, Object?>()
+        when value.keys.every((entry) => entry is String):
+      final inside = _enter(name, value, outer);
+      return Node(
+        name,
+        key: key,
+        children: [
+          for (final MapEntry(key: entry as String, :value) in [
+            ...value.entries,
+          ])
+            _componentFor(entry, value, outer: inside, key: _EntryKey(entry)),
+        ],
+      );
+    case List<Object?>():
+      final inside = _enter(name, value, outer);
+      return Sequence(
+        name,
+        key: key,
+        children: [
+          for (final item in [...value])
+            _componentFor('item', item, outer: inside),
+        ],
+      );
+    default:
+      final toJson = returned ? null : _toJsonOf(value);
+      if (toJson == null) throw _unsupported(name, value);
+      final inside = _enter(name, value, outer);
+      return _componentFor(
+        name,
+        toJson(),
+        outer: inside,
+        key: key,
+        returned: true,
+      );
+  }
+}
+
+// The chain for what stands inside [value], which is given for [name].
+_Enclosing _enter(String name, Object value, _Enclosing? outer) {
+  for (var link = outer; link != null; link = link.outer) {
+    if (identical(link.value, value)) {
+      throw ArgumentError(
+        'The ${value.runtimeType} given for "$name" contains itself, so it '
+            'has no end and cannot be shown.',
+        'value',
+      );
+    }
+  }
+  return _Enclosing(value, outer);
+}
+
+// The value is left out of the error: it may be a whole document.
+ArgumentError _unsupported(String name, Object? value) => ArgumentError(
+  'JsonData cannot show the ${value.runtimeType} given for "$name". It '
+      'shows null, a bool, a number, a string, an enum, a map whose keys '
+      'are all strings, a list, and an object whose toJson takes no '
+      'argument and returns one of these.',
+  'value',
+);
 
 // Reads the method and does not call it, so that a NoSuchMethodError thrown
 // inside it is not taken for a missing method.
@@ -158,7 +170,7 @@ Object? Function()? _toJsonOf(Object? value) {
   return method is Object? Function() ? method : null;
 }
 
-// One value that a JsonData stands inside, and those outside that one.
+// One value that another stands inside, and those outside that one.
 final class _Enclosing {
   const _Enclosing(this.value, this.outer);
 
