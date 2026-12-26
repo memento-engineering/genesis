@@ -22,8 +22,8 @@ on `feature/render-tree`. References to Flutter are to `packages/flutter/lib/src
 to `packages/jaspr/lib/src/`.
 
 The sample code is a sketch. None of it has been compiled. One reviewer built a prototype of
-the first draft from a copy of the branch and ran probes on it; section 14 says what was
-checked and how.
+each of the first two drafts from a copy of the branch and ran probes on it; section 14 says
+what was checked and how.
 
 ---
 
@@ -52,7 +52,8 @@ Q1 is the alternative that was put to him, not the recommendation, which was to 
 error at the element's own slot in its parent.
 
 Q8 was put to him with an incomplete account of Flutter, and the review found that the ruling
-needs one exemption to hold. Section 8 gives both, and section 13 asks him to confirm it.
+needs one exemption to hold. Section 8 gives both. The review also found a cost of the ruling
+on Q5 that he was not told (section 7). Section 13 asks him to confirm both.
 
 ## 2. What happens today
 
@@ -315,10 +316,21 @@ again. Two elements of `genesis_tree` need a change for that:
   flutter_hooks, the hooks a build reached before it threw are kept, and the next build reads
   them by position and registers only those past the end.
 - `HookElement.performRebuild` schedules the effects a build queued (`:159-162`). The effects
-  of a build that threw are not run; the next build that returns queues them again.
+  of a build that threw are not run. Each stays owed: the next build that returns queues it
+  whatever its keys. An effect hook stores its new keys when the build reaches it (`:249`), so
+  without this the next build would see equal keys and the effect would never run.
 
-The provider's refusal of a switch between `create:` and `value:` is the same kind of case. It
-belongs to the provider beads: the refusal must be thrown before the state changes anything.
+A provider that refuses a switch between `create:` and `value:` is the same kind of case.
+Thrown from its `build`, the refusal is held at the provider's own element, whose child is
+dropped and whose value is disposed with it, and going back to `create:` then throws on every
+build. So the refusal is thrown from the element's `update`: it rises to the element above
+that holds, which drops the provider and mounts it fresh at its next rebuild. Whichever of
+this work and the provider beads is built second carries that change, and bead 4 of
+section 12 pins it with a test of the provider that exists when it is built.
+
+`JsonData` builds its whole tree in one element
+(`genesis#json-data-builds-its-whole-tree-from-one-element`), so one entry that throws costs
+the whole `JsonData`, not that entry.
 
 ### 4.2 A hook that throws rises
 
@@ -370,6 +382,14 @@ finalize".
 `flush` still throws for a call at the wrong time, and when a `reportError` override throws
 (section 5).
 
+**The owner keeps the bound of section 7.** A flush that reported an error does not announce
+(`onNeedsFlush`) for what was marked during it. Those marks stay owed, and are announced with
+the next mark made outside a flush. Without this a driver that flushes whenever the owner
+announces would flush without end: a holder's rebuild mounts its subtree fresh, so a child
+whose `dispose` or `initState` marks the holder, beside a sibling that throws, marks it again
+in every flush. The second draft's prototype ran to its cap of 2,000 flushes; today it runs
+once.
+
 ### 4.4 Nothing retries (Q4)
 
 A stand-in stays until its holder is rebuilt for an ordinary reason: its parent gives it a new
@@ -396,28 +416,44 @@ keeps one rule more, because it has it today and it costs one pass.
    way to a place whose build threw is unmounted with its state, as in Flutter. Today it
    survives, because a flush that threw does not finalize. This is a cost; section 13 puts it
    to the owner.
-2. **A parent gets back the child a dropped subtree took (D8), once.** When a subtree that took
-   a keyed child from a parent outside it is dropped, or the element that took it was caught
-   by the flush loop, that parent is filed to be built again. The flush runs these builds in
-   one pass of their own, after the dirty queue is empty and before it finalizes. The parent
-   takes the child back from the inactive set, with its state. **The pass runs once in a
-   flush.** A parent that is robbed again in that pass is not filed again: the error is
-   reported and the parent is left as it is until its next ordinary rebuild.
-3. **`finalizeTree()` runs the same pass first.** A driver that updates the root directly and
-   then finalizes, as the dialogue surface does
-   (`packages/dialogue/lib/src/surface.dart:187-195`), gets the same result as a flush.
-4. **Every key is decided when the flush finalizes.** A key that two elements in the tree hold
-   is reported, with each place named once (D9), whether or not a failed build stands above
-   either. Nothing waits for a later flush, because no later flush finishes a failed build.
-   This replaces D7, "a failure does not decide a key", and the clause of D6 under which a key
-   placed twice beneath an unfinished build "is not refused at once". The same holds at the
-   finalize of a mount.
-5. **A mount that threw is not found by its key (D2).** Unchanged.
+2. **A parent gets back the child a dropped subtree took (D8), in one pass.** When the dirty
+   queue is empty and before the flush finalizes, the owner files every parent in the tree
+   that was robbed of a keyed child and whose key no active element now holds. That is the
+   condition `_passThrew` uses today (`build_owner.dart:608-619`). It builds them in one pass
+   of their own, and each takes its child back from the inactive set, with its state.
+   - **The pass runs once in a flush.** A parent that is robbed again in that pass is not
+     filed again.
+   - **A parent left without a child it declares is marked unfinished** (`_buildFailed`), so
+     the next reconcile from above does not skip it for carrying an identical component. It
+     stays empty until then. The error that led there was reported.
+   - A parent whose child is still active under a taker that survived is not filed: taking the
+     child back would steal it.
+   - A parent that was itself rebuilding when it was robbed is not recorded today
+     (`_takeByGlobalKey`), and is not here. When its build then fails before it places the key
+     again, the child's state is lost.
+   - This pass replaces two things: `_passThrew`'s filing for the next flush, and the marking
+     `_settleMovedKeys` does of a parent left childless (`:524-541`, `:568-570`), with
+     `_healing`, `_healDepth`, `byHeal` and `_changedSinceSettle`, which built such a parent
+     in a later flush. With that marking kept, two parents that each declare a key and are
+     each robbed by the other's failing subtree were rebuilt in every flush that followed.
+3. **`finalizeTree()` runs the same pass first**, before it checks whether builds are owed
+   (`:446-450`), so it now runs builds, and its doc says so. A driver that updates the root
+   directly and then finalizes, as the dialogue surface does
+   (`packages/dialogue/lib/src/surface.dart:187-195`), gets the same result as a flush,
+   whether the update held its error or threw it to the caller.
+4. **A failure does not decide a key (D7).** Unchanged: no key is decided beneath an element
+   whose build did not finish (`buildFailedAtOrAbove`, `:534`). A move that a failure
+   interrupted is therefore not reported as a duplicate. A real duplicate beneath such an
+   element shows when the element is next rebuilt, which no longer comes by itself.
+5. **A key at two places is reported, not thrown (D9)**, with each place named once. The same
+   holds at the finalize of a mount.
+6. **A mount that threw is not found by its key (D2).** Unchanged.
 
 The bound of rule 2 is there because the first draft had none and one flush then never ended:
 two parents that each declare a key, each robbed in turn by the other's failing subtree. The
 existing test "ends for any arrangement of moved keys and failing builds"
-(`packages/tree/test/binding_reentry_regression_test.dart:245`) is the pin.
+(`packages/tree/test/binding_reentry_regression_test.dart:245`) is the pin; it passed on the
+second draft's prototype with one pass.
 
 ## 5. The report (Q2, Q9)
 
@@ -482,13 +518,22 @@ class BuildOwner {
   (`TreeBinding({BuildOwner? owner})`, `binding.dart:50`). There is no callback and no static.
   Two trees in one isolate report to two owners.
 - **A report is delivered when the call that caught it is about to return.** The details are
-  made where the error is caught, because the stand-in is built from them. They are handed to
-  `reportError` at the end of the outermost call that is running: `flush`, `mountRoot`,
-  `finalizeTree` or `unmountRoot` on an owner alone; `pump`, `attachRoot` or `detachRoot`
-  under a binding. Flutter reports where it catches. genesis waits because a report made in
-  the middle of a reconcile runs author code there: in the first draft's prototype an override
-  that threw left a half-reconciled child in place and one error was reported three times.
-- **An override may do what any code outside a build may**, such as `setState`.
+  made where the error is caught, because the stand-in is built from them, and wait on the
+  owner. They are handed to `reportError` at the end of the outermost call that is running:
+  `flush`, `mountRoot`, `finalizeTree` or `unmountRoot` on an owner alone; `pump`,
+  `attachRoot`, `detachRoot` or `dispose` under a binding. Flutter reports where it catches.
+  genesis waits because a report made in the middle of a reconcile runs author code there: in
+  the first draft's prototype an override that threw left a half-reconciled child in place
+  and one error was reported three times.
+- **`finalizeTree()` delivers whenever it returns**, also when it returns early. A driver that
+  calls `Element.update` directly delivers nothing by that call; the `finalizeTree()` it calls
+  afterwards does.
+- **A mount that unwinds delivers nothing.** It throws the error that reached the root, and
+  the reports of what it had held before that are dropped with the tree they describe.
+- **What an override may do.** Nothing is building when it runs, so it may read the tree and
+  mark elements, as with `setState`. It is still inside the call that delivers: a nested
+  `flush` or `pump` is refused as it is today, and what it marks or defers counts as marked
+  during that call, for the bound of sections 4.3 and 7.
 - **An override that throws.** The reports that are left are still delivered, and the first
   such error is thrown from the call when they are done.
 - **What the default means.** Under `dart test` an uncaught error in the zone fails the test.
@@ -531,23 +576,23 @@ abstract class RenderOwner {
 - **Typesetting.** `StageRenderOwner`
   (`packages/typesetting/lib/src/stage_render_owner.dart:37`) returns a `Text` with the
   context and the message.
-- **The data renderer.** `DocumentOwner` (`data_renderer.dart:485`) returns a component whose
-  render object is a new kind of datum, `RenderError`, beside `RenderNode`, `RenderSequence`
-  and `RenderField` in the sealed `RenderData` (`:19`). It carries the message and the
-  context. It has no name: the build threw before it said what name its datum would have, and
-  two stand-ins under one node would otherwise share one. A node named `error` was the first
-  draft's answer; two of them under one node made `JsonPainter` throw "two children named"
-  (`data_painters.dart:64`) and write nothing, which is the bead's failure again.
-- Each `DataPainter` says how it shows a `RenderError`. `JsonPainter` and `ChangePainter` show
-  the errors beneath a node as one list under the name `$errors`, and an error in a sequence
-  as an item `{"$error": {"message": ..., "context": ...}}`. A reader of a destination can
-  then tell that part of the document is in error, which the bead names as missing today.
+- **The data renderer.** `DocumentOwner` (`data_renderer.dart:485`) returns an ordinary
+  `Node` that holds a `Field` `message` and a `Field` `context`. Its name is `error-` and a
+  number the owner counts up, so it is unique in the document and is a legal name in every
+  painter's format. No painter, snapshot or patch changes. A reader of a destination can then
+  tell that part of the document is in error, which the bead names as missing today.
+- Two answers were tried and dropped. A node named `error`: two of them under one node made
+  `JsonPainter` throw "two children named" (`data_painters.dart:64`) and write nothing, which
+  is the bead's failure again. A new nameless kind of datum shown under `$errors`: a change
+  list and a JSON patch are keyed by each datum's name, and `$errors` is not a name
+  `XmlPainter` can write.
 - The message is the first line of `exception.toString()`, in every build mode. The stack is
   never shown in place; it is in the report.
 - An override that throws rises as any error does (4.1).
 - An error that rises above a render root is held by an element above that root, so the
   renderer above that element says what stands there, or none does. The root that was dropped
-  is unmounted, and its painter is told as for any unmount.
+  is unmounted. As for any unmount of a `Document`, its painter is not told, and the
+  destination keeps what it last showed. The report is the only sign.
 
 ## 7. The frame (Q5)
 
@@ -568,9 +613,17 @@ abstract class RenderOwner {
   was marked during it, by the build, by a hook, or by a `reportError` override, stays owed
   and is served by the next frame that something else asks for. This is the bound of D1 of
   `genesis#typesetting-split-build-calls-made-without-the-owner`, kept for every kind of
-  error. It is needed for a held build error too: a holder's rebuild mounts its subtree fresh,
-  so a child whose `initState` marks the holder, beside a sibling that throws, would otherwise
-  run frames without end. The prototype of the first draft did.
+  error, and the owner keeps the same bound for a flush (4.3). It is needed for a held build
+  error too: a holder's rebuild mounts its subtree fresh, so a child whose `initState` marks
+  the holder, beside a sibling that throws, would otherwise run frames without end. The first
+  draft's prototype did.
+- **What that costs.** A part of the tree that is in order waits with the rest. A
+  `reportError` override that calls `setState` on a banner does not see the banner built
+  until something else asks for a frame: on the second draft's prototype it showed 0 of 1
+  errors. Section 13 puts the alternative to the owner: such a frame may schedule one frame,
+  and a frame scheduled that way that reports an error schedules none.
+- A loop that needs no error is not bounded by this, today or after: a child whose `initState`
+  marks its parent from a microtask asks for a new frame each time.
 - **What `pump` still throws.** The refusals of D6 of
   `genesis#render-tree-and-binding-build-calls-made-without-the-owner` for a call made at the
   wrong time, and the error of a `reportError` override that threw.
@@ -631,7 +684,7 @@ error it catches today ends its program (section 5).
 
 | Where | What it does today | What it becomes |
 |---|---|---|
-| genesis, `apps/console` | Builds a plain `TreeBinding()` (`bin/console.dart:50`), catches what `mount` and `apply` throw and feeds it back to the model (`lib/src/agent/agent.dart:87-101`) | It brings an owner and feeds the reports back. |
+| genesis, `apps/console` | Builds a plain `TreeBinding()` (`lib/src/console.dart:50`), catches what `mount` and `apply` throw and feeds it back to the model (`lib/src/agent/agent.dart:87-101`) | It brings an owner and feeds the reports back. |
 | genesis, `packages/dialogue` | `DialogueSurface` catches and rethrows around `attachRoot` and around a direct `root.update` (`lib/src/surface.dart:118-130`, `:187-195`) | Kept for what still throws. A surface whose build threw shows the stand-in and returns; its caller's owner has the report. |
 | genesis tests | 64 tests in 22 files assert that `flush`, `pump`, `mountRoot` or `attachRoot` throws because author code threw | Each asserts the report, what stands in place, and that the rest of the tree was built and painted. Those where the error reaches the root with no holder on the way keep their assertion. |
 | genesis tests | 24 tests in 12 files assert a throw for the framework's own refusals | A refusal thrown inside a build, a hook, or a render or paint step asserts the report. A refusal at a call made at the wrong time keeps its assertion. |
@@ -661,10 +714,10 @@ Two consequences for an author:
 |---|---|
 | `genesis#typesetting-split-build-calls-made-without-the-owner` | D1, "A frame that throws is one bounded event": the frame goes on and its errors are reported; the bound on follow-up frames stays (section 7). D4 holds for what `pump` still throws. |
 | `genesis#render-tree-and-binding-build-calls-made-without-the-owner` | D6: taking the tree down reports and returns. |
-| `genesis#a-failed-build-leaves-no-element-unheld-and-is-finished` | D1 to D4 stay. D5 is replaced: a flush always finishes. D6 is replaced: nothing is finished later. D7 is replaced, D8 is kept with a bound, D9 is reported (section 4.5). |
+| `genesis#a-failed-build-leaves-no-element-unheld-and-is-finished` | D1 to D4 stay. D5 is replaced: a flush always finishes. D6 is replaced: nothing is finished later. D7 stays. D8 is kept, in one pass of the same flush. D9 is reported, not thrown (section 4.5). |
 | `genesis#failed-root-mount-unwinds-what-it-mounted` | Stands. What reaches it is narrower (section 8). |
 | `genesis#in-pass-frame-requests-buy-one-follow-up-for-work-left-over` | D3, "A throwing pass propagates its error unchanged and schedules no follow-up": the second half holds, and the report replaces the first. |
-| `genesis#a-document-tells-its-painter-what-changed` | The consequence it states, render objects kept while builds keep throwing, no longer arises. A painter learns of a `RenderError`. |
+| `genesis#a-document-tells-its-painter-what-changed` | The consequence it states, render objects kept while builds keep throwing, no longer arises. |
 | `genesis#a-binding-drives-the-frame-and-each-renderer-has-its-own-vocabulary` | The frame's description gains the report, and each renderer's vocabulary gains its stand-in. |
 | `genesis#release-mode-tree-invariants-throw-in-release` | The guards still throw in release. Its sentence "No degrade-and-flare, no recovery path" is replaced for a guard thrown inside a build, which is held and reported. |
 
@@ -678,11 +731,11 @@ workspace passing, so a bead carries the tests and the in-repository drivers it 
 
 | # | Bead | Depends on | Sections |
 |---|---|---|---|
-| 1 | `TreeErrorDetails`, `BuildOwner.reportError` and its delivery, with the recording owner the tests use | | 5 |
-| 2 | An error at unmount is reported, in the finalize, in `HookElement.unmount` and when a tree is taken down | 1 | 9 |
-| 3 | A render or paint step and a held mark that throw are reported; a frame that reported an error schedules no other. With the typesetting tests it changes | 1 | 7 |
-| 4 | An element that holds: the two tries, `ErrorComponent`, the binding's wrapper exempt, the flush loop's catch, a flush that always finishes, the settle pass, the removal of the retries, the two changes to `HookElement`. With the dialogue surface and the console bringing an owner | 2, 3 | 4, 8, 10 |
-| 5 | `RenderOwner.buildErrorComponent`, `RenderError` and its painters, and typesetting's stand-in | 4 | 6 |
+| 1 | `TreeErrorDetails`, `BuildOwner.reportError` and its delivery, with the recording owner the tests use. The console brings an owner of its own and feeds its reports back, before anything reports | | 5, 10 |
+| 2 | An error at unmount is reported, in the finalize, in `HookElement.unmount` and when a tree is taken down. With the dialogue surface, whose `apply` says today that a disposal error propagates | 1 | 9 |
+| 3 | A render or paint step and a held mark that throw are reported; a frame or a flush that reported an error schedules and announces no other. With the typesetting tests it changes | 1 | 4.3, 7 |
+| 4 | An element that holds: the two tries, `ErrorComponent`, the binding's wrapper exempt, the flush loop's catch, a flush that always finishes, the settle pass, the removal of the retries, the two changes to `HookElement`, and the provider's refusal thrown from `update` | 2, 3 | 4, 8, 10 |
+| 5 | `RenderOwner.buildErrorComponent`, with the data renderer's and typesetting's stand-ins | 4 | 6 |
 | 6 | The README of `genesis_tree`, the CHANGELOG and the versions | 2 to 5 | all |
 
 In other repositories, each in its own store: the grid's station and `runGrid` report through
@@ -698,38 +751,47 @@ render element, so it holds. Whichever of the two is built second adds the tries
 1. **Q8, again** (section 8). Keep the ruling, with the binding's wrapper exempt, so that a
    mount still throws when an error reaches the root. Or take Flutter's route: `attachRoot`
    never throws for what the root does, and a failed root is a stand-in. The document is
-   written for the first.
-2. **The default report ends a program that catches today** (sections 5 and 10). It follows
+   written for the first, and that is the recommendation.
+2. **Q5, the follow-up frame** (section 7). The ruling is that a frame which reported an error
+   schedules no frame by itself, and the document is written for it. It makes a part that is
+   in order wait, and a banner that shows the errors is the plainest case. The recommendation
+   is to change it: such a frame may schedule one frame, and a frame scheduled that way that
+   reports an error schedules none. A painter that throws every time then paints twice, not
+   without end.
+3. **The default report ends a program that catches today** (sections 5 and 10). It follows
    from the ruling on Q2. The alternative is a default that keeps the report where the owner
-   can be asked for it and goes on, which is quiet when nobody asks.
-3. **A keyed element on its way to a place whose build threw loses its state** (4.5, rule 1).
+   can be asked for it and goes on, which is quiet when nobody asks. The recommendation is to
+   keep the ruling.
+4. **A keyed element on its way to a place whose build threw loses its state** (4.5, rule 1).
    It follows from "a flush always finishes", and it is Flutter's rule. Keeping today's
    behaviour means a flush that held an error does not finalize, which brings back the
-   accumulation the bead is about.
+   accumulation the bead is about. The recommendation is to accept the loss.
 
 **Proposals.** The owner approves these with the document or changes them.
 
 1. **Which elements hold** (4.1): every element with one child that is not a render element.
    A `MultiChildElement` does not.
 2. **The old child is dropped before the stand-in is mounted, and is always unmounted** (4.1).
-3. **`HookElement` keeps the hooks a failed build reached and drops its effects** (4.1).
+3. **`HookElement` keeps the hooks a failed build reached, and the effects it queued stay
+   owed** (4.1).
 4. **`didChangeDependencies` stays owed when it throws** (4.2).
 5. **The retries are removed** (4.4). An element the flush loop caught stays unfinished until
    an ordinary rebuild.
-6. **A parent gets back, once in a flush, the child a dropped subtree took** (4.5, rule 2).
-   The alternative is Flutter's: no such pass, and the parent holds nothing for that key until
-   it is next rebuilt.
-7. **Every key is decided when the flush finalizes** (4.5, rule 4).
+6. **A parent gets back, in one pass of the same flush, the child a dropped subtree took**
+   (4.5, rule 2), and the marking that rebuilt such a parent in a later flush is removed. The
+   alternative is Flutter's: no such pass, and the parent holds nothing for that key until it
+   is next rebuilt.
+7. **A key at two places is reported, not thrown** (4.5, rule 5).
 8. **`TreeErrorDetails` has five fields, and `context` is a `String`** (section 5).
 9. **A report is delivered when the call that caught it is about to return**, where Flutter
-   reports at once (section 5).
+   reports at once, and a mount that unwinds delivers none (section 5).
 10. **`reportError` is public**, so that a renderer in another package can report an error of
     its own (section 5).
 11. **The message is shown in place in every build mode** (section 6). Flutter's default shows
     it in debug only.
-12. **The data renderer's stand-in is a new kind of datum, `RenderError`**, shown by the two
-    painters under `$errors` and as `$error` (section 6). It adds a case to a sealed class.
-13. **A frame in which any error was reported schedules no frame by itself** (section 7).
+12. **The data renderer's stand-in is a `Node` named `error-` and a number** (section 6).
+13. **A flush that reported an error announces nothing for what was marked during it** (4.3).
+    It is the frame's bound, kept by the owner for a driver with no binding.
 14. **A held mark that throws is reported** (section 7).
 15. **Taking a tree down reports and returns** (section 9). Today `dispose` rethrows the first
     error.
@@ -747,12 +809,29 @@ The first draft (`be7a311`) was read by three agents before the owner saw it.
   binding's own wrapper would hold, and that two stand-ins under one node break the JSON
   painter.
 - **Adversary** (Opus): it built the first draft as a prototype on a copy of the branch at
-  `3e6186a` and ran probes. It found eight sequences in which the draft did the wrong thing.
-  Each is answered in this revision: the settle pass that never ended (4.5), a hook component
-  that could not recover (4.1), `attachRoot` no longer throwing (8), two errors under one node
-  (6), frames without end after a held error (7), a caught error ending the program (5, 10),
-  a report made in the middle of a reconcile (5), and a stand-in updating the old child in
-  place (4.1).
+  `3e6186a` and ran probes. It found eight sequences in which the draft did the wrong thing:
+  a settle pass that never ended, a hook component that could not recover, `attachRoot` no
+  longer throwing, two errors under one node, frames without end after a held error, a caught
+  error ending the program, a report made in the middle of a reconcile, and a stand-in
+  updating the old child in place.
 
-No test, analyzer or build was run on this document's own design: the prototype was of the
-first draft, and nothing here is built.
+The second draft (`603e5f9`) answered those, and the same adversary read it against the branch
+at `80677b2`, with a new prototype of sections 4, 5 and 7. It did not prototype section 6.
+
+- Of its first eight, it found four closed, and four closed in part.
+- It found four of the second draft's answers wrong: an effect whose first build threw never
+  ran (4.1), a driver with no binding flushed without end (4.3), the marking of a childless
+  parent kept two failing parents rebuilding in every flush (4.5), and a nameless datum under
+  `$errors` could not be written by the change painter or the XML painter (6).
+- It found eight places underspecified: when and inside what a report is delivered (5), the
+  robbed parent that is left (4.5), `finalizeTree` after an update that threw (4.5), an
+  interrupted move reported as a duplicate (4.5), the order of the beads (12), the provider's
+  refusal (4.1), and a part in order made to wait by the frame's bound (7, 13).
+
+This third draft answers the second pass. **Its answers have not been read by a reviewer.**
+Most of them are the fix the adversary named, and it had run these on its prototype: one
+settle pass, the hooks read by position, `didChangeDependencies` cleared and set again, and
+the old child dropped in both catches. The answers of sections 5 and 6 and the owner's bound
+of 4.3 were not run.
+
+No test, analyzer or build was run on this document's own design, and nothing here is built.
