@@ -45,7 +45,14 @@ class _Watcher extends StatefulComponent {
 
 class _WatcherState extends State<_Watcher> {
   final seen = <String>[];
+  bool disposed = false;
   void refresh() => setState(() {});
+  @override
+  void dispose() {
+    disposed = true;
+    super.dispose();
+  }
+
   @override
   Component build(BuildContext context) {
     seen.add(context.watch<String>());
@@ -255,5 +262,71 @@ void main() {
     final keyed = elementsWhere(root, (e) => e.component.key == k);
     expect(keyed, hasLength(1));
     expect(elementsWhere(root, (e) => e.component is Host), hasLength(3));
+  });
+
+  group('the unkeyed siblings of a child whose replacement throws', () {
+    late List<_WatcherState> made;
+    late BuildOwner owner;
+    late HostState host;
+    late Component kept;
+
+    setUp(() {
+      made = [];
+      owner = BuildOwner();
+      kept = _Watcher(made.add);
+      _gateFails = true;
+    });
+    tearDown(() => _gateFails = false);
+
+    void mount(List<Component> children) => owner.mountRoot(
+      Provider<String>.value(
+        'v',
+        child: Host(Node('r', children: children), (s) => host = s),
+      ),
+    );
+    void fail(List<Component> children) {
+      host.show(Node('r', children: children));
+      expect(owner.flush, throwsStateError);
+    }
+
+    void succeed(List<Component> children) {
+      host.show(Node('r', children: children));
+      owner.flush();
+    }
+
+    test('keep their state when it builds', () {
+      mount([const Leaf('x'), kept]);
+      fail([const _Gate(), kept]);
+      _gateFails = false;
+      succeed([const _Gate(), kept]);
+      expect(made, hasLength(1));
+      expect(made.single.disposed, isFalse);
+    });
+
+    test('keep it through several failures, and more than one lost place', () {
+      mount([const Leaf('x'), kept, const Leaf('y'), const Leaf('z'), kept]);
+      final first = [...made];
+      expect(first, hasLength(2));
+      fail([const _Gate(), kept, const Leaf('y'), const Leaf('z'), kept]);
+      fail([const _Gate(), kept, const _Gate(), const Leaf('z'), kept]);
+      fail([const Leaf('x'), kept, const _Gate(), const _Gate(), kept]);
+      _gateFails = false;
+      succeed([const _Gate(), kept, const _Gate(), const _Gate(), kept]);
+      expect(made, first);
+      expect(made.any((state) => state.disposed), isFalse);
+      // The places are counted once: a later reconcile matches as usual.
+      succeed([const _Gate(), kept, const _Gate(), const _Gate(), kept]);
+      expect(made, first);
+    });
+
+    test('are matched by position still: one that moves into the lost place '
+        'is a new element', () {
+      mount([const Leaf('x'), kept]);
+      fail([const _Gate(), kept]);
+      _gateFails = false;
+      succeed([kept]);
+      expect(made, hasLength(2));
+      expect(made.first.disposed, isTrue);
+    });
   });
 }

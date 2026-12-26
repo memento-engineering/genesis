@@ -777,18 +777,27 @@ abstract class Element with Diagnosticable, DiagnosticableTree {
   /// When the reconcile throws, the caller keeps the list it passed in. Every
   /// child that left it is removed from it through [forgetChild], and every
   /// element made for the new list is dropped, so the next reconcile starts
-  /// from children this element really holds.
+  /// from children this element really holds. An unkeyed child that stays
+  /// keeps its position: the next reconcile counts the places of the unkeyed
+  /// children that left before it, and gives none of them to a sibling.
   List<Element> updateChildren(
     List<Element> oldChildren,
     List<Component> newComponents,
   ) {
     _childKeysUnique(newComponents);
     final Map<Key, Element> keyedOld = {};
-    final List<Element> unkeyedOld = [];
+    // Null where a reconcile that threw let go of the child of that place.
+    final List<Element?> unkeyedOld = [];
+    final lost = _lostBefore;
     for (final element in oldChildren) {
       if (element._component.key != null) {
         keyedOld[element._component.key!] = element;
       } else {
+        if (lost != null) {
+          for (var n = lost[element] ?? 0; n > 0; n--) {
+            unkeyedOld.add(null);
+          }
+        }
         unkeyedOld.add(element);
       }
     }
@@ -808,7 +817,7 @@ abstract class Element with Diagnosticable, DiagnosticableTree {
         } else if (unkeyedCursor < unkeyedOld.length) {
           match = unkeyedOld[unkeyedCursor++];
           // The same, for an unkeyed child that an earlier failure let go.
-          if (!identical(match._parent, this)) match = null;
+          if (match != null && !identical(match._parent, this)) match = null;
         }
 
         // Route through updateChild so the identical-skip and the
@@ -825,14 +834,48 @@ abstract class Element with Diagnosticable, DiagnosticableTree {
       }
       for (int i = unkeyedCursor; i < unkeyedOld.length; i++) {
         final element = unkeyedOld[i];
-        if (identical(element._parent, this)) deactivateChild(element);
+        if (element != null && identical(element._parent, this)) {
+          deactivateChild(element);
+        }
       }
     } catch (_) {
       _settleFailedReconcile(oldChildren, result);
+      _recordLostPlaces(unkeyedOld);
       rethrow;
     }
 
+    if (lost != null) {
+      oldChildren.forEach(lost.remove);
+      if (lost.isEmpty) _lostBefore = null;
+    }
     return result;
+  }
+
+  // For an unkeyed child of this element, how many unkeyed children that stood
+  // directly before it were let go by a reconcile that threw. Null, as it
+  // nearly always is, when there are none. By child and not by index, because
+  // an element may reconcile more than one list.
+  Map<Element, int>? _lostBefore;
+
+  // After [updateChildren] threw: records where [places], the unkeyed children
+  // it started from, have lost one, so that the next reconcile matches the
+  // others where they stood.
+  void _recordLostPlaces(List<Element?> places) {
+    var gap = 0;
+    for (final child in places) {
+      if (child == null) {
+        gap++;
+        continue;
+      }
+      _lostBefore?.remove(child);
+      if (!identical(child._parent, this)) {
+        gap++;
+        continue;
+      }
+      if (gap > 0) (_lostBefore ??= Map.identity())[child] = gap;
+      gap = 0;
+    }
+    if (_lostBefore?.isEmpty ?? false) _lostBefore = null;
   }
 
   // After [updateChildren] threw part way: the caller keeps its old list, so

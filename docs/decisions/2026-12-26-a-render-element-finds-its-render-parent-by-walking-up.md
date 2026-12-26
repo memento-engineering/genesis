@@ -124,6 +124,8 @@ an agent's, made when bead genesis-cu6 was written or built:
 * that nothing deprecated stays behind for `renderScopeFor`;
 * that `enclosingRenderObject()` still throws on an inactive element, as the
   inherited lookup did, where a bare walk would answer null;
+* that a list whose reconcile threw may show less than it did, as the
+  consequences below say;
 * the edges to the three entries above.
 
 ### Consequences
@@ -136,6 +138,22 @@ an agent's, made when bead genesis-cu6 was written or built:
 * Bad, because a render element that loses a `GlobalKey` child to a build that
   then fails is now itself rebuilt to get the child back, where the wrapper
   was. Its `updateRenderObject` runs once more in that case.
+* Bad, because a list of render children whose reconcile throws part way shows
+  less until a build succeeds. A child that had already been replaced, or
+  taken by its `GlobalKey`, before the throw stayed in its wrapper and was
+  shown by the next frame. It is let go now, as it always was beneath a
+  `MultiChildComponent`, and its place is empty. State it had gathered since is
+  lost, and so is the state of a child taken by its `GlobalKey` when no parent
+  takes it back in the next flush. Children that were only updated stay.
+* Neutral, because a render ancestor adds one level of depth and not two, and
+  the owner builds dirty elements in the order of their depth. Components that
+  do not depend on each other can therefore build in another order, and
+  renderers that mount in the same frame can paint in another order. Nothing
+  promises either order, and what each shows is the same.
+
+A wrapper also held the place of an unkeyed child whose replacement threw.
+genesis#a-failed-reconcile-keeps-the-places-of-the-unkeyed-children keeps that
+place without it.
 
 ### Confirmation
 
@@ -143,3 +161,5 @@ an agent's, made when bead genesis-cu6 was written or built:
 `packages/tree/test/document_test.dart` and
 `packages/typesetting/test/render_tree_test.dart` count the elements (D2), and
 `packages/typesetting/test/render_scope_key_test.dart` pins D5.
+`packages/typesetting/test/render_tree_test.dart` also pins what a stage shows
+after a reconcile that threw.

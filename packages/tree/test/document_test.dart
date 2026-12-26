@@ -169,6 +169,33 @@ void main() {
     expect(count, 6, reason: 'the document and its five data');
   });
 
+  test('a keyed datum directly beneath a document moves to another', () {
+    final key = GlobalKey();
+    var moved = false;
+    final scene = Scene(
+      (painter) => Group([
+        Document(
+          painter: painter,
+          child: moved ? Field('a', 1, key: key) : const Group([]),
+        ),
+        Document(
+          painter: painter,
+          child: moved ? const Group([]) : Field('a', 1, key: key),
+        ),
+      ]),
+    );
+    Element keyed() =>
+        elementWhere(scene.binding, (component) => component.key == key);
+    final before = keyed();
+    scene.paints.clear();
+
+    moved = true;
+    scene.pump();
+
+    expect(keyed(), same(before));
+    expect([for (final paint in scene.paints) paint.shown], ['a=1', null]);
+  });
+
   group('when a document paints', () {
     test('the first paint is whole, and the next one is not', () {
       var value = 1;

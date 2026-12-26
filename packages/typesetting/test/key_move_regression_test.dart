@@ -469,6 +469,34 @@ void main() {
     expect(_front(_stagesBeneath(binding.rootElement!).first), 'top/hi');
   });
 
+  test('a keyed child directly beneath a stage moves to another stage', () {
+    final key = GlobalKey();
+    late _LiveState live;
+    Stage stage(List<Component> children) =>
+        Stage(width: 4, height: 1, sink: RecordingSink(), children: children);
+    final binding = TreeBinding()
+      ..attachRoot(
+        _Live(
+          (s) => live = s,
+          (n) => _Group([
+            stage([if (n == 1) Text('a', key: key)]),
+            stage([if (n == 0) Text('a', key: key)]),
+          ]),
+        ),
+      );
+    addTearDown(binding.dispose);
+    final [first, second] = _stagesBeneath(binding.rootElement!);
+    final region = second.region.regions.single;
+
+    live.set(1);
+    binding.pump();
+
+    expect(first.region.regions.single, same(region));
+    expect(second.region.regions, isEmpty);
+    expect(_front(first), 'a');
+    expect(_front(second), '');
+  });
+
   test('a stage moved inside another stage fails every frame and paints '
       'nothing until it is moved out, while the other stage goes on', () {
     late _LiveState root;

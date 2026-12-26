@@ -67,6 +67,42 @@ List<RenderElement> _renderElementsBeneath(Element root) {
   return out;
 }
 
+/// A component whose build throws while [fails].
+class _Late extends StatelessComponent {
+  const _Late();
+
+  static bool fails = false;
+
+  @override
+  Component build(BuildContext context) =>
+      fails ? throw StateError('late') : const Text('late');
+}
+
+/// Shows how often it was told to count.
+class _Counter extends StatefulComponent {
+  const _Counter(this.onState);
+
+  final void Function(_CounterState state) onState;
+
+  @override
+  State<_Counter> createState() => _CounterState();
+}
+
+class _CounterState extends State<_Counter> {
+  int n = 0;
+
+  void count() => setState(() => n++);
+
+  @override
+  void initState() {
+    super.initState();
+    component.onState(this);
+  }
+
+  @override
+  Component build(BuildContext context) => Text('n$n');
+}
+
 void main() {
   test('a stage mounts one element for each render component', () {
     final binding = TreeBinding();
@@ -90,6 +126,70 @@ void main() {
 
     visit(binding.rootElement!);
     expect(count, 4, reason: 'the stage, the box and the two texts');
+  });
+
+  group('a reconcile that throws part way', () {
+    tearDown(() => _Late.fails = false);
+
+    Stage stage(List<Component> children) =>
+        Stage(width: 9, height: 4, sink: RecordingSink(), children: children);
+    List<String> shown(RenderRegion region) => [
+      for (final child in region.regions)
+        if (child is RenderText) child.content else ...shown(child),
+    ];
+
+    for (final (name, wrap) in <(String, Component Function(List<Component>))>[
+      ('stage', stage),
+      ('box', (children) => stage([Box(title: 'b', children: children)])),
+    ]) {
+      test('beneath a $name costs the sibling of the failed child no '
+          'state', () {
+        final states = <_CounterState>[];
+        final counter = _Counter(states.add);
+        final binding = TreeBinding()
+          ..attachRoot(wrap([const Text('x'), counter]));
+        addTearDown(binding.dispose);
+        final root = binding.rootElement! as StageElement;
+        states.single.count();
+        binding.pump();
+        expect(shown(root.region), ['x', 'n1']);
+
+        _Late.fails = true;
+        expect(
+          () => root.update(wrap([const _Late(), counter])),
+          throwsStateError,
+        );
+        binding.pump();
+        expect(shown(root.region), ['n1']);
+
+        _Late.fails = false;
+        root.update(wrap([const _Late(), counter]));
+        binding.pump();
+        expect(shown(root.region), ['late', 'n1']);
+        expect(states, hasLength(1));
+      });
+    }
+
+    test('shows none of the children it had made, until one succeeds', () {
+      final binding = TreeBinding()
+        ..attachRoot(stage(const [Box(title: 'x'), Text('y')]));
+      addTearDown(binding.dispose);
+      final root = binding.rootElement! as StageElement;
+      const next = [
+        Text('added'),
+        Box(title: 'b', children: [_Late()]),
+      ];
+
+      _Late.fails = true;
+      expect(() => root.update(stage(next)), throwsStateError);
+      binding.pump();
+      expect(root.region.regions, isEmpty);
+
+      _Late.fails = false;
+      root.update(stage(next));
+      binding.pump();
+      expect(shown(root.region), ['added', 'late']);
+    });
   });
 
   group('render-parent threading', () {
