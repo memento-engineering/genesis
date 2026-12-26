@@ -1,0 +1,474 @@
+import 'dart:convert';
+
+import 'package:genesis_tree/data.dart';
+import 'package:genesis_tree/genesis_tree.dart';
+import 'package:test/test.dart';
+
+import 'src/recording_painter.dart';
+
+enum Colour { red, green }
+
+/// An enum that is written as a number of its own, or as a map.
+enum Level {
+  low('L'),
+  high({'rank': 2});
+
+  const Level(this.json);
+
+  final Object json;
+
+  Object toJson() => json;
+}
+
+/// An enum whose `toJson` cannot be called as `jsonEncode` calls one.
+enum Unit {
+  metre;
+
+  Object toJson(String locale) => locale;
+}
+
+/// An object whose `toJson` is [read], and which counts the calls.
+class Told {
+  Told(this.read);
+
+  final Object? Function() read;
+  int calls = 0;
+
+  Object? toJson() {
+    calls++;
+    return read();
+  }
+}
+
+class Untold {}
+
+class NeedsArgument {
+  Object? toJson(int indent) => indent;
+}
+
+/// A map that is no JSON object, but has a `toJson`.
+class Flags {
+  Flags(this.raw);
+
+  final Map<int, bool> raw;
+
+  Object? toJson() => {
+    for (final MapEntry(:key, :value) in raw.entries) '$key': value,
+  };
+}
+
+/// Shows `builder()`, and builds it again after [rebuild].
+class Host extends StatefulComponent {
+  const Host(this.builder, this.states);
+
+  final Component Function() builder;
+  final List<HostState> states;
+
+  @override
+  State<Host> createState() => HostState();
+}
+
+class HostState extends State<Host> {
+  @override
+  void initState() => component.states.add(this);
+
+  void rebuild() => setState(() {});
+
+  @override
+  Component build(BuildContext context) => component.builder();
+}
+
+/// A mounted document that shows `JsonData('v', value)`.
+class Mounted {
+  Mounted(this.value) {
+    addTearDown(binding.dispose);
+    binding.attachRoot(
+      Document(
+        painter: RecordingPainter((context) {
+          root = context.root;
+          _out.clear();
+          // ignore: invalid_use_of_protected_member
+          JsonPainter(_out).paint(context);
+        }),
+        child: Host(() => JsonData('v', value), _states),
+      ),
+    );
+  }
+
+  final TreeBinding binding = TreeBinding();
+  final List<HostState> _states = [];
+  final StringBuffer _out = StringBuffer();
+  Object? value;
+
+  /// The root of the last paint.
+  RenderData? root;
+
+  /// Builds a new [JsonData] for [value] and runs the frame.
+  void rebuild() {
+    _states.single.rebuild();
+    binding.pump();
+  }
+
+  void show(Object? value) {
+    this.value = value;
+    rebuild();
+  }
+
+  /// What a [JsonPainter] wrote in the last paint.
+  String get text => _out.toString();
+}
+
+/// What a [JsonPainter] writes for a document that shows [component].
+String writeComponent(Component component) {
+  final out = StringBuffer();
+  final binding = TreeBinding();
+  addTearDown(binding.dispose);
+  binding.attachRoot(Document(painter: JsonPainter(out), child: component));
+  return out.toString();
+}
+
+String write(Object? value) => writeComponent(JsonData('v', value));
+
+Matcher refuses(Type type, String name) => throwsA(
+  isA<ArgumentError>()
+      .having((error) => error.name, 'name', 'value')
+      .having((error) => error.invalidValue, 'invalidValue', isNull)
+      .having(
+        (error) => '${error.message}',
+        'message',
+        allOf(contains(' $type '), contains('"$name"')),
+      ),
+);
+
+Matcher refusesCycle(String name) => throwsA(
+  isA<ArgumentError>()
+      .having((error) => error.name, 'name', 'value')
+      .having((error) => error.invalidValue, 'invalidValue', isNull)
+      .having(
+        (error) => '${error.message}',
+        'message',
+        allOf(contains('contains itself'), contains('"$name"')),
+      ),
+);
+
+void main() {
+  group('a scalar', () {
+    test('is written as it is, and an enum by its name', () {
+      expect(write(null), '{"v":null}');
+      expect(write(true), '{"v":true}');
+      expect(write(1), '{"v":1}');
+      expect(write(1.5), '{"v":1.5}');
+      expect(write('a'), '{"v":"a"}');
+      expect(write(Colour.red), '{"v":"red"}');
+    });
+
+    test('may be NaN or an infinity, which only the painter refuses', () {
+      for (final value in [double.nan, double.infinity, -double.infinity]) {
+        RenderData? root;
+        final binding = TreeBinding();
+        addTearDown(binding.dispose);
+        binding.attachRoot(
+          Document(
+            painter: RecordingPainter((context) => root = context.root),
+            child: JsonData('v', value),
+          ),
+        );
+        expect((root! as RenderField).value, same(value));
+        expect(() => write(value), throwsStateError);
+      }
+    });
+
+    test('can be given in a const component', () {
+      expect(writeComponent(const JsonData('v', 1)), '{"v":1}');
+    });
+  });
+
+  group('an enum that declares toJson', () {
+    test('is written as what toJson returns', () {
+      expect(write(Level.low), '{"v":"L"}');
+      expect(write(Level.high), '{"v":{"rank":2}}');
+      expect(
+        write([Level.low]),
+        jsonEncode({
+          'v': [Level.low],
+        }),
+      );
+    });
+
+    test('is written by its name in a Field', () {
+      expect(writeComponent(const Field('v', Level.low)), '{"v":"low"}');
+      expect(writeComponent(const Field('v', Level.high)), '{"v":"high"}');
+    });
+
+    test('is written by its name when toJson needs an argument', () {
+      expect(write(Unit.metre), '{"v":"metre"}');
+    });
+
+    test('is refused as the result of another toJson', () {
+      expect(() => write(Told(() => Level.low)), refuses(Level, 'v'));
+      expect(write(Told(() => Colour.green)), '{"v":"green"}');
+    });
+  });
+
+  group('a structure', () {
+    test('is written as jsonEncode writes it', () {
+      final value = {
+        'name': 'alpha',
+        'none': null,
+        'empty map': <String, Object?>{},
+        'empty list': <Object?>[],
+        'list': [
+          1,
+          [2.5, null],
+          {
+            'deep': [true, <Object?>[], <String, int>{}],
+          },
+        ],
+        'map': {
+          'inner': {'x': -1},
+        },
+      };
+
+      expect(write(value), jsonEncode({'v': value}));
+      expect(write(<int, int>{}), '{"v":{}}');
+    });
+
+    test('builds a node, a sequence of items and fields', () {
+      final root =
+          Mounted({
+                'list': [1, <String, int>{}, <int>[]],
+                'one': 1,
+              }).root!
+              as RenderNode;
+
+      expect(root.children.map((child) => child.name), ['list', 'one']);
+      final list = root.children.first as RenderSequence;
+      expect(list.children, [
+        isA<RenderField>(),
+        isA<RenderNode>(),
+        isA<RenderSequence>(),
+      ]);
+      expect(list.children.map((child) => child.name), everyElement('item'));
+      expect(root.children.last, isA<RenderField>());
+    });
+
+    test('may be a Map<dynamic, dynamic> whose keys are strings', () {
+      expect(write(<dynamic, dynamic>{'a': 1, 'b': 2}), '{"v":{"a":1,"b":2}}');
+    });
+
+    test('gives no element the key of a wire id', () {
+      final keys = <Key>[];
+      void visit(Element element) {
+        final key = element.component.key;
+        if (key != null) keys.add(key);
+        element.visitChildren(visit);
+      }
+
+      visit(Mounted({'id': 1}).binding.rootElement!);
+
+      expect(keys, isNotEmpty);
+      expect(keys, isNot(contains(const ValueKey('id'))));
+    });
+  });
+
+  group('toJson', () {
+    test('is shown at the top, in a map and in a list', () {
+      Told told() => Told(() => {'a': 1});
+
+      expect(write(told()), '{"v":{"a":1}}');
+      expect(write({'x': told()}), '{"v":{"x":{"a":1}}}');
+      expect(write([told()]), '{"v":[{"a":1}]}');
+      expect(write(Told(() => null)), '{"v":null}');
+    });
+
+    test('is called for an object inside what a toJson returned', () {
+      final inner = Told(() => 'in');
+
+      expect(write(Told(() => {'x': inner})), '{"v":{"x":"in"}}');
+      expect(inner.calls, 1);
+      expect(write(Told(() => [inner])), '{"v":["in"]}');
+      expect(inner.calls, 2);
+    });
+
+    test('is asked of a map that is not shown as one', () {
+      expect(write(Flags({1: true})), '{"v":{"1":true}}');
+    });
+
+    test('is called once in each build', () {
+      var count = 0;
+      final told = Told(() => {'count': ++count});
+      final mounted = Mounted(told);
+      expect(told.calls, 1);
+      expect(mounted.text, '{"v":{"count":1}}');
+
+      mounted.rebuild();
+
+      expect(told.calls, 2);
+      expect(mounted.text, '{"v":{"count":2}}');
+    });
+
+    test('that throws is not taken for a missing one', () {
+      const format = FormatException('no');
+      expect(() => write(Told(() => throw format)), throwsA(same(format)));
+
+      Object? thrown;
+      final told = Told(() {
+        try {
+          return (1 as dynamic).missing as Object?;
+        } on NoSuchMethodError catch (error) {
+          thrown = error;
+          rethrow;
+        }
+      });
+      expect(
+        () => write(told),
+        throwsA(predicate((error) => identical(error, thrown))),
+      );
+      expect(thrown, isA<NoSuchMethodError>());
+    });
+  });
+
+  group('an unsupported value', () {
+    test('is refused by its type and its name', () {
+      for (final value in <Object>[
+        {1},
+        DateTime(2026),
+        Duration.zero,
+        [1].map((item) => item),
+        {1: 'a'},
+        Untold(),
+        NeedsArgument(),
+      ]) {
+        expect(() => write(value), refuses(value.runtimeType, 'v'));
+      }
+    });
+
+    test('is refused as the result of a toJson, by the type returned', () {
+      expect(() => write(Told(() => Told(() => 1))), refuses(Told, 'v'));
+      expect(() => write(Told(() => DateTime(2026))), refuses(DateTime, 'v'));
+      expect(() => write(Told(Untold.new)), refuses(Untold, 'v'));
+    });
+
+    test('is named by the entry it stands under, or item in a list', () {
+      expect(
+        () => write({
+          'outer': {'inner': Untold()},
+        }),
+        refuses(Untold, 'inner'),
+      );
+      expect(
+        () => write({
+          'outer': [Untold()],
+        }),
+        refuses(Untold, 'item'),
+      );
+    });
+  });
+
+  group('a value that contains itself', () {
+    test('is refused', () {
+      final list = <Object?>[];
+      list.add(list);
+      expect(() => write(list), refusesCycle('item'));
+
+      final map = <String, Object?>{};
+      map['a'] = {
+        'b': {'c': map},
+      };
+      expect(() => write(map), refusesCycle('c'));
+
+      late final Told told;
+      told = Told(() => {'self': told});
+      expect(() => write(told), refusesCycle('self'));
+      expect(told.calls, 1);
+    });
+
+    test('makes the frame throw when an update brings it', () {
+      final mounted = Mounted({'a': 1});
+      final list = <Object?>[];
+      list.add(list);
+
+      expect(() => mounted.show(list), refusesCycle('item'));
+    });
+
+    test('is not one value at two places', () {
+      final list = [1];
+
+      expect(write({'a': list, 'b': list}), '{"v":{"a":[1],"b":[1]}}');
+    });
+  });
+
+  group('an update', () {
+    test('keeps the render object of each entry in another order', () {
+      final mounted = Mounted({
+        'a': 1,
+        'b': {'x': 2},
+        'c': 3,
+      });
+      final before = {
+        for (final child in mounted.root!.children.cast<RenderData>())
+          child.name: child,
+      };
+
+      mounted.show({
+        'c': 3,
+        'a': 1,
+        'b': {'x': 2},
+      });
+
+      expect(mounted.text, '{"v":{"c":3,"a":1,"b":{"x":2}}}');
+      final after = mounted.root!.children.cast<RenderData>();
+      expect(after, hasLength(3));
+      for (final child in after) {
+        expect(child, same(before[child.name]));
+      }
+    });
+
+    test('matches the items of a list by position', () {
+      final mounted = Mounted(['a', 'b']);
+      final before = List.of(mounted.root!.children);
+
+      mounted.show(['new', 'a', 'b']);
+
+      expect(mounted.text, '{"v":["new","a","b"]}');
+      final after = mounted.root!.children;
+      expect(after[0], same(before[0]));
+      expect(after[1], same(before[1]));
+      expect((before[0] as RenderField).value, 'new');
+      expect((before[1] as RenderField).value, 'a');
+    });
+
+    test('may change the kind of the value', () {
+      final mounted = Mounted({'x': 1});
+
+      mounted.show({
+        'x': {'a': 1},
+      });
+      expect(mounted.text, '{"v":{"x":{"a":1}}}');
+      mounted.show({
+        'x': [1, 2],
+      });
+      expect(mounted.text, '{"v":{"x":[1,2]}}');
+      mounted.show({'x': 'end'});
+      expect(mounted.text, '{"v":{"x":"end"}}');
+
+      mounted.show([1]);
+      expect(mounted.text, '{"v":[1]}');
+      mounted.show(2);
+      expect(mounted.text, '{"v":2}');
+    });
+
+    test('reads a map again that was changed in place', () {
+      final map = <String, Object?>{'a': 1, 'b': 2};
+      final mounted = Mounted(map);
+
+      map
+        ..remove('a')
+        ..['b'] = 3
+        ..['c'] = 4;
+      mounted.rebuild();
+
+      expect(mounted.text, '{"v":{"b":3,"c":4}}');
+    });
+  });
+}

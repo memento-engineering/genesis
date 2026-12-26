@@ -25,6 +25,7 @@ const _renderFiles = {
   'render_tree.dart',
   'data_renderer.dart',
   'data_painters.dart',
+  'json_data.dart',
 };
 
 bool _isRender(String directive) =>
@@ -96,6 +97,25 @@ void main() {
             file.uri.pathSegments.last,
     ];
     expect(exporters, ['data.dart']);
+  });
+
+  test('only data.dart exports json_data.dart', () {
+    final exporters = [
+      for (final file in Directory('lib').listSync(recursive: true))
+        if (file is File && file.path.endsWith('.dart'))
+          if (_directives(
+            file.path,
+            keyword: 'export',
+          ).any((path) => path.endsWith('json_data.dart')))
+            file.uri.pathSegments.last,
+    ];
+    expect(exporters, ['data.dart']);
+  });
+
+  test('the README and the comment of data.dart name JsonData', () {
+    expect(_source('README.md'), contains('| `JsonData(name, value)` |'));
+    final comment = _source('lib/data.dart').split('\nlibrary;').first;
+    expect(comment, contains('[JsonData]'));
   });
 
   test('no library file declares a Report or a Formatter', () {
