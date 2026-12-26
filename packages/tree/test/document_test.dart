@@ -44,7 +44,15 @@ class HostState extends State<Host> {
 }
 
 class Group extends MultiChildComponent {
-  const Group(List<Component> children) : super(children: children);
+  const Group(List<Component> children, {super.key})
+    : super(children: children);
+}
+
+class Bomb extends StatelessComponent {
+  const Bomb();
+
+  @override
+  Component build(BuildContext context) => throw StateError('bomb');
 }
 
 /// A painter of another type than [RecordingPainter].
@@ -107,11 +115,16 @@ class Scene {
 }
 
 /// The element of the [Node] called [name] in the tree of [binding].
-Element elementOf(TreeBinding binding, String name) {
+Element elementOf(TreeBinding binding, String name) => elementWhere(
+  binding,
+  (component) => component is Node && component.name == name,
+);
+
+/// The last element in the tree of [binding] whose component passes [test].
+Element elementWhere(TreeBinding binding, bool Function(Component) test) {
   Element? found;
   void visit(Element element) {
-    final component = element.component;
-    if (component is Node && component.name == name) found = element;
+    if (test(element.component)) found = element;
     element.visitChildren(visit);
   }
 
@@ -497,6 +510,7 @@ void main() {
           for (final name in names) Field(name, 0, key: ValueKey(name)),
         ]),
       );
+      final owner = scene.paints.single.context.root!.owner! as DocumentOwner;
       names = ['a', 'b'];
       expect(
         scene.pump,
@@ -508,8 +522,29 @@ void main() {
           ),
         ),
       );
+      expect(owner.debugRecordedCount, 0);
       names = ['b'];
       expect(scene.paint(), isPaint(shown: 'b=0', isWhole: true, names: []));
+    });
+
+    test('keeps nothing of what the painter changed before it threw', () {
+      var fail = false;
+      late RenderField field;
+      var value = 0;
+      final painter = RecordingPainter((context) {
+        field = context.root! as RenderField;
+        if (!fail) return;
+        field.value = -1;
+        throw StateError('bomb');
+      });
+      final scene = Scene(
+        (_) => Document(painter: painter, child: Field('a', value)),
+      );
+      value = 1;
+      fail = true;
+      expect(scene.pump, throwsStateError);
+      expect(field.value, -1);
+      expect((field.owner! as DocumentOwner).debugRecordedCount, 0);
     });
 
     for (final throws in [true, false]) {
@@ -554,6 +589,35 @@ void main() {
     }
   });
 
+  test('what frames whose build threw changed is held for the next paint, '
+      'and no longer', () {
+    var frame = 0;
+    var fails = false;
+    final scene = Scene(
+      (painter) => Group([
+        Document(
+          painter: painter,
+          child: Node('n', children: [Field('a', frame, key: ValueKey(frame))]),
+        ),
+        if (fails) const Bomb(),
+      ]),
+    );
+    final owner = scene.paints.single.context.root!.owner! as DocumentOwner;
+    fails = true;
+    for (frame = 1; frame <= 3; frame++) {
+      expect(scene.pump, throwsStateError);
+    }
+    expect(scene.paints, hasLength(1));
+    expect(owner.debugRecordedCount, greaterThan(0));
+
+    fails = false;
+    expect(
+      scene.paint(),
+      isPaint(shown: 'n{a=4}', isWhole: false, names: ['n', 'a']),
+    );
+    expect(owner.debugRecordedCount, 0);
+  });
+
   group('a document that shows nothing', () {
     test('calls no painter when it has shown no datum yet', () {
       final scene = Scene.of(() => const Group([]));
@@ -587,6 +651,77 @@ void main() {
         scene.paint(),
         isPaint(shown: 'n{s[a=0]}', isWhole: false, names: ['n', 's', 'a']),
       );
+    });
+
+    test('is not painted a second time while it is empty, when a datum joins '
+        'between the render step and the paint', () {
+      var value = 0;
+      var shown = true;
+      void Function()? between;
+      final first = RecordingPainter((_) => between?.call());
+      const key = ValueKey('emptied');
+      final scene = Scene(
+        (painter) => Group([
+          Document(painter: first, child: Field('first', value)),
+          Document(
+            painter: painter,
+            child: Group([if (shown) const Field('a', 0)], key: key),
+          ),
+        ]),
+      );
+      shown = false;
+      expect(scene.paint().shown, isNull);
+
+      final element = elementWhere(
+        scene.binding,
+        (component) => component.key == key,
+      );
+      between = () {
+        between = null;
+        element.update(const Group([Field('b', 0)], key: key));
+      };
+      value = 1;
+      scene.pump();
+      expect(between, isNull);
+      expect(scene.paints, hasLength(2));
+
+      scene.binding.pump();
+      expect(scene.paints, hasLength(3));
+      expect(
+        scene.paints.last,
+        isPaint(shown: 'b=0', isWhole: false, names: ['b']),
+      );
+    });
+
+    test('is painted whole with no root when the only paint that offered a '
+        'datum threw', () {
+      var shown = true;
+      var fail = true;
+      final paints = <Paint>[];
+      final painter = RecordingPainter((context) {
+        paints.add(Paint(context));
+        if (fail) throw StateError('bomb');
+      });
+      final handle = Handle();
+      final binding = TreeBinding();
+      addTearDown(binding.dispose);
+      expect(
+        () => binding.attachRoot(
+          Document(
+            painter: painter,
+            child: Host(handle, () => Group([if (shown) const Field('a', 0)])),
+          ),
+        ),
+        throwsStateError,
+      );
+      fail = false;
+      shown = false;
+      handle.rebuild();
+      binding.pump();
+      expect(paints, [
+        isPaint(shown: 'a=0', isWhole: true, names: []),
+        isPaint(shown: null, isWhole: true, names: []),
+      ]);
     });
 
     test('paints whole with no root for a painter of another type once it has '

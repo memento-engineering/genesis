@@ -129,6 +129,12 @@ made them in the build bead genesis-6ex or in its build:
 * Bad, because the smallest painter has to declare a class with two methods.
 * Bad, because a build that throws costs every document on the binding its
   paint, and nothing marks what a painter holds as old.
+* Bad, because what a frame whose build threw had changed stays recorded until
+  the next paint. A document past its first paint, beside a build that throws in
+  every frame, therefore keeps each render object that those frames made, with
+  no limit: 20 new fields a frame were 20,000 held objects after 1,000 frames.
+  The next paint lets go of them. D6 sets a limit only for paints that throw;
+  what a build that throws costs is left to bead genesis-h23.
 
 ### Confirmation
 

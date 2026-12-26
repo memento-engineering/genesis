@@ -491,6 +491,7 @@ final class DocumentOwner extends RenderOwner {
 
   // The objects that said they changed or whose list did, and those that are
   // new in a list. What stands beneath one that joined is found by the paint.
+  // Only a paint empties them, so they grow while every build throws.
   Set<RenderData> _changed = Set.identity();
   Set<RenderData> _joined = Set.identity();
 
