@@ -58,13 +58,21 @@ neither does the component at the top: a key given to `JsonData` stays on
 **D3. A value that is refused anywhere is refused by the build of the one
 `JsonData`.** Nothing of that `JsonData` is built. Before, the element of the
 nested value threw, after those above it were built. The frame throws either
-way, with the same exception type and message.
+way, with the same exception type and message. One rare map is an exception:
+one that holds two equal string keys, as `Map.identity` can, and a refused
+value besides. It threw the `StateError` for a duplicate child key, and now
+throws the `ArgumentError` for the refused value.
+
+A map or a list is copied before anything in it is shown. A `toJson` in it may
+change it, and what is painted is what it held before, as it was when each
+value had an element of its own.
 
 ### Which calls were the agent's
 
 The owner ruled D1. The agent made D2 and D3 in the design of bead
 genesis-qqi: D2 so that an entry keeps its render object when the map's order
-changes, and D3 as an accepted effect of D1.
+changes, and D3 as an accepted effect of D1. The agent added the copy and named
+the exception in D3 after a review of the change.
 
 ### Consequences
 
@@ -77,4 +85,7 @@ changes, and D3 as an accepted effect of D1.
 ### Confirmation
 
 `packages/tree/test/json_data_test.dart`: "mounts one element of its own for a
-whole value" and "keeps the render object of each entry in another order".
+whole value", "keeps the render object of each entry in another order", "keeps
+the render object of each entry, whatever its kind", "keeps a key given to
+JsonData on JsonData alone" and "may change the map or list it stands in, which
+is read before".

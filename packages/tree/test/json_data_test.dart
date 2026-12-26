@@ -354,6 +354,31 @@ void main() {
       expect(write(<dynamic, dynamic>{'a': 1, 'b': 2}), '{"v":{"a":1,"b":2}}');
     });
 
+    test('keeps a key given to JsonData on JsonData alone', () {
+      final key = GlobalKey();
+      final binding = TreeBinding();
+      addTearDown(binding.dispose);
+      binding.attachRoot(
+        Document(
+          painter: JsonPainter(StringBuffer()),
+          child: JsonData('v', 1, key: key),
+        ),
+      );
+
+      final below = <Key?>[];
+      void visit(Element element) {
+        if (element.component is JsonData) {
+          expect(element.component.key, same(key));
+          element.visitChildren((child) => below.add(child.component.key));
+        }
+        element.visitChildren(visit);
+      }
+
+      visit(binding.rootElement!);
+
+      expect(below, [isNull]);
+    });
+
     test('gives no element the key of a wire id', () {
       final keys = <Key>[];
       void visit(Element element) {
@@ -417,6 +442,39 @@ void main() {
 
       expect(nested.calls, 2);
       expect(deep.text, '{"v":{"a":["in"]}}');
+    });
+
+    test('may change the map or list it stands in, which is read before', () {
+      final grown = <Object?>[];
+      grown.add(
+        Told(() {
+          grown.add(2);
+          return 1;
+        }),
+      );
+      expect(write(grown), '{"v":[1]}');
+
+      final shrunk = <Object?>[];
+      shrunk.addAll([Told(() => (shrunk..removeLast()).length), 2]);
+      expect(write(shrunk), '{"v":[1,2]}');
+
+      final added = <String, Object?>{};
+      added['a'] = Told(() => added['b'] = 2);
+      expect(write(added), '{"v":{"a":2}}');
+
+      final removed = <String, Object?>{};
+      removed['a'] = Told(() => removed.remove('b'));
+      removed['b'] = 2;
+      expect(write(removed), '{"v":{"a":2,"b":2}}');
+
+      final changed = <String, Object?>{};
+      changed['a'] = Told(() => changed['b'] = 9);
+      changed['b'] = 2;
+      expect(write(changed), '{"v":{"a":9,"b":2}}');
+
+      final changedList = <Object?>[];
+      changedList.addAll([Told(() => changedList[1] = 9), 2]);
+      expect(write(changedList), '{"v":[9,2]}');
     });
 
     test('that throws is not taken for a missing one', () {
@@ -597,6 +655,27 @@ void main() {
       expect(child(nested.root!, 'a'), same(a));
       expect(child(nested.root!, 'b'), same(b));
       expect(child(b, 'x'), same(x));
+    });
+
+    test('keeps the render object of each entry, whatever its kind', () {
+      final kinds = <String, (Object?, Object?)>{
+        'maps': ({'x': 1}, {'x': 2}),
+        'lists': ([1], [2]),
+        'enums': (Colour.red, Colour.green),
+        'objects shown as a scalar': (Told(() => 1), Told(() => 2)),
+        'objects shown as a map': (Told(() => {'x': 1}), Told(() => {'x': 2})),
+      };
+      for (final MapEntry(key: kind, value: (a, b)) in kinds.entries) {
+        final mounted = Mounted({'a': a, 'b': b});
+        final before = mounted.root!.children.cast<RenderData>().toList();
+
+        mounted.show({'b': b, 'a': a});
+
+        final after = mounted.root!.children.cast<RenderData>();
+        expect(after.map((child) => child.name), ['b', 'a'], reason: kind);
+        expect(after.first, same(before.last), reason: kind);
+        expect(after.last, same(before.first), reason: kind);
+      }
     });
 
     test('matches the items of a list by position', () {

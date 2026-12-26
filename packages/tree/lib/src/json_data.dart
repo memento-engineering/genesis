@@ -83,6 +83,9 @@ final class JsonData extends StatelessComponent {
 
 // The complete tree for [value], which stands inside [outer] and is keyed by
 // [key]. A value that a `toJson` [returned] is not asked for its own.
+//
+// A map or a list is copied before anything in it is shown, because a `toJson`
+// in it may change it.
 Component _componentFor(
   String name,
   Object? value, {
@@ -102,7 +105,9 @@ Component _componentFor(
         name,
         key: key,
         children: [
-          for (final MapEntry(key: entry as String, :value) in value.entries)
+          for (final MapEntry(key: entry as String, :value) in [
+            ...value.entries,
+          ])
             _componentFor(entry, value, outer: inside, key: _EntryKey(entry)),
         ],
       );
@@ -112,7 +117,8 @@ Component _componentFor(
         name,
         key: key,
         children: [
-          for (final item in value) _componentFor('item', item, outer: inside),
+          for (final item in [...value])
+            _componentFor('item', item, outer: inside),
         ],
       );
     default:
