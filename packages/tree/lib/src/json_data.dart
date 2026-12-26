@@ -10,7 +10,8 @@ import 'stateless.dart';
 /// Shows a value as data: a decoded JSON structure, or an object with a
 /// `toJson` method.
 ///
-/// It takes what `jsonEncode` takes, and any enum besides, and builds the
+/// It takes what `jsonEncode` takes, except for some rare forms of `toJson`
+/// named below, and an enum that declares no `toJson` besides. It builds the
 /// [Node], [Sequence] and [Field] components that show it:
 ///
 /// - null, a [bool], a [num], a [String] and an enum are a [Field]. An enum is
@@ -33,10 +34,16 @@ import 'stateless.dart';
 /// `toJson`, a map or a list. The items of that map or list are values in
 /// their own right, and each may have a `toJson` of its own.
 ///
+/// A `toJson` counts only if reading it gives a function that can be called
+/// with no argument and has no type parameter. `jsonEncode` also calls a
+/// generic `toJson<T>()`, a getter that returns an object with a `call`
+/// method, and a `toJson` that only `noSuchMethod` answers. Here each of these
+/// counts as no `toJson`.
+///
 /// Every other value throws [ArgumentError] in the build: a map with a key
 /// that is not a string, a [Set], a [DateTime], an object with no `toJson` or
-/// with one that needs an argument, and a `toJson` that returns any of these
-/// or another object with a `toJson`. So does a value that contains itself.
+/// with one that does not count, and a `toJson` that returns any of these or
+/// another object with a `toJson`. So does a value that contains itself.
 /// An error that `toJson` throws leaves the build as it was thrown.
 ///
 /// A map's entries are matched by name, so an entry keeps its place in the

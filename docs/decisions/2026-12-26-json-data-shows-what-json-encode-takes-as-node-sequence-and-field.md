@@ -54,7 +54,8 @@ its own, and it does not widen what a `Field` holds. It is not called `Json`,
 which would clash with the `typedef Json = Map<String, dynamic>` that many
 programs declare.
 
-**D2. It takes what `jsonEncode` takes, and every enum.** Null, a bool, a
+**D2. It takes what `jsonEncode` takes, but for three rare forms of `toJson`,
+and an enum that declares no `toJson` besides.** Null, a bool, a
 number and a string are a `Field`, and so is an enum that declares no
 `toJson`. A map whose keys are all strings is a `Node`, and a list is a
 `Sequence` of data named `item`. Any other object, an enum included, is shown
@@ -90,6 +91,10 @@ genesis-did or in its build:
   `NoSuchMethodError` thrown inside it is not taken for a missing method.
 * A `toJson` that needs an argument counts as none. An object with one is
   refused, and an enum with one is shown by its name.
+* Three forms of `toJson` that `jsonEncode` calls count as none too, because
+  reading them does not give an `Object? Function()`: a generic `toJson<T>()`,
+  a getter that returns an object with a `call` method, and one that only
+  `noSuchMethod` answers.
 * An error does not carry the value, which may be a whole document.
 * `JsonData` compares nothing and defines no equality, so a map changed in
   place is read again when the component above builds a new `JsonData`.
@@ -97,7 +102,7 @@ genesis-did or in its build:
 ### Consequences
 
 * Good, because a program shows a decoded value without a walk of its own.
-* Good, because a value is written as `jsonEncode` writes it.
+* Good, because a value that both take is written as `jsonEncode` writes it.
 * Bad, because an item inserted at the front of a list reads as a change to
   every item after it.
 * Bad, because a `toJson` whose map or list holds a new object with a `toJson`

@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:convert';
 
 import 'package:genesis_tree/data.dart';
@@ -46,11 +47,46 @@ class NeedsArgument {
   Object? toJson(int indent) => indent;
 }
 
+/// An object whose `toJson` has a type parameter.
+class Generic {
+  Object? toJson<T>() => 1;
+}
+
+class Callable {
+  Object? call() => 1;
+}
+
+/// An object whose `toJson` is a getter for an object with a `call` method.
+class Getter {
+  Callable get toJson => Callable();
+}
+
+/// An object that answers `toJson` only through [noSuchMethod].
+class Answering {
+  @override
+  Object? noSuchMethod(Invocation invocation) => 1;
+}
+
 /// A map that is no JSON object, but has a `toJson`.
-class Flags {
+class Flags extends MapBase<int, bool> {
   Flags(this.raw);
 
   final Map<int, bool> raw;
+
+  @override
+  Iterable<int> get keys => raw.keys;
+
+  @override
+  bool? operator [](Object? key) => raw[key];
+
+  @override
+  void operator []=(int key, bool value) => raw[key] = value;
+
+  @override
+  bool? remove(Object? key) => raw.remove(key);
+
+  @override
+  void clear() => raw.clear();
 
   Object? toJson() => {
     for (final MapEntry(:key, :value) in raw.entries) '$key': value,
@@ -291,7 +327,10 @@ void main() {
     });
 
     test('is asked of a map that is not shown as one', () {
-      expect(write(Flags({1: true})), '{"v":{"1":true}}');
+      final Map<int, bool> flags = Flags({1: true});
+
+      expect(write(flags), '{"v":{"1":true}}');
+      expect(write(flags), jsonEncode({'v': flags}));
     });
 
     test('is called once in each build', () {
@@ -339,6 +378,13 @@ void main() {
         Untold(),
         NeedsArgument(),
       ]) {
+        expect(() => write(value), refuses(value.runtimeType, 'v'));
+      }
+    });
+
+    test('may be one whose toJson only jsonEncode can call', () {
+      for (final value in [Generic(), Getter(), Answering()]) {
+        expect(jsonEncode({'v': value}), '{"v":1}');
         expect(() => write(value), refuses(value.runtimeType, 'v'));
       }
     });
