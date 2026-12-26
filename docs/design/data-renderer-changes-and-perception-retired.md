@@ -33,7 +33,7 @@ has been compiled. Names marked *(name open)* are placeholders, listed in sectio
 | R9 | The proof that the record is complete is a replay: the changes applied to a copy of the tree as it was give the tree as it is. A JSON Patch (RFC 6902) formatter ships separately. | "replay as the proof, ship the json patch formatter separately." |
 | R10 | The root component of a data tree is `Document`, not `Report`. | "yes" |
 | R11 | The root takes a painter object. There is no callback, and no convenience callback constructor is added. An extension point is an interface with protected lifecycle hooks. | "Only having a callback constructor instead of designing an interface and protected life-cycle hooks seems unprofessional... we should be focused on the APIs that provide clarity of how the system works first and then convenience second." |
-| R12 | A painter is stateless. The `Document` names the destination, and `paint` receives it as its in-out argument. | "yes stateless painter." |
+| R12 | A painter may hold state, and holds what it writes on. The `Document` names no destination. This replaces the ruling of 2026-12-25, "yes stateless painter." (section 5.2) | 2026-12-26: "i looked at flutter's painters and i'm pretty sure they're stateful so we can retract that ruling." |
 | R13 | Stock painters are one per output, not one per kind of render object. | session, not objected to |
 | R14 | The spine's `RenderOwner` stops taking its painter as a constructor callback and gets a protected paint hook. It is part of this bead. | "yes" |
 | R15 | lenny's move is a bead in lenny's store that follows the release. | "Sure. Maybe." |
@@ -53,17 +53,17 @@ hold what changed in it since the last paint: a field its previous value, a node
 
 This draft keeps the render objects as they are. The owner of the tree hands the painter the set
 of objects that changed, and nothing more. The painter that records changes keeps a plain copy of
-the document in its destination, and `IterableChanges` is computed between two copies (section 6).
+the document, and `IterableChanges` is computed between two copies (section 6).
 
 The cost is memory: a document whose changes are recorded is held as render objects and again
 as the plain copy. A document that is only written out whole pays nothing. The copy is a choice
-made for this one destination. It is not a limit of the spine or of the data renderer.
+made for this one painter. It is not a limit of the spine or of the data renderer.
 
 The owner objected to that cost, and the first reason this draft gave for it was wrong. It said
 that merging frames "needs a copy anyway". Merging needs only the earlier state of what changed
 since the reader last asked. So the design that keeps no copy was built as a model on the real
 spine and run against the copy (section 14). In it each render object records what it showed at
-the last paint, and the destination keeps the earlier state of what changed since the last
+the last paint, and the painter keeps the earlier state of what changed since the last
 `take`. What the check showed:
 
 - **It can be made to give the same changes.** With eleven rules it agreed with the copy in
@@ -99,10 +99,10 @@ its current state, and the receiver keeps its own copy and works out what was ad
 
 **2.2 `paint` takes one context object.** In the session it was
 `paint(RenderData root, Set<RenderData> dirty, S out)`. Two cases do not fit that: a document
-that shows nothing has no root, and a painter has to be told when the destination has seen
-nothing of this document yet. So `paint` takes one context that carries the root, the dirty
-objects, the destination and that flag (section 5.2). The destination is still the in-out
-argument of R12; it is reached as `context.out`.
+that shows nothing has no root, and a painter has to be told when it has to read all of the
+document. So `paint` takes one context that carries the root, the dirty objects and that flag
+(section 5.2). Since R12 changed, the context carries no destination: a painter writes on what
+it holds.
 
 **2.3 `IterableChanges` gives the operations in an order that can be applied.** In the session
 the JSON Patch formatter was to turn "was at 2, is at 0" into operations that each see the list
@@ -167,35 +167,35 @@ Nothing else in the spine changes. Three gaps were noted in the session and are 
 because they matter only to a renderer of pixels: `TreeBinding` schedules a frame with
 `scheduleMicrotask`, a frame cannot build during layout, and there is no animation clock.
 
-## 5. `Document`, the painter and the destination
+## 5. `Document` and the painter
 
 ### 5.1 The root component
 
 ```dart
-final log = ChangeLog();
+final changes = ChangePainter();
 
 binding.attachRoot(
   Document(
-    painter: const ChangePainter(),
-    sink: log,
+    painter: changes,
     child: const StationView(),
   ),
 );
+
+// Later, whenever the reader asks:
+final delta = changes.take();
 ```
 
 ```dart
 /// The root of a data render tree: shows the one data tree beneath [child],
-/// and has [painter] write it on [sink].
-final class Document<S> extends RenderComponent {
+/// and has [painter] write it.
+final class Document extends RenderComponent {
   const Document({
     required this.painter,
-    required this.sink,
     required this.child,
     super.key,
   });
 
-  final DataPainter<S> painter;
-  final S sink;
+  final DataPainter painter;
   final Component child;
 }
 ```
@@ -204,29 +204,33 @@ What holds of `Report` today holds of `Document`: it needs a `TreeBinding`, seve
 one tree, each with a data tree of its own, and one may stand beneath a component of another
 renderer. Its child shows one datum at its top or none; two throw in the paint step.
 
-A `Document` has one painter and one destination. A tree that is to be written two ways takes
-two documents today. A painter that hands one paint to several others can be added later without
-a change to this contract.
+A `Document` has one painter. A tree that is to be written two ways takes two documents today. A
+painter that hands one paint to several others can be added later without a change to this
+contract.
 
 ### 5.2 The painter
 
 ```dart
-/// Writes a data render tree on a destination of type [S].
+/// Writes a data render tree.
 ///
-/// A painter holds no state: what it writes on holds it.
-abstract class DataPainter<S> {
+/// A painter may hold state: what it writes on, or what it has written.
+/// One that does is made once and kept by whoever reads it, as a controller
+/// is. It is not made in a build method.
+abstract class DataPainter {
   const DataPainter();
 
   /// Called in the paint step of a frame in which the document changed.
   @protected
-  void paint(DataPaintingContext<S> context);
+  void paint(DataPaintingContext context);
+
+  /// Called when an update gives the document another painter of the same
+  /// type: whether this one has to be given the whole document.
+  @protected
+  bool shouldRepaint(covariant DataPainter previous);
 }
 
 /// What one paint is handed.
-final class DataPaintingContext<S> {
-  /// What the painter writes on.
-  S get out;
-
+final class DataPaintingContext {
   /// The datum at the top of the document, or null when it shows none.
   RenderData? get root;
 
@@ -241,6 +245,22 @@ final class DataPaintingContext<S> {
 ```
 
 `DataPainter` and `DataPaintingContext` are *(name open)*.
+
+**This follows Flutter's `CustomPainter`, with one difference.** Read from Flutter's source on
+2026-12-26: `CustomPainter` is not marked immutable, its documentation offers a painter that is
+itself a `ChangeNotifier`, and `shouldRepaint(oldDelegate)` is called when a new instance of the
+same type arrives. Its `repaint` argument is an input: a `Listenable` that says when to paint
+again without a build. A data painter needs no such argument, because a document paints when its
+tree changed. The difference is the output. Flutter hands the canvas to every `paint`, because
+the framework owns the screen. Here the output is the consumer's, so the painter holds it.
+
+**When an update gives the document another painter:**
+
+| The new painter is | The document |
+|---|---|
+| the same object | does nothing |
+| of another type | paints whole |
+| of the same type | asks `shouldRepaint(previous)`, and paints whole if it says true |
 
 **What `dirty` holds.** An object is in it when it can be reached from the root and, since the
 last paint that returned, one of these happened:
@@ -264,20 +284,20 @@ The other rules:
   object can join a document between the render step and the paint step of a frame; its parent
   lists it one frame later.
 - **The first paint is whole.** `isWhole` is true in the first paint of a document, in the
-  first paint after an update replaced the painter or the destination, and in the first paint
-  after one that threw (section 5.3). `dirty` is empty then.
+  first paint after an update replaced the painter (as the table above says), and in the first
+  paint after one that threw (section 5.3). `dirty` is empty then.
 - **A painter does not change the tree it paints.** The doc comment of `paint` says so. A change
-  made there reaches the destination with the paint it was made in, one paint early.
+  made there is written with the paint it was made in, one paint early.
 - **A document that comes to show nothing is painted once more,** with a null root. Today the
   callback is not called for it, so a reader never learns that the document emptied. A document
   that has shown nothing yet is not painted, as today.
-- **Unmounting writes nothing.** The destination keeps what it was last given.
-- **Only the document calls `paint`.** It is protected. A consumer reads what the destination
-  offers.
+- **Unmounting writes nothing.** The painter keeps what it was last given.
+- **Only the document calls `paint`.** It is protected. A consumer reads what the painter
+  offers, or what the painter was given to write on.
 
 The lifecycle is the document's: it mounts, paints whole, paints each frame in which its tree
-changed, and unmounts. A painter has no state to set up or take down, so it has `paint` and no
-other hook. If a later painter needs one, a hook with an empty body can be added to this base
+changed, and unmounts. A painter is not told of mounting or unmounting, so it has `paint` and
+`shouldRepaint` and no other hook. If a later painter needs one, a hook with an empty body can be added to this base
 class without breaking those that exist, which is the reason it is a class and not an interface.
 
 ### 5.3 A paint that throws
@@ -292,7 +312,7 @@ next frame.
 The first draft kept the objects it had handed over, to hand them over again. A check showed
 that this has no limit (section 14): with 20 fields replaced in each of 1,000 frames and every
 paint throwing, the document held 20,000 objects that its tree no longer showed. A whole paint
-holds nothing between paints. For the change log it is a fresh copy of the tree, which the model
+holds nothing between paints. For a `ChangePainter` it is a fresh copy of the tree, which the model
 compared with the incremental copy at every paint. The rule itself is reasoned and was not run;
 the build pins it with a test that a thousand paints that throw leave nothing held.
 
@@ -307,16 +327,16 @@ against the branch and set aside for three reasons:
 - `StageRenderOwner` counts a region whose paint threw as attempted and does not paint it again.
   A mark left set in the base would make it paint again when a `GlobalKey` moves the region.
 
-The cost of the rule chosen: a destination that failed once, such as a sink that could not be
+The cost of the rule chosen: a painter that failed once, such as one whose sink could not be
 written, is not offered the document again until the document changes.
 
 ### 5.4 A build that throws
 
-This is how the spine is today, stated here because a reader of a destination has to know it.
+This is how the spine is today, stated here because a reader of a painter has to know it.
 
 - A build that throws costs the whole binding its frame: nothing is rendered or painted, for any
   document on it. The spine has no boundary that would hold an error to one part of a tree.
-- The build is not tried again by itself. Every destination then holds the last document that
+- The build is not tried again by itself. Every painter then holds the last document that
   was painted, and nothing marks it as old.
 
 So a consumer that reads on demand marks what it reads and calls `pump()` in the same
@@ -333,44 +353,43 @@ would break.
 
 ### 5.6 The stock painters
 
-| Painter | Writes on | What |
+| Painter | Made with | What it writes |
 |---|---|---|
-| `JsonPainter` | `StringSink` | the whole document as one JSON object, in each paint |
-| `MarkdownPainter` | `StringSink` | the whole document as markdown, in each paint |
-| `XmlPainter` | `StringSink` | the whole document as XML, in each paint |
-| `ChangePainter` | `ChangeLog` | what changed, into a log (section 6) |
+| `JsonPainter` | a `StringSink` | the whole document as one JSON object, in each paint |
+| `MarkdownPainter` | a `StringSink` | the whole document as markdown, in each paint |
+| `XmlPainter` | a `StringSink` | the whole document as XML, in each paint |
+| `ChangePainter` | nothing | a copy of the document, which it keeps and compares (section 6) |
 
 The first three are today's `JsonFormatter`, `MarkdownFormatter` and `XmlFormatter`, with their
-output unchanged. They ignore `dirty` and `isWhole`. For a document that shows nothing,
+output unchanged. They ignore `dirty` and `isWhole`, and their `shouldRepaint` is true when the
+sink is another object. A `ChangePainter`'s is always true: another one has seen nothing. For a document that shows nothing,
 `JsonPainter` writes `{}` and the other two write nothing. The `Formatter` interface goes: a
 formatter could only ever be called from a paint, and the painter is that.
 
-A test mounts a `Document` with a `JsonPainter` and a `StringBuffer`, and reads the buffer.
+A test mounts a `Document` with `JsonPainter(buffer)`, and reads the buffer.
 
-## 6. The change log
+## 6. The painter that records changes
 
 ### 6.1 What it is
 
 ```dart
-/// Holds a document as plain values, and says what changed in it since a
+/// Keeps a document as plain values, and says what changed in it since a
 /// reader last asked.
-final class ChangeLog {
+final class ChangePainter extends DataPainter {
+  ChangePainter();
+
   /// The document as the last paint left it, or null when it shows nothing
   /// or has not been painted.
   DataSnapshot? get current;
 
-  /// What changed since the last call, or since the log was made. The next
-  /// call starts from here.
+  /// What changed since the last call, or since the painter was made. The
+  /// next call starts from here.
   DocumentChanges take();
-}
-
-/// Writes each paint into a [ChangeLog].
-final class ChangePainter extends DataPainter<ChangeLog> {
-  const ChangePainter();
 }
 ```
 
-`ChangeLog`, `ChangePainter`, `DataSnapshot` and `DocumentChanges` are *(name open)*.
+`ChangePainter`, `DataSnapshot` and `DocumentChanges` are *(name open)*. Until R12 changed this
+was two classes, a stateless `ChangePainter` and a `ChangeLog` it wrote on.
 
 A `DataSnapshot` is an immutable plain copy of one datum: a group, a list or a scalar, with its
 name, its value or its children, and an `id`. Two snapshots have the same `id` when they are
@@ -387,8 +406,8 @@ cut short does not advance its snapshot.
 - In any other paint it makes a new copy of each object in `dirty` and of each object above one,
   and shares every other copy with the document it held before.
 - It starts from `context.root` in every paint, so a top that is another object is seen.
-- The log finds the copy of a render object without keeping the object alive.
-- A paint that throws leaves the log as it was: the new document replaces the old one only when
+- The painter finds the copy of a render object without keeping the object alive.
+- A paint that throws leaves the copy as it was: the new document replaces the old one only when
   the paint is done.
 - A group with two children of one name is refused with `StateError`, as `JsonPainter` refuses
   it: such a group has no pointer for either child.
@@ -398,8 +417,8 @@ cut short does not advance its snapshot.
 So the work of a paint follows the objects that changed, and a `take` compares two documents
 that share every part that did not change: it skips a shared part at once.
 
-**A paint from another document replaces what the log holds.** The context tells the log which
-document is painting, by a member that is internal to the library. A log that two mounted
+**A paint from another document replaces what the painter holds.** The context tells it which
+document is painting, by a member that is internal to the library. A painter that two mounted
 documents are given by mistake is overwritten by each in turn; nothing refuses it.
 
 Frames merge without a rule of their own, because `take` compares where the reader last stood
@@ -463,7 +482,7 @@ It is named after the type Angular has for the same job.
 
 ```dart
 final class DocumentChanges {
-  /// What differs between two documents the same log held.
+  /// What differs between two documents the same painter held.
   factory DocumentChanges.between(DataSnapshot? before, DataSnapshot? after);
 
   DataSnapshot? get before;
@@ -476,7 +495,7 @@ final class DocumentChanges {
 }
 ```
 
-`take` is `DocumentChanges.between` of where the log's reader last stood and `current`.
+`take` is `DocumentChanges.between` of where the painter's reader last stood and `current`.
 
 **The document is treated as a group with no name that holds no child or one.** So the top datum
 follows the rules of any child: a document that gains its first datum has one insertion, one
@@ -513,7 +532,7 @@ its parent in `after`.
 
 | | Cost |
 |---|---|
-| Memory | one plain copy of each document that has a `ChangeLog` |
+| Memory | one plain copy of each document that has a `ChangePainter` |
 | A paint | the number of children of each object that changed, and of each object above one |
 | A `take` | the same, for the parts that differ between the two documents |
 | A subtree that joins a list | copied whole, though it moved from elsewhere in the document |
@@ -521,9 +540,9 @@ its parent in `after`.
 
 Measured on a model that runs the real spine, for one group of 10,000 fields (section 14):
 
-- The document without a log is about 15.9 MB: 1.6 KB a field for its component, its elements
+- The document without a `ChangePainter` is about 15.9 MB: 1.6 KB a field for its component, its elements
   and its render object.
-- The log adds about 1.04 MB at rest, 104 bytes a field: a copy of 48 bytes and the table that
+- The copy adds about 1.04 MB at rest, 104 bytes a field: a copy of 48 bytes and the table that
   finds it.
 - One changed field costs about half a millisecond for the paint and as much for the `take`. In
   nested groups of 10 to 100 children each is about 10 microseconds.
@@ -606,7 +625,7 @@ What it does not carry:
 Three properties, each tested with random trees and random changes:
 
 1. **`IterableChanges`:** `operations` applied to `previous` gives `current` (section 6.3).
-2. **The log follows the tree.** After every paint, the document the log holds equals a fresh
+2. **The copy follows the tree.** After every paint, the document the painter holds equals a fresh
    whole copy of the render tree. The changes are random:
    - values and names;
    - keyed reorders, insertions and removals;
@@ -614,8 +633,8 @@ Three properties, each tested with random trees and random changes:
    - a keyed subtree that stands outside every document for one or more paints, while one of its
      descendants is moved back in and changed;
    - the top datum wrapped in a group and unwrapped again under a `GlobalKey`;
-   - a build that throws, and a paint that throws after the log has copied part of the tree.
-3. **The record is complete.** For two documents the log held, `entries` applied by id to
+   - a build that throws, and a paint that throws after the painter has copied part of the tree.
+3. **The record is complete.** For two documents the painter held, `entries` applied by id to
    `before` gives `after`, order within a group included.
 
 The JSON Patch formatter has its own test, apart from these: the patch applied to
@@ -668,7 +687,7 @@ makes it an object.
 | `PerceptionOwner`, `flushHarvest`, `onNeedsHarvest` | `TreeBinding` |
 | `PerceptionContext`, `perceptionId`, `markNeedsHarvest` | `BuildContext`, `elementId`, `markNeedsRebuild` |
 | `StatelessPerception`, `StatefulPerception`, `PerceptionState`, `perceived`, `InheritedPerception` | `StatelessComponent`, `StatefulComponent`, `State`, `setState`, `InheritedComponent` |
-| `serializePerceptionFragment` | a `Document` with a `JsonPainter` or a `ChangeLog` |
+| `serializePerceptionFragment` | a `Document` with a `JsonPainter` or a `ChangePainter` |
 | `projectPerceptionTree` | nothing. `Diagnosticable.toStringDeep()` dumps an element tree as text |
 
 `TreeSnapshot` and `TreeNode` stay in `genesis_foundation`. Nothing in genesis produces one after
@@ -709,15 +728,15 @@ resolving it.
 None of this is built here. It is what lenny's own bead would cover, written down so that this
 design can be checked against its first consumer.
 
-- **One binding, one `Document` and one `ChangeLog` for the core fragment and for each
+- **One binding, one `Document` and one `ChangePainter` for the core fragment and for each
   extension.** lenny isolates a failing extension today, and a build that throws costs a whole
   binding its frame (section 5.4). Each tree is mounted once and stays mounted.
 - **An observation marks each tree and pumps it in the same turn, inside a `try`.** lenny's
   extensions read plain state that the tree cannot watch, so their host component is rebuilt for
-  each observation. An extension whose pump threw is left out of that observation: its log still
-  holds the old document.
+  each observation. An extension whose pump threw is left out of that observation: its painter
+  still holds the old document.
 - **The idle gate** is a host that builds no child, or a binding that is not pumped.
-- **A byte budget** is applied to each log's document after the paint.
+- **A byte budget** is applied to each painter's document after the paint.
 - **Each `Field` that holds a list or a map becomes `Json`,** or real components where the items
   have an identity. The semantics list is a `Sequence` of components keyed by node id. Route
   arguments come from the app under test and can hold any object, so lenny turns them into plain
@@ -741,8 +760,8 @@ earlier sessions of this branch were. A grid station cannot build them: it build
 | # | Bead | Depends on |
 |---|---|---|
 | 1 | `RenderOwner` has a protected paint hook and takes no callback | |
-| 2 | `Report` becomes `Document` with a painter and a destination; the three formatters become painters; `dirty` and `isWhole` are handed to `paint`; a paint that throws is offered again; the data components describe themselves | 1 |
-| 3 | `IterableChanges`, `DataSnapshot`, `ChangeLog`, `ChangePainter` and `DocumentChanges`, with the three proofs of section 8 | 2 |
+| 2 | `Report` becomes `Document` with a painter; the three formatters become painters, each made with its sink; `dirty` and `isWhole` are handed to `paint`; a paint that throws is offered again; the data components describe themselves | 1 |
+| 3 | `IterableChanges`, `DataSnapshot`, `ChangePainter` and `DocumentChanges`, with the three proofs of section 8 | 2 |
 | 4 | `JsonPatchFormatter` | 3 |
 | 5 | `Json` | 2 |
 | 6 | `genesis_perception` is retired | 2 |
@@ -764,23 +783,28 @@ Answered by the owner on 2026-12-26:
 | 2 | Section 2.2: `paint` takes one context object | "ok" |
 | 3 | Section 5.3: a paint that throws is offered again when the document next changes | "that's fine." The next paint is now whole, which was changed after the answer |
 | 4 | Section 5.2: a document that empties is painted once more | asked what `paint` looks like now, and was shown; no objection |
-| 5 | Section 6.2: a paint from another document replaces what a log holds | "ok" |
+| 5 | Section 6.2: a paint from another document replaces what a `ChangePainter` holds | "ok" |
 | 6 | Section 9: `Json` and `toJson` | asked why it was refused; the reasons were weak, so `Json` now takes it |
 
 On a build that throws (section 5.4) the owner ruled the direction: "i'd rather an error bork
 the subtree and get an diagnostics report, as flutter does." That is a design of its own, in
 the bead genesis-h23. This design keeps section 5.4 until it is held.
 
+Also ruled on 2026-12-26: a painter may hold state (R12). `Document` lost its `sink`, the
+painter and the context lost their type argument, and `ChangeLog` went into `ChangePainter`.
+
 Still open:
 
 1. **Section 2.1, the copy.** The owner: "it was the memory footprint", and "I'm fine with copy
    as well." The design without a copy was then checked, and this draft keeps the copy for the
-   reasons section 2.1 now gives. The owner has not seen that result.
-2. **Names.** The owner agrees that `ChangeLog` and `Json` are the two in doubt. For the first,
-   `ChangeTracker` is proposed. For the second the owner offered `JsonComponent` and
-   `JsonTextComponent` and wants to discuss it. The others stand unless the owner says:
-   `DataPainter`, `DataPaintingContext`, `ChangePainter`, `DataSnapshot`, `DocumentChanges`,
-   `DataChange`, and the three `...Painter` names that replace `...Formatter`.
+   reasons section 2.1 gives. The owner was told the result and has not answered it.
+2. **Section 5.2, `shouldRepaint`.** It is new with R12 and the owner has not seen it.
+3. **`Json`.** The owner: "it still feels weird because most people
+   `typedef Json = Map<String, dynamic>`". A library that imports such a typedef and this
+   component could use neither name without a prefix. `JsonData` is proposed.
+4. **The other names** stand unless the owner says: `DataPainter`, `DataPaintingContext`,
+   `ChangePainter`, `DataSnapshot`, `DocumentChanges`, `DataChange`, and the three `...Painter`
+   names that replace `...Formatter`.
 
 ## 14. How this draft was checked
 
