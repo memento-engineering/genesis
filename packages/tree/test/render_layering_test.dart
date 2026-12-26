@@ -25,6 +25,7 @@ const _renderFiles = {
   'render_tree.dart',
   'data_renderer.dart',
   'data_painters.dart',
+  'change_painter.dart',
 };
 
 bool _isRender(String directive) =>
@@ -96,6 +97,19 @@ void main() {
             file.uri.pathSegments.last,
     ];
     expect(exporters, ['data.dart']);
+  });
+
+  test('iterable_changes.dart imports no file of the package', () {
+    final imports = _directives('lib/src/iterable_changes.dart');
+    expect(imports, everyElement(startsWith('dart:')));
+  });
+
+  test('data.dart exports neither the pointer nor the value rule', () {
+    final exports = _directives('lib/data.dart', keyword: 'export');
+    expect(exports, contains('src/change_painter.dart'));
+    expect(exports, contains('src/iterable_changes.dart'));
+    expect(exports, isNot(contains('src/json_pointer.dart')));
+    expect(exports, isNot(contains('src/written_alike.dart')));
   });
 
   test('no library file declares a Report or a Formatter', () {

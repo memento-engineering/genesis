@@ -8,6 +8,7 @@ import 'build_context.dart';
 import 'component.dart';
 import 'element.dart';
 import 'render_tree.dart';
+import 'written_alike.dart';
 
 /// A node of a data render tree: a named group, a named scalar or a named
 /// list.
@@ -103,7 +104,7 @@ final class RenderField extends RenderData {
   Object? get value => _value;
   set value(Object? value) {
     final current = _value;
-    if (_writtenAlike(value, current)) return;
+    if (writtenAlike(value, current)) return;
     _value = _checked(value, name);
     markNeedsPaint();
   }
@@ -113,16 +114,9 @@ final class RenderField extends RenderData {
   void _update(String name, Object? value) {
     final checked = _checked(value, name);
     this.name = name;
-    if (_writtenAlike(checked, _value)) return;
+    if (writtenAlike(checked, _value)) return;
     _value = checked;
     markNeedsPaint();
-  }
-
-  static bool _writtenAlike(Object? a, Object? b) {
-    // Numbers by identity, which tells 1 from 1.0 and -0.0 from 0.0.
-    if (identical(a, b)) return true;
-    if (a is String) return a == b;
-    return a is double && b is double && a.isNaN && b.isNaN;
   }
 
   @override
@@ -372,7 +366,14 @@ final class DataPaintingContext {
     required this.root,
     required this.isWhole,
     required this.dirty,
+    required this.document,
   });
+
+  /// Names the document that paints: the same object in every paint of one
+  /// mounted [Document], and another for every other one. Holding it keeps no
+  /// tree alive.
+  @internal
+  final Object document;
 
   /// The datum at the top of the document, or null when it shows none.
   ///
@@ -487,6 +488,10 @@ final class DocumentOwner extends RenderOwner {
 
   DataPainter _painter;
 
+  // Names this document to a painter, which may hold it for as long as it
+  // likes: it leads to nothing.
+  final Object _token = Object();
+
   // Whether the next paint is of the whole document. While it is, nothing is
   // recorded: that paint reads everything.
   bool _whole = true;
@@ -593,6 +598,7 @@ final class DocumentOwner extends RenderOwner {
         root: root,
         isWhole: _whole,
         dirty: dirty,
+        document: _token,
       );
       if (root != null) _hasShown = true;
       _paintedEmpty = root == null;

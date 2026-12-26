@@ -174,7 +174,7 @@ of its own.
 ### `package:genesis_tree/data.dart`
 
 A renderer that ships with the package: a tree of named data, and painters
-that write it.
+that write it or say what changed in it.
 
 | Component | Shows |
 |---|---|
@@ -200,6 +200,42 @@ they write on, and write the whole document in each frame in which it changed.
 They read the tree and nothing else, so the same tree gives the same bytes.
 That also makes the data renderer a test surface: mount a `Document` with a
 `JsonPainter` on a `StringBuffer` and compare what the buffer holds.
+
+`ChangePainter` writes nothing. It keeps a copy of the document as plain
+values, and `take()` says what changed since it was last called:
+
+```dart
+final changes = ChangePainter();
+binding.attachRoot(
+  Document(painter: changes, child: const StationView()),
+);
+
+// Now and then:
+for (final entry in changes.take().entries) {
+  final line = switch (entry) {
+    DataInserted(:final index, :final datum) => 'add ${datum.name} at $index',
+    DataRemoved(:final index, :final datum) => 'drop ${datum.name} at $index',
+    DataMoved(:final from, :final to) => 'move $from to $to',
+    DataRenamed(:final previousName, :final name) => '$previousName is $name',
+    DataValueChanged(:final previousValue, :final value) =>
+      '$previousValue is now $value',
+  };
+  print('${entry.parentPointer}: $line');
+}
+```
+
+Frames merge: a datum that came and went between two calls is not in the
+result, and a value that changed twice is one entry. A datum keeps its `id`
+when it is renamed, reordered or moved by a `GlobalKey`, so a rename is told
+from a removal beside an insertion. The entries turn the document as it was
+into the document as it is when they are applied in order, each to the datum
+with its `id` under the parent with its `parentId`; the JSON Pointer of the
+parent is there to be read.
+
+`take()` is for one reader. Several readers each keep the
+`ChangePainter.current` they were last sent, which never changes, and compare
+with `DocumentChanges.between(before, after)`. `IterableChanges` is the part
+that compares two lists, and can be used on lists of any kind.
 
 A painter of your own extends `DataPainter` and overrides two hooks:
 
