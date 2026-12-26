@@ -113,15 +113,19 @@ made them in the build bead genesis-6ex or in its build:
 * What is recorded is held by `DocumentOwner`, which is internal to the
   package and not exported, so that a test can count what it holds.
 * The two-data `StateError` counts as a paint that threw.
-* The painter is replaced before the children of the document are reconciled,
-  so a build that throws beneath does not cost the document its new painter.
+* An update replaces the painter first and reconciles the children second. A
+  `shouldRepaint` that throws therefore leaves the previous painter in place,
+  and leaves the child of that update unreconciled until the document is
+  rebuilt again.
 * A document whose painter is replaced after it emptied is painted once with a
   null root, whole.
 
 ### Consequences
 
-* Good, because a painter learns what changed without comparing documents, at
-  a cost that follows the change and not the size of the document.
+* Good, because a painter learns what changed without comparing documents.
+  Finding it looks at every child of each object that lies above a change, so
+  one changed field in a list of n children costs n, and does not go into
+  subtrees that hold no change.
 * Good, because a painter that keeps failing holds nothing.
 * Good, because the class shows every step a painter takes part in.
 * Bad, because a painter that failed once, such as one whose sink was closed,
@@ -133,8 +137,9 @@ made them in the build bead genesis-6ex or in its build:
   the next paint. A document past its first paint, beside a build that throws in
   every frame, therefore keeps each render object that those frames made, with
   no limit: 20 new fields a frame were 20,000 held objects after 1,000 frames.
-  The next paint lets go of them. D6 sets a limit only for paints that throw;
-  what a build that throws costs is left to bead genesis-h23.
+  The next paint lets go of them, and so does an update that gives the
+  document a painter that is painted whole. D6 sets a limit only for paints
+  that throw; what a build that throws costs is left to bead genesis-h23.
 
 ### Confirmation
 

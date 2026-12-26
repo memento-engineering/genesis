@@ -317,14 +317,12 @@ DiagnosticsProperty _valueProperty(Object? value) {
 ///   final List<String> names;
 ///
 ///   @override
-///   @protected
 ///   void paint(DataPaintingContext context) {
 ///     final root = context.root;
 ///     if (root != null) names.add(root.name);
 ///   }
 ///
 ///   @override
-///   @protected
 ///   bool shouldRepaint(NamePainter previous) =>
 ///       !identical(names, previous.names);
 /// }
@@ -404,6 +402,15 @@ final class DataPaintingContext {
   /// An object may be in it that shows what it showed before, when it left
   /// the document and came back within one frame. It is empty when [isWhole]
   /// is true, and it may be empty when nothing that can be reached changed.
+  ///
+  /// There is one exception. Something can change the tree between the render
+  /// step and this document's paint step of the same frame, such as a painter
+  /// of another document that updates an element directly. The painter then
+  /// reads the children lists of the render step, and a changed object that
+  /// such an update moved or removed, or that stands beneath one it did, can
+  /// be missing from [dirty] in that one paint. The next frame's paint holds
+  /// the parents whose lists changed, and the object too if it is still in
+  /// this document.
   final List<RenderData> dirty;
 }
 
@@ -491,7 +498,9 @@ final class DocumentOwner extends RenderOwner {
 
   // The objects that said they changed or whose list did, and those that are
   // new in a list. What stands beneath one that joined is found by the paint.
-  // Only a paint empties them, so they grow while every build throws.
+  // A paint empties them, and so does an update that gives the document a
+  // painter that is painted whole. While every build throws and neither
+  // happens, they grow.
   Set<RenderData> _changed = Set.identity();
   Set<RenderData> _joined = Set.identity();
 
@@ -602,8 +611,10 @@ final class DocumentOwner extends RenderOwner {
   }
 
   // What is dirty, breadth first from [root]. Goes only into an object that
-  // is recorded or stands above one that is, and into what joined, so the
-  // cost follows what changed. Every datum it comes to is put in [reached].
+  // is recorded or stands above one that is, and into what joined. It looks
+  // at every child of each object it goes into, so one changed field in a
+  // list of n children costs n; it does not go into subtrees that hold no
+  // change. Every datum it goes into is put in [reached].
   static List<RenderData> _dirtyBeneath(
     RenderData root,
     Set<RenderData> changed,

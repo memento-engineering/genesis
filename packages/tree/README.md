@@ -204,6 +204,9 @@ That also makes the data renderer a test surface: mount a `Document` with a
 A painter of your own extends `DataPainter` and overrides two hooks:
 
 ```dart
+import 'package:genesis_tree/data.dart';
+import 'package:meta/meta.dart';
+
 final class ChangeLog extends DataPainter {
   final List<String> lines = [];
 
