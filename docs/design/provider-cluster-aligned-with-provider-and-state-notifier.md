@@ -1,6 +1,6 @@
 # The provider cluster, aligned with `provider` and `state_notifier`
 
-**Status:** draft for the owner's approval. Nothing is built from it until he approves it.
+**Status:** approved by the owner on 2026-12-26 ("approved"), as it stood at commit `6153e87`, with the sixteen proposals of section 14 as written. The build beads are filed and listed in section 12.
 **Bead:** genesis-mcx. It also decides the shape of genesis-edx.
 **Date:** 2026-12-26.
 **Author:** drafted by an AI with Nico Spencer in the design session of 2026-12-26. His rulings
@@ -946,6 +946,32 @@ The owner ruled that the factory builds this on `main` after `feature/render-tre
 approves this document. Each is one decided change with its tests named. Together they are one
 breaking release of `genesis_tree`: the next minor version after the release that lands the
 branch.
+
+**As filed on 2026-12-26, after the approval.** Three rows of the table below were each split
+in two, where both halves could ship alone, and the release became a node of its own:
+
+| Row | Bead | Waits on |
+|---|---|---|
+| 1 | genesis-4xu, `ProviderScope` and `AvailabilityRegistry` are removed | genesis-7wr |
+| 3, in part | genesis-1hr, `.value` takes `value:` by name | genesis-4xu |
+| 2 | genesis-sa5, the lookup finds an inherited element by its type | genesis-1hr |
+| 3 | genesis-4ib, `InheritedProvider` and `Provider` on it | genesis-sa5 |
+| 4 | genesis-edx, refined: the proxy family and `ProxyProvider0` | genesis-4ib |
+| 5, in part | genesis-5ad, `StateNotifierProvider` as two elements | genesis-4ib |
+| 5, in part | genesis-786, `LocatorMixin` driven and exported | genesis-5ad |
+| 6 | genesis-gve, the lifecycle participant family is removed | genesis-786 |
+| 7 | genesis-1i0, `context.select` | genesis-edx |
+| 8, in part | genesis-9fp, `Provider.of` | genesis-4ib |
+| 8, in part | genesis-3is, `Consumer<T>` | genesis-9fp |
+| 9 | genesis-17j, `MultiProvider` | genesis-4ib |
+| 10 | genesis-c0i, the spike | genesis-4ib, genesis-17j |
+| 11 | genesis-uj9, `genesis_lint` | genesis-786, genesis-9fp |
+| 12, in part | genesis-1qq, the versions, the CHANGELOG and the README | every build bead above |
+| 12, in part | genesis-9uy, the release node, done with the owner | genesis-1qq |
+| grid | grid-ayln, in the grid's store, a deferred draft | genesis-9uy |
+
+The order differs from the table below in one place: `.value` by name is built second, before
+the lookup changes, so that the beads form one chain up to genesis-4ib.
 
 | # | Bead | Depends on | Sections |
 |---|---|---|---|
