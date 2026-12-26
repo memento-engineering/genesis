@@ -55,18 +55,44 @@ This draft keeps the render objects as they are. The owner of the tree hands the
 of objects that changed, and nothing more. The painter that records changes keeps a plain copy of
 the document in its destination, and `IterableChanges` is computed between two copies (section 6).
 
-The reasons:
+The cost is memory: a document whose changes are recorded is held as render objects and again
+as the plain copy. A document that is only written out whole pays nothing. The copy is a choice
+made for this one destination. It is not a limit of the spine or of the data renderer.
 
-- The accumulator of R8 needs a copy anyway. To say that an item moved and was then removed, it
-  has to know where the item stood when the reader last asked.
-- Once the copy exists, a change held on the render object says nothing the copy does not.
+The owner objected to that cost, and the first reason this draft gave for it was wrong. It said
+that merging frames "needs a copy anyway". Merging needs only the earlier state of what changed
+since the reader last asked. So the design that keeps no copy was built as a model on the real
+spine and run against the copy (section 14). In it each render object records what it showed at
+the last paint, and the destination keeps the earlier state of what changed since the last
+`take`. What the check showed:
+
+- **It can be made to give the same changes.** With eleven rules it agreed with the copy in
+  540,000 random histories, and in 351,000 more from a reviewer's wider generator.
+- **As it was said in the session it is wrong with two documents.** A datum that a `GlobalKey`
+  moves to another document and that changes there is reported by the first document with the
+  second's value: 5,142 of 40,000 histories. With one document it held.
+- **The reviewer then broke the eleven rules four ways,** each run: a wrong report when another
+  painter changes the tree between the render step and the paint; 200,000 removed fields held
+  for a document of 10,000, because a record keeps a removed subtree alive; an unmounted
+  document kept alive by one datum that had moved out of it; a record that comes back after a
+  take. Fixes were reasoned for these and not run.
+- **It takes things away.** There is no immutable document before and after, so several readers
+  cannot each keep the one they were sent, and a lost reply needs a step of its own. lenny has
+  both cases (section 11).
+- **A missed record is silent.** The report is simply wrong, and every later property of a data
+  object has to remember to record itself. The copy can be compared with the tree.
+- **It saves little.** A document of 10,000 fields costs about 15.9 MB in components, elements
+  and render objects. The copy adds about 1.04 MB to that, which is 7%. Without the copy the
+  cost at rest is about 0.16 MB. With no `take` and data that join and leave, the design without
+  a copy held more than the copy did: 38.8 MB against 21.4 MB in the reviewer's case.
+
+So the copy stays, for these reasons:
+
+- It is three rules: copy what changed and what is above it, replace the document when the paint
+  is done, compare two documents.
 - The render tree then only shows, which is the rule it was approved under.
-- It needs fewer rules: nothing is cleared after a paint, and a value that changes and changes
-  back needs no bookkeeping.
-- It can be added later without breaking anything, if a painter that keeps no copy is wanted.
-
-The cost is memory: a document whose changes are recorded is held twice, once as render objects
-and once as the plain copy. A document that is only written out whole pays nothing.
+- It gives every reader an immutable document to keep and compare.
+- The memory worth saving is in the 1.6 KB that each field costs before any copy is made.
 
 Flutter does the same for semantics. `SemanticsOwner` sends the nodes that are dirty, each with
 its current state, and the receiver keeps its own copy and works out what was added or removed.
@@ -204,8 +230,8 @@ final class DataPaintingContext<S> {
   /// The datum at the top of the document, or null when it shows none.
   RenderData? get root;
 
-  /// Whether [out] has been given nothing of this document yet, so the
-  /// painter writes all of it.
+  /// Whether the painter is to read all of the document from [root]:
+  /// [dirty] does not say what changed.
   bool get isWhole;
 
   /// The objects that can be reached from [root] and changed since the last
@@ -237,8 +263,11 @@ The other rules:
 - **A change to an object that cannot be reached yet is kept** for the paint in which it can. An
   object can join a document between the render step and the paint step of a frame; its parent
   lists it one frame later.
-- **The first paint is whole.** `isWhole` is true in the first paint of a document, and in the
-  first paint after an update replaced the painter or the destination. `dirty` is empty then.
+- **The first paint is whole.** `isWhole` is true in the first paint of a document, in the
+  first paint after an update replaced the painter or the destination, and in the first paint
+  after one that threw (section 5.3). `dirty` is empty then.
+- **A painter does not change the tree it paints.** The doc comment of `paint` says so. A change
+  made there reaches the destination with the paint it was made in, one paint early.
 - **A document that comes to show nothing is painted once more,** with a null root. Today the
   callback is not called for it, so a reader never learns that the document emptied. A document
   that has shown nothing yet is not painted, as today.
@@ -253,12 +282,19 @@ class without breaking those that exist, which is the reason it is a class and n
 
 ### 5.3 A paint that throws
 
-A paint that throws loses nothing. The document keeps the objects it handed over, and keeps
-`isWhole` if the paint was whole. The next paint of that document is handed all of it again,
-with what changed since.
+A paint that throws loses nothing, and the document keeps nothing for it. The next paint of
+that document is whole: `isWhole` is true, `dirty` is empty, and the painter reads the document
+from its root.
 
 That next paint comes when the document's own tree next changes. It does not come in the very
 next frame.
+
+The first draft kept the objects it had handed over, to hand them over again. A check showed
+that this has no limit (section 14): with 20 fields replaced in each of 1,000 frames and every
+paint throwing, the document held 20,000 objects that its tree no longer showed. A whole paint
+holds nothing between paints. For the change log it is a fresh copy of the tree, which the model
+compared with the incremental copy at every paint. The rule itself is reasoned and was not run;
+the build pins it with a test that a thousand paints that throw leave nothing held.
 
 The alternative was to leave the paint owed, so that every frame tries again. It was checked
 against the branch and set aside for three reasons:
@@ -483,8 +519,15 @@ its parent in `after`.
 | A subtree that joins a list | copied whole, though it moved from elsewhere in the document |
 | A document with a `JsonPainter` only | nothing new |
 
-One changed field under a group of ten thousand children was measured on a model at about a
-quarter of a millisecond for the paint.
+Measured on a model that runs the real spine, for one group of 10,000 fields (section 14):
+
+- The document without a log is about 15.9 MB: 1.6 KB a field for its component, its elements
+  and its render object.
+- The log adds about 1.04 MB at rest, 104 bytes a field: a copy of 48 bytes and the table that
+  finds it.
+- One changed field costs about half a millisecond for the paint and as much for the `take`. In
+  nested groups of 10 to 100 children each is about 10 microseconds.
+- Removed data are let go: the id of a copy is a token and not the render object.
 
 ## 7. The JSON Patch formatter
 
@@ -584,8 +627,9 @@ list.
 ## 9. A component for a JSON-able value
 
 ```dart
-/// Shows a plain value as data: null, a bool, a number, a string, an enum,
-/// a list of these, or a map from strings to these.
+/// Shows a value as data: null, a bool, a number, a string, an enum, a
+/// list of these, a map from strings to these, or an object whose
+/// `toJson` returns one of these.
 final class Json extends StatelessComponent {
   const Json(this.name, this.value, {super.key});
 
@@ -601,10 +645,12 @@ final class Json extends StatelessComponent {
 | null, a bool, a number, a string or an enum | `Field(name, value)` |
 | a `Map` with string keys | `Node(name)`, with one `Json` for each entry, keyed by the entry's key |
 | a `List` | `Sequence(name)`, with one `Json` named `item` for each item, by position |
+| an object with a `toJson` method | what it builds for the value `toJson` returns |
 | anything else | throws `ArgumentError` that names the value's type and the name it was given under |
 
-An object with a `toJson` method is "anything else". `Field` is as strict, and a component that
-called `toJson` would run a consumer's code in every build.
+So `Json` takes what `jsonEncode` takes, and an enum besides. It calls `toJson` in every build
+of the component, as `jsonEncode` calls it in every encoding. A value that contains itself is
+refused with an `ArgumentError`, where `jsonEncode` throws `JsonCyclicError`.
 
 A list is reconciled by position, so an item inserted at the front reads as a change to every
 item after it. A list whose items have an identity is written as a `Sequence` of components with
@@ -711,19 +757,30 @@ The decisions these amend, through the register's verbs and with the owner as de
 
 ## 13. Open points for the owner
 
-1. **Section 2.1.** Render objects hold no change of their own, and the log keeps a copy. Is the
-   memory cost accepted?
-2. **Section 2.2.** `paint` takes one context object.
-3. **Section 5.3.** A paint that throws is offered again when the document next changes, and not
-   in every frame.
-4. **Section 5.2.** A document that empties is painted once more, with a null root, and
-   `JsonPainter` writes `{}` for it.
-5. **Section 6.2.** A paint from another document replaces what a log holds, and nothing refuses
-   two documents on one log. In the session the log was to refuse the second.
-6. **Section 9.** `Json` refuses an object with a `toJson` method.
-7. **Names:** `DataPainter`, `DataPaintingContext`, `ChangeLog`, `ChangePainter`, `DataSnapshot`,
-   `DocumentChanges`, `DataChange`, `Json`, and the three `...Painter` names that replace
-   `...Formatter`.
+Answered by the owner on 2026-12-26:
+
+| # | Point | Answer |
+|---|---|---|
+| 2 | Section 2.2: `paint` takes one context object | "ok" |
+| 3 | Section 5.3: a paint that throws is offered again when the document next changes | "that's fine." The next paint is now whole, which was changed after the answer |
+| 4 | Section 5.2: a document that empties is painted once more | asked what `paint` looks like now, and was shown; no objection |
+| 5 | Section 6.2: a paint from another document replaces what a log holds | "ok" |
+| 6 | Section 9: `Json` and `toJson` | asked why it was refused; the reasons were weak, so `Json` now takes it |
+
+On a build that throws (section 5.4) the owner ruled the direction: "i'd rather an error bork
+the subtree and get an diagnostics report, as flutter does." That is a design of its own, in
+the bead genesis-h23. This design keeps section 5.4 until it is held.
+
+Still open:
+
+1. **Section 2.1, the copy.** The owner: "it was the memory footprint", and "I'm fine with copy
+   as well." The design without a copy was then checked, and this draft keeps the copy for the
+   reasons section 2.1 now gives. The owner has not seen that result.
+2. **Names.** The owner agrees that `ChangeLog` and `Json` are the two in doubt. For the first,
+   `ChangeTracker` is proposed. For the second the owner offered `JsonComponent` and
+   `JsonTextComponent` and wants to discuss it. The others stand unless the owner says:
+   `DataPainter`, `DataPaintingContext`, `ChangePainter`, `DataSnapshot`, `DocumentChanges`,
+   `DataChange`, and the three `...Painter` names that replace `...Formatter`.
 
 ## 14. How this draft was checked
 
@@ -748,3 +805,23 @@ What they ran:
 
 What nobody checked: the comparisons with Flutter and Angular, and RFC 6901 and RFC 6902, are
 from memory.
+
+**The check of 2026-12-26: the design without a copy.** Three agents: one read the spine for
+facts, one built both designs as a model on a copy of the real spine, one tried to break the
+result. Nothing was built on the branch.
+
+- The model compared the two designs after every `take`, and replayed the entries on a copy of
+  the document. 540,000 distinct random histories, with builds and paints that throw, `GlobalKey`
+  moves between parents, documents and a place outside any document, replaced destinations, and
+  lost replies. With eleven rules the two agreed in all.
+- The reviewer ran 351,000 more histories from a wider generator, which agreed, and then
+  hand-made histories, which gave the four faults of section 2.1. Leaving any one of four rules
+  out failed under both generators.
+- Memory is the heap after a forced collection on the JIT VM, less the same document with no
+  destination. The size of the document itself was measured in the unchanged package.
+- The reviewer also found that a paint that keeps throwing holds objects without limit in both
+  designs, which is why section 5.3 changed.
+
+What this check did not run: the fixes for the four faults, several readers on one document, a
+`childrenChanged` that throws, and the size of `RenderField` in the real package with one more
+field.
