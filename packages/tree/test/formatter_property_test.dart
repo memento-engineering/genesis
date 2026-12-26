@@ -813,7 +813,7 @@ class ScreenElement extends RenderElement {
   @override
   void mount(Element? parent, Object? slot) {
     super.mount(parent, slot);
-    _child = updateChild(null, renderScopeFor(_screen.child), 0);
+    _child = updateChild(null, _screen.child, 0);
   }
 
   @override

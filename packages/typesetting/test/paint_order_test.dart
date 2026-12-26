@@ -109,10 +109,7 @@ class _PaintedElement extends RenderElement {
   @override
   void mount(Element? parent, Object? slot) {
     super.mount(parent, slot);
-    _children = updateChildren(_children, [
-      for (final child in (component as _Painted).children)
-        renderScopeFor(child),
-    ]);
+    _children = updateChildren(_children, (component as _Painted).children);
   }
 
   @override

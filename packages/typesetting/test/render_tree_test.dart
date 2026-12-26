@@ -68,6 +68,30 @@ List<RenderElement> _renderElementsBeneath(Element root) {
 }
 
 void main() {
+  test('a stage mounts one element for each render component', () {
+    final binding = TreeBinding();
+    addTearDown(binding.dispose);
+    binding.attachRoot(
+      Stage(
+        width: 30,
+        height: 8,
+        sink: RecordingSink(),
+        children: const [
+          Box(title: 'box', children: [Text('a'), Text('b')]),
+        ],
+      ),
+    );
+
+    var count = 0;
+    void visit(Element element) {
+      count++;
+      element.visitChildren(visit);
+    }
+
+    visit(binding.rootElement!);
+    expect(count, 4, reason: 'the stage, the box and the two texts');
+  });
+
   group('render-parent threading', () {
     test('render elements separated by Stateless wrappers attach to the '
         'right render parent (explicit adjacency)', () {
@@ -102,7 +126,7 @@ void main() {
         treeChildren.single,
         isNot(isA<RenderElement>()),
         reason:
-            'the stage\'s direct tree child is the scope wrapper, '
+            'the stage\'s direct tree child is the stateless layer, '
             'not the box — threading crossed intervening elements',
       );
 

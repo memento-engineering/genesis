@@ -103,7 +103,7 @@ class TappedElement extends RenderElement {
   void mount(Element? parent, Object? slot) {
     super.mount(parent, slot);
     final child = (component as Tapped).child;
-    if (child != null) _child = updateChild(null, renderScopeFor(child), 0);
+    if (child != null) _child = updateChild(null, child, 0);
   }
 
   @override

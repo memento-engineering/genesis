@@ -10,7 +10,7 @@ import 'dart:math';
 
 import 'package:genesis_tree/genesis_tree.dart';
 import 'package:genesis_tree/src/element.dart'
-    show buildFailedAtOrAbove, debugParentOf;
+    show buildFailedAtOrAbove, parentOf;
 import 'package:test/test.dart';
 
 import 'src/fixtures.dart';
@@ -436,7 +436,7 @@ class LifecycleRun {
   /// The topmost element of each chain whose last build threw. Building it
   /// again reaches the rest of the chain.
   List<Element> _failedTops() => elementsWhere(root, (element) {
-    final parent = debugParentOf(element);
+    final parent = parentOf(element);
     return buildFailedAtOrAbove(element) &&
         (parent == null || !buildFailedAtOrAbove(parent));
   });
@@ -455,7 +455,7 @@ class LifecycleRun {
       if (!visited.add(element)) {
         _fail('element ${element.elementId} is visited by two parents');
       }
-      if (!identical(debugParentOf(element), parent)) {
+      if (!identical(parentOf(element), parent)) {
         _fail(
           'element ${element.elementId} has another parent than the one '
           'that visits it',

@@ -125,9 +125,7 @@ class BoxElement extends RenderElement with ShapeElement {
   }
 
   void _reconcile() {
-    _children = updateChildren(_children, [
-      for (final child in (component as Box).children) renderScopeFor(child),
-    ]);
+    _children = updateChildren(_children, (component as Box).children);
   }
 
   @override
@@ -172,6 +170,22 @@ class ForeignTile extends RenderComponent {
 
 class ForeignElement extends RenderElement {
   ForeignElement(ForeignTile super.component);
+}
+
+/// Asks what encloses it once it is out of the tree.
+class LateAsker extends Tile {
+  const LateAsker(super.label);
+  @override
+  RenderElement createElement() => LateAskerElement(this);
+}
+
+class LateAskerElement extends TileElement {
+  LateAskerElement(LateAsker super.component);
+  @override
+  void deactivate() {
+    super.deactivate();
+    enclosingRenderObject();
+  }
 }
 
 // --- Components that show nothing themselves ---
@@ -373,6 +387,61 @@ void main() {
       expectTreesAgree(binding);
     });
 
+    test('the children of a render element are the elements of its '
+        'children', () {
+      const a = Tile('a');
+      const b = Tile('b');
+      final log = SurfaceLog();
+      final binding = attach(
+        Surface(
+          'root',
+          log,
+          children: const [
+            Box('box', children: [a, b]),
+          ],
+        ),
+      );
+
+      final box = elementsIn(
+        binding,
+      ).singleWhere((e) => e.component is Box && e is! SurfaceElement);
+      final children = <Element>[];
+      box.visitChildren(children.add);
+      expect(children, hasLength(2));
+      expect(children[0].component, same(a));
+      expect(children[1].component, same(b));
+    });
+
+    test('a render element beneath other elements attaches under the nearest '
+        'render element above', () {
+      final log = SurfaceLog();
+      final binding = attach(
+        Surface(
+          'root',
+          log,
+          children: const [
+            Box('box', children: [Pass(Pass(Tile('leaf')))]),
+          ],
+        ),
+      );
+
+      expect(log.find('leaf').parent, same(log.find('box')));
+      expect(log.find('box').children, [same(log.find('leaf'))]);
+      expectTreesAgree(binding);
+    });
+
+    test('an inactive element has no enclosing render object to ask for', () {
+      final log = SurfaceLog();
+      final handle = Handle(const LateAsker('late'));
+      final binding = attach(Surface('root', log, children: [Host(handle)]));
+
+      handle.show(const Box('other'));
+      expect(
+        binding.pump,
+        throwsStateErrorNaming(['enclosingRenderObject()', 'inactive']),
+      );
+    });
+
     test('a render element under an object of another protocol throws an '
         'error that names both types', () {
       final log = SurfaceLog();
@@ -396,8 +465,8 @@ void main() {
       );
     });
 
-    test('a render element with no render element above mounts and shows '
-        'nothing', () {
+    test('a render element with no render element above it shows nothing and '
+        'does not throw', () {
       final log = SurfaceLog();
       final binding = attach(
         Group([

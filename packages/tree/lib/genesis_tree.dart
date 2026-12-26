@@ -26,11 +26,11 @@ export 'src/element.dart'
         InheritedElementBase,
         buildFailedAtOrAbove,
         deactivateRecursively,
-        debugParentOf,
         inactiveElementError,
         markDirtyUnscheduled,
         mayBeStalePlaces,
         mountOrderOf,
+        parentOf,
         unmountRecursively;
 export 'src/hook_component.dart';
 export 'src/inherited.dart';

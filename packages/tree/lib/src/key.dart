@@ -20,10 +20,9 @@ import 'package:meta/meta.dart';
 /// matched across the whole tree of one `BuildOwner`.
 ///
 /// `Key` is intentionally **open** (abstract, not sealed): the spine ships the
-/// two common kinds, and domains and consumers (the render layer's
-/// render-scope key, for one) define their own `Key` subtypes by extending it
-/// and supplying `==`/`hashCode`. The reconciler only ever consults key
-/// equality, so any well-behaved subtype slots in.
+/// two common kinds, and domains and consumers define their own `Key` subtypes
+/// by extending it and supplying `==`/`hashCode`. The reconciler only ever
+/// consults key equality, so any well-behaved subtype slots in.
 ///
 /// ## A global key moves an element; it does not find one
 ///

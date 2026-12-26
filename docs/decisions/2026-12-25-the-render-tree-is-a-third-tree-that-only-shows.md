@@ -17,7 +17,8 @@ register:
     - "adr-0001-foundations"
     - "a11-layering-tree-owns-structure-composition-artifact-semant"
   obsoleted-by: null
-  updated-by: []
+  updated-by:
+    - a-render-element-finds-its-render-parent-by-walking-up
   bead: "genesis-5vo"
   legacy-id: null
 ---

@@ -101,9 +101,7 @@ class _BoxElement extends RenderElement {
   }
 
   void _reconcile() {
-    _children = updateChildren(_children, [
-      for (final child in (component as _Box).children) renderScopeFor(child),
-    ]);
+    _children = updateChildren(_children, (component as _Box).children);
   }
 
   @override

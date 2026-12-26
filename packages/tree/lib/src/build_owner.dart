@@ -544,7 +544,7 @@ class BuildOwner {
       // It still declares a key that another place holds. Each second place
       // is reported once; the record stays until the parent rebuilds or the
       // other place lets go.
-      final other = debugParentOf(holder) ?? holder;
+      final other = parentOf(holder) ?? holder;
       if (!identical(record.reportedAt, other)) {
         duplicates.add(_Duplicate(record, parent, other));
       }
@@ -559,11 +559,9 @@ class BuildOwner {
       // The record stays, so that the element holds the key again when the
       // one that displaced it goes.
       if (!holder.active) return false;
-      final other = debugParentOf(holder) ?? holder;
+      final other = parentOf(holder) ?? holder;
       if (!identical(record.reportedAt, other)) {
-        duplicates.add(
-          _Duplicate(record, debugParentOf(element) ?? element, other),
-        );
+        duplicates.add(_Duplicate(record, parentOf(element) ?? element, other));
       }
       return false;
     });
@@ -884,7 +882,7 @@ class BuildOwner {
 
   bool _debugIsDescendantOf(Element candidate, Element target) {
     while (candidate.depth > target.depth) {
-      final parent = debugParentOf(candidate);
+      final parent = parentOf(candidate);
       if (parent == null) return false;
       candidate = parent;
     }

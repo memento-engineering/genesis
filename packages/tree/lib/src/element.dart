@@ -875,10 +875,10 @@ abstract class Element with Diagnosticable, DiagnosticableTree {
   }
 }
 
-/// Package-internal: returns [element]'s parent for owner-level ancestry checks
-/// without exposing mutable parent state.
+/// Package-internal: returns [element]'s parent, for ancestry checks and
+/// for the walk up to a render parent, without exposing mutable parent state.
 @internal
-Element? debugParentOf(Element element) => element._parent;
+Element? parentOf(Element element) => element._parent;
 
 /// Package-internal: whether the last build of [element], or of an element
 /// above it, threw and has not been made good by a build that returned.

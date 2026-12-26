@@ -7,7 +7,6 @@ import 'binding.dart';
 import 'build_context.dart';
 import 'component.dart';
 import 'element.dart';
-import 'inherited.dart';
 import 'key.dart';
 
 /// A node of a render tree: what is shown for one [RenderComponent].
@@ -126,10 +125,13 @@ abstract class RenderComponent extends Component {
 /// mounts, updates it when its configuration changes, and attaches it under
 /// the nearest render object above.
 ///
-/// A subclass that has children reconciles them itself, and wraps each
-/// child's component with [renderScopeFor] first. That is how a render
-/// element beneath it, however many other elements lie between, finds the
-/// render object to attach under.
+/// It finds that object by walking up from its own place: the nearest render
+/// element above it is its render parent, however many other elements lie
+/// between, and whether or not that element meant it as a child. A render
+/// element with none above it is in no render tree and shows nothing.
+///
+/// A subclass that has children reconciles them itself, with [updateChild] or
+/// [updateChildren], as any other element does.
 ///
 /// A subclass that returns an owner from [createRenderOwner] is the root of
 /// a render tree: it attaches under nothing, and registers the owner with
@@ -141,8 +143,6 @@ abstract class RenderComponent extends Component {
 abstract class RenderElement extends Element {
   /// Creates a render element configured by [component].
   RenderElement(RenderComponent super.component);
-
-  late final _RenderParentLink _link = _RenderParentLink(this);
 
   RenderObject? _renderObject;
   RenderOwner? _rootOwner;
@@ -174,26 +174,24 @@ abstract class RenderElement extends Element {
   /// For the root of a render tree it is the object the tree stands inside,
   /// which a renderer reads to refuse a place: from [createRenderOwner] when
   /// the root mounts, and from [activate] when a [GlobalKey] moves it.
-  @protected
-  RenderObject? enclosingRenderObject() =>
-      getInheritedValueOfExactType<_RenderParentLink>()?.element._renderObject;
-
-  /// Wraps [child] so that every render element that mounts inside it
-  /// attaches under this element's object. A render element with children
-  /// wraps each child component it reconciles.
   ///
-  /// The wrapper of a keyed child gets a key of its own, made from the
-  /// child's key, so the keyed reconcile still pairs wrapper and child
-  /// across a reorder while the child stays the one element that carries
-  /// its key.
+  /// Throws [StateError] on an element that is inactive, which has no place
+  /// in the tree to read from.
   @protected
-  Component renderScopeFor(Component child) {
-    final childKey = child.key;
-    return InheritedComponent<_RenderParentLink>(
-      value: _link,
-      child: child,
-      key: childKey == null ? null : _RenderScopeKey(childKey),
-    );
+  RenderObject? enclosingRenderObject() {
+    if (mounted && !active) {
+      throw inactiveElementError(this, 'enclosingRenderObject()');
+    }
+    return _nearestAbove(this)?._renderObject;
+  }
+
+  // The nearest render element above [element], or null when there is none.
+  static RenderElement? _nearestAbove(Element element) {
+    var ancestor = parentOf(element);
+    while (ancestor != null && ancestor is! RenderElement) {
+      ancestor = parentOf(ancestor);
+    }
+    return ancestor as RenderElement?;
   }
 
   /// Creates the render object and attaches it. A subclass with children
@@ -289,7 +287,7 @@ abstract class RenderElement extends Element {
   void _attach(RenderObject object) {
     // Still attached when an override of deactivate threw before `super`.
     if (_renderParent != null) _detach(object);
-    final parent = getInheritedValueOfExactType<_RenderParentLink>()?.element;
+    final parent = _nearestAbove(this);
     // A render element with no render element above it is in no render
     // tree: it is built and reconciled like any other, and shows nothing.
     if (parent == null) return;
@@ -533,9 +531,7 @@ abstract class RenderOwner {
     for (final element in rebuilt) {
       // A render element marked itself when it was rebuilt.
       if (element is RenderElement || !element.active) continue;
-      final above = element
-          .getInheritedValueOfExactType<_RenderParentLink>()
-          ?.element;
+      final above = RenderElement._nearestAbove(element);
       if (above != null && identical(above._renderObject?._owner, this)) {
         _dirtyChildren.add(above);
         try {
@@ -601,32 +597,4 @@ abstract class RenderOwner {
     _dirtyChildren.clear();
     _needsPaint = false;
   }
-}
-
-/// What a render element with children provides to the elements beneath it:
-/// itself, as the render parent of every render element that mounts there.
-///
-/// Compared by identity and the same for the life of its element, so a
-/// render element reads it without depending on it, and reads it again only
-/// when it is activated at a new place.
-final class _RenderParentLink {
-  _RenderParentLink(this.element);
-
-  final RenderElement element;
-}
-
-/// The key of the wrapper [RenderElement.renderScopeFor] puts around a keyed
-/// child. Made from the child's key and equal by it, and of a type of its
-/// own, so the wrapper never answers to the child's key.
-final class _RenderScopeKey extends Key {
-  const _RenderScopeKey(this.childKey) : super.empty();
-
-  final Key childKey;
-
-  @override
-  bool operator ==(Object other) =>
-      other is _RenderScopeKey && other.childKey == childKey;
-
-  @override
-  int get hashCode => Object.hash(_RenderScopeKey, childKey);
 }

@@ -104,8 +104,8 @@ library: a consumer moves to these names.
 
 A data `Node` is a render component, which the package's `Node` was not. It
 stands beneath a `Document`, and not inside another renderer such as a
-`Stage`. `visitChildren` of its element gives an internal element around each
-child, not the child itself.
+`Stage`. The children of its element, as `visitChildren` gives them, are the
+elements of its children.
 
 ## Behavioral contract
 

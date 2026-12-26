@@ -157,7 +157,7 @@ class _RenderBoxElement extends RenderElement {
 
   void _reconcile() {
     final child = (component as _Render).child;
-    _child = updateChild(_child, renderScopeFor(child), 0);
+    _child = updateChild(_child, child, 0);
   }
 
   @override

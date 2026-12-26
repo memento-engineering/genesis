@@ -128,11 +128,7 @@ class _ShownElement extends RenderElement {
 
   void _reconcile() {
     final child = (component as _Shown).child;
-    _child = updateChild(
-      _child,
-      child == null ? null : renderScopeFor(child),
-      null,
-    );
+    _child = updateChild(_child, child, null);
   }
 
   @override

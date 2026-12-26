@@ -43,7 +43,7 @@ class _GroupElement extends RenderElement {
   @override
   void mount(Element? parent, Object? slot) {
     super.mount(parent, slot);
-    _child = updateChild(null, renderScopeFor(_group.child), 0);
+    _child = updateChild(null, _group.child, 0);
   }
 
   @override

@@ -23,18 +23,6 @@ bool rectWithin(Rect inner, Rect outer) =>
     inner.top >= outer.top &&
     inner.bottom <= outer.bottom;
 
-/// The sole child of [element], via the public traversal contract.
-Element innerOf(Element element) {
-  late Element inner;
-  var count = 0;
-  element.visitChildren((child) {
-    inner = child;
-    count++;
-  });
-  expect(count, 1, reason: 'expected exactly one child under $element');
-  return inner;
-}
-
 /// Fault and counter hooks for one [_ProbeText]. Test-only: the probe is the
 /// shipped [Text] leaf with fault injection, not a new node vocabulary.
 class _Probe {
@@ -464,12 +452,11 @@ void main() {
     test('instrumentation carries the VERBATIM flush() return — no side '
         'channels', () async {
       // Locate the ticker Watch element independently, via the public
-      // traversal contract: stage child 0 is the render-scope wrapper; its
-      // sole child is the Watch element.
-      final wrappers = <Element>[];
-      stage.visitChildren(wrappers.add);
-      expect(wrappers, hasLength(3));
-      final tickerWatch = innerOf(wrappers[0]);
+      // traversal contract: it is stage child 0.
+      final children = <Element>[];
+      stage.visitChildren(children.add);
+      expect(children, hasLength(3));
+      final tickerWatch = children[0];
 
       fx.ticker.add(9);
       await pumpEventQueue();
@@ -662,9 +649,9 @@ void main() {
         const Text('b'),
       ]);
       await pumpEventQueue();
-      final wrappers = <Element>[];
-      stage.visitChildren(wrappers.add);
-      final watch = innerOf(wrappers[0]);
+      final children = <Element>[];
+      stage.visitChildren(children.add);
+      final watch = children[0];
       final b = stage.region.regions[1];
       onFrameHook = (frame) {
         onFrameHook = null;

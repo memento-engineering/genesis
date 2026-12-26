@@ -142,6 +142,33 @@ Matcher isPaint({
     .having((paint) => paint.names, 'dirty', names);
 
 void main() {
+  test('a data tree mounts one element for each datum', () {
+    final binding = TreeBinding();
+    addTearDown(binding.dispose);
+    binding.attachRoot(
+      Document(
+        painter: RecordingPainter((_) {}),
+        child: const Node(
+          'n',
+          children: [
+            Field('a', 1),
+            Field('b', 2),
+            Node('c', children: [Field('d', 3)]),
+          ],
+        ),
+      ),
+    );
+
+    var count = 0;
+    void visit(Element element) {
+      count++;
+      element.visitChildren(visit);
+    }
+
+    visit(binding.rootElement!);
+    expect(count, 6, reason: 'the document and its five data');
+  });
+
   group('when a document paints', () {
     test('the first paint is whole, and the next one is not', () {
       var value = 1;

@@ -311,7 +311,7 @@ const _before = r'''
 == duplicate value keys in one frame
   after dup: frames=1 flush=0 bytes=[172] rebuilt=[0] repainted=[3] | ┌─ b ──────────────┐ / │ ok0              │ / └──────────────────┘
   after set(2): frames=2 flush=1 bytes=[172, 15] rebuilt=[0, 1] repainted=[3, 2] | ┌─ b ──────────────┐ / │ ok2              │ / └──────────────────┘
-  errors=[Bad state: Duplicate child key "Instance of '_RenderScopeKey]
+  errors=[Bad state: Duplicate child key "[ValueKey<String> <'k'>]" am]
 == layout throws once
   grow: frames=2 flush=1 bytes=[174, 104] rebuilt=[0, 1] repainted=[3, 4] | ┌─ b ──────────────┐ / │ line0            │ / │ line1            │ / └──────────────────┘
   shrink: frames=3 flush=2 bytes=[174, 104, 100] rebuilt=[0, 1, 1] repainted=[3, 4, 3] | ┌─ b ──────────────┐ / │ line0            │ / └──────────────────┘

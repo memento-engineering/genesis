@@ -142,10 +142,7 @@ class _HookedElement extends RenderElement {
   List<Element> _children = const [];
 
   void _reconcile() {
-    _children = updateChildren(_children, [
-      for (final child in (component as _Hooked).children)
-        renderScopeFor(child),
-    ]);
+    _children = updateChildren(_children, (component as _Hooked).children);
   }
 
   @override

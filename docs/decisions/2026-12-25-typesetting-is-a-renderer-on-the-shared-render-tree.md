@@ -19,7 +19,8 @@ register:
     - "a37-one-stage-per-treeowner-multi-component-render-surfaces"
     - "a33-render-scope-wrapper-must-not-shadow-the-child-s-key-one"
   obsoleted-by: null
-  updated-by: []
+  updated-by:
+    - a-render-element-finds-its-render-parent-by-walking-up
   bead: "genesis-0pd"
   legacy-id: null
 ---

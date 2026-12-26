@@ -82,7 +82,7 @@ mixin SingleChildElementMixin on Element {
 
   @override
   void activate() {
-    final parent = debugParentOf(this);
+    final parent = parentOf(this);
     final hook = parent is _NestHookElement ? parent : null;
     final moved = !identical(hook, _hook);
     _hook = hook;

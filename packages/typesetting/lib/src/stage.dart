@@ -165,9 +165,7 @@ class StageElement extends RenderElement {
   }
 
   void _reconcile() {
-    _children = updateChildren(_children, [
-      for (final child in _stage.children) renderScopeFor(child),
-    ]);
+    _children = updateChildren(_children, _stage.children);
   }
 
   @override

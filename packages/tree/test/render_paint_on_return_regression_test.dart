@@ -249,9 +249,7 @@ class BoxElement extends RenderElement {
   }
 
   void _reconcile() {
-    _children = updateChildren(_children, [
-      for (final child in box.children) renderScopeFor(child),
-    ]);
+    _children = updateChildren(_children, box.children);
   }
 
   @override
@@ -682,6 +680,9 @@ void _run(Fuzz fuzz, int seed, {required int steps}) {
             ),
           )) {
             loose = true;
+            // It may have thrown before anything asked for a frame. What it
+            // owes is served by the next one, which is asked for here.
+            binding.scheduleFrame();
           }
         case 3:
           // The whole tree reconciled outside a frame.

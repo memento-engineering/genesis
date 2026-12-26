@@ -692,7 +692,7 @@ final class _DocumentElement extends RenderElement {
   }
 
   void _reconcile() {
-    _child = updateChild(_child, renderScopeFor(_document.child), 0);
+    _child = updateChild(_child, _document.child, 0);
   }
 
   @override
@@ -734,9 +734,7 @@ final class _DataListElement extends RenderElement {
   }
 
   void _reconcile() {
-    _children = updateChildren(_children, [
-      for (final child in _declared) renderScopeFor(child),
-    ]);
+    _children = updateChildren(_children, _declared);
   }
 
   @override
