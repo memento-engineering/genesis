@@ -162,8 +162,11 @@ dialogue layer.
 standing guard: the committed artifacts must equal an in-memory regeneration
 (re-run the builder if it is red). Envelopes in the surface tests therefore
 deserialize into real perception `Node`/`Field` trees.
+The catalog file is in the repository and not in the published package.
 
 ## Run
+
+These commands run from a checkout of the repository.
 
 ```bash
 dart pub get

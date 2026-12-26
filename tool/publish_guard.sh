@@ -6,9 +6,11 @@
 #   version            - the package's pubspec `version` equals the tag's;
 #   changelog          - the package's CHANGELOG.md has a heading for it;
 #   scrub              - the package's README.md, CHANGELOG.md, lib/ and
-#                        example/ carry no internal reference, as
-#                        tool/publish_scrub.sh judges them against
-#                        tool/publish_scrub.txt (one refusal per line hit);
+#                        example/ carry no internal reference, and its
+#                        .pubignore keeps any test/ and tool/ directory out of
+#                        the archive, as tool/publish_scrub.sh judges both, the
+#                        text against tool/publish_scrub.txt (one refusal per
+#                        hit);
 #   sibling-dependency - pub.dev lists the version every sibling package named
 #                        in the pubspec's `dependencies` declares here.
 #
@@ -114,8 +116,9 @@ elif ! changelog_has_heading "$changelog" "$version"; then
   refuse changelog "no heading for $version in $changelog"
 fi
 
-# Check `scrub`. The runner reads only local files; each hit is one stdout line
-# `<file>:<line number>: <text>`.
+# Check `scrub`. The runner reads only local files; each hit is one stdout line,
+# `<file>:<line number>: <text>` or
+# `<directory>/.pubignore: does not keep /test/ out of the archive` (or /tool/).
 scrub_stderr="$(mktemp "${TMPDIR:-/tmp}/publish_guard_scrub.XXXXXX")"
 trap 'rm -f "$scrub_stderr"' EXIT
 set +e
