@@ -10,7 +10,7 @@ no ruling covers. Section 15 says how the draft was reviewed.
 
 | What | Version | Commit |
 |---|---|---|
-| genesis, branch `feature/render-tree` | `genesis_tree` 0.6.1 | `f1a000f`. The branch moved to `6d901aa` during the review; none of the files this design names changed. |
+| genesis, branch `feature/render-tree` | `genesis_tree` 0.6.1 | `f1a000f`. The branch moved to `a5eb72a` during the review. Of the files this design cites by line, five lost their first line (`inherited.dart`, `single_child.dart`, `stateful.dart`, `buildable_element.dart`, `watch.dart`) and nothing else changed in them; the lines given here are those of `a5eb72a`. |
 | `provider` | 6.1.6 | `9843b26` (github.com/rrousselGit/provider) |
 | `state_notifier` | 1.0.0 | `3881475` (github.com/rrousselGit/state_notifier) |
 | `flutter_state_notifier` | 1.0.0 | `3881475` (same repository) |
@@ -166,7 +166,7 @@ after. This is inherited-value propagation, the exception to the purity invarian
   for the method at `:466-479`).
 - In any other case a provider that appears above a position changes the component at that
   position, and the subtree beneath is mounted fresh. A link added to a `Nest` does the same:
-  each hook is keyed by its link's key or type (`single_child.dart:355-366`).
+  each hook is keyed by its link's key or type (`single_child.dart:354-365`).
 
 The tests on the branch agree. In each test of the arrival path, the watcher that is woken
 rebuilds and still reads null, because the provider that arrived is its sibling:
@@ -178,6 +178,10 @@ documentation says of the other direction that it "is kept for the contract and 
 This is a reading of the code and its tests. It is not a proof. The adversarial review tried
 to break it and could not (section 14, item 1), and the bead that removes the scope carries a
 test for each case above.
+
+After the removal, a `watch` that finds no provider does the spine's lookup and nothing more.
+That lookup already records the miss for `Element.activate`. `watch` then returns null or
+throws, by its type argument.
 
 Removed with it: `AvailabilityRegistry`, the per-provider mirror set of live dependents
 (`provider.dart:778`), the list of departed dependents (`:774`), the registry lookup at each
@@ -277,11 +281,10 @@ abstract class InheritedProviderState<T, P extends InheritedProvider<T>> {
   /// The value held. Throws a [StateError] when [hasValue] is false.
   T get value;
 
-  /// Offers [value] as the value to hold. When none is held, or
-  /// [updateShouldNotify] says it differs from the one held, it is held from
-  /// now on, dependents are notified, and the one it replaced is given to
-  /// [disposeValue] when the flush has ended. Otherwise the one held stays
-  /// and [value] is given to [disposeValue].
+  /// Holds [value] from now on. Dependents are notified when none was held,
+  /// or when [updateShouldNotify] says so. The value it replaced is given to
+  /// [disposeValue] when the flush has ended. A value identical to the one
+  /// held changes nothing.
   @protected
   void setValue(T value);
 
@@ -304,8 +307,10 @@ abstract class InheritedProviderState<T, P extends InheritedProvider<T>> {
   @protected
   void didUpdateComponent(covariant P oldComponent) {}
 
-  /// Whether [current] differs from [previous], the value held, enough to
-  /// replace it and rebuild dependents.
+  /// Whether dependents rebuild when [previous] is replaced by [current],
+  /// which is not identical to it. A state whose [disposeValue] disposes
+  /// returns true always: a dependent that is not told keeps a value that is
+  /// about to be disposed.
   @protected
   bool updateShouldNotify(T previous, T current) => previous != current;
 
@@ -314,12 +319,13 @@ abstract class InheritedProviderState<T, P extends InheritedProvider<T>> {
   @protected
   Component buildWithChild(BuildContext context, Component child) => child;
 
-  /// Called once for every value given to [setValue], when it is not or no
-  /// longer the value: one that was replaced or cleared, when the flush that
-  /// did it has ended; one that was not taken; and the one held at unmount,
-  /// after the subtree is unmounted. Never called with null. A state that
-  /// owns its values disposes them here. The default does nothing, which is
-  /// right for a value another owner holds.
+  /// Called for a value given to [setValue] that is the value no longer:
+  /// one that was replaced or cleared, when the flush that did it has ended;
+  /// one that waited and was never delivered; and the one held at unmount,
+  /// after the subtree is unmounted. Never called with null, and never for a
+  /// value that is held or waiting again by then. A state that owns its
+  /// values disposes them here. The default does nothing, which is right for
+  /// a value another owner holds.
   @protected
   void disposeValue(T value) {}
 
@@ -378,7 +384,7 @@ unmounts the element as it does any element whose mount failed, and `dispose` an
 The element runs `initState` and `didChangeDependencies` each in the phase of that name
 (`tree_lifecycle_phase.dart`), and `didUpdateComponent` and `buildWithChild` in the phase
 `building`. It asks the phase guard before it registers a dependency, as `StatefulElement`
-does (`stateful.dart:137`); the base `Element` makes no such check (`element.dart:95-107`). It
+does (`stateful.dart:136`); the base `Element` makes no such check (`element.dart:95-107`). It
 overrides `dependencyChanged` to note that `didChangeDependencies` is owed. So `watch` in
 `initState` is refused as it is in a `State`, by an assertion, and any lookup through `context`
 after the element has left the tree throws.
@@ -399,30 +405,46 @@ beneath it.
 **At any other time**, for example from a listener: later, and never inside the call. This is
 D5 of `genesis#state-notifier-is-the-reactive-primitive-of-genesis`, moved from
 `_StateProjectionState` (`state_notifier_provider.dart:154-172`) into the base so that every
-provider has it. With a `TreeBinding` the delivery is `deferMark` (`binding.dart:424`),
-otherwise a microtask. The delivery rebuilds the provider's element, and that rebuild takes
-the value, notifies dependents and runs `buildWithChild`. Several calls before the delivery
-arrive as one, with the last value, and the others are given to `disposeValue`. Until the
-delivery, `value` and `hasValue` answer for the value last delivered; a state that would guard
-with `hasValue` outside a rebuild keeps a flag of its own.
+provider has it. The value waits. With a `TreeBinding` the delivery is `deferMark`
+(`binding.dart:424`), otherwise a microtask, and it marks the provider's element for a rebuild.
+Several calls before the delivery arrive as one, with the last value. Until then `value` and
+`hasValue` answer for the value last taken; a state that would guard with `hasValue` outside a
+rebuild keeps a flag of its own.
 
-**An immediate change discards one that is waiting.** The value that was waiting is given to
-`disposeValue`. Without this rule a state that is delivered late overwrites a newer one; the
-branch has the same rule for one case today, `_pending = null` when the controller changes
-(`state_notifier_provider.dart:137-138`).
+**Every rebuild of the element takes a waiting value first**, before its hooks, whatever caused
+the rebuild. The delivery that was scheduled then finds nothing waiting and marks nothing.
+
+**An immediate change discards one that is waiting**, so a state that arrives late cannot
+overwrite a newer one. The branch has this rule for one case today, `_pending = null` when the
+controller changes (`state_notifier_provider.dart:137-138`). `setValue` of the value already
+held, while another waits, discards the waiting one too.
 
 **After unmount.** `setValue` and `clearValue` throw a `StateError` inside `dispose` and after
 it, and take nothing. A late callback asks `context.mounted` first, as before a `setState` in
 Flutter.
 
-**What `updateShouldNotify` decides.** A value identical to the one held changes nothing. A
-value for which `updateShouldNotify(held, value)` is false is not taken: the provider keeps
-the one it holds and gives the new one to `disposeValue`. Any other value is taken, dependents
-are notified, and the one it replaced is given to `disposeValue` when the flush has ended. A
-value that arrives where none was held, and `clearValue`, always notify. So no value is
-disposed while a dependent that kept it has not been told, which is what D1 and D5 of the
-kept-handle entry need. `provider` differs: it takes the new value without notifying and
-disposes neither (`inherited_provider.dart:876-895`).
+**What `updateShouldNotify` decides.** A value identical to the one held changes nothing. Any
+other value is taken, and the one it replaced is given to `disposeValue` when the flush has
+ended. Dependents are notified when `updateShouldNotify(previous, current)` is true. A value
+that arrives where none was held, and `clearValue`, always notify.
+
+A state that disposes its values therefore returns true from `updateShouldNotify` for every
+value: otherwise a dependent that kept the old value is not told and holds a disposed one,
+against D1 and D5 of the kept-handle entry. The proxy family overrides the hook to do so. The
+branch has this fault today: a proxy whose `update` returns a value equal to the last but not
+identical disposes the old one and tells nobody (`inherited.dart:40`, `provider.dart:616-627`).
+The cost of the rule is a rebuild of the dependents for such a value. `Provider.value`
+disposes nothing and keeps `!=`: an equal new instance is taken without a rebuild, as today
+and as in `provider`. `provider` itself leaves the previous value undisposed when it does not
+notify (`inherited_provider.dart:885-895`).
+
+**Which values reach `disposeValue`.** One that was replaced or cleared, when the flush has
+ended. One that waited and was superseded or discarded, at once: no dependent has seen it. The
+one held at unmount, and one still waiting then. In every case the check is made when the
+disposal runs: a value that is by then identical to the value held or to the one waiting is
+left alone, because it came back. So a waiting value that a rebuild takes early is not
+disposed as discarded, and a value that was cleared and that `update` returns again before the
+tree is finalized stays. No value is disposed twice for one time it was held.
 
 ### 5.5 `ProcessProvider`
 
@@ -494,7 +516,8 @@ not: `provider` runs `create` and `update` at the first read unless `lazy` is fa
 `update` runs once in a rebuild, also when a watched value and the configuration change
 together. The proxy's state notes in `didChangeDependencies` and in `didUpdateComponent` that
 an update is owed and runs it in `buildWithChild`, where the change takes effect at once
-(5.4). The branch derives once per build today (`provider.dart:707-715`).
+(5.4). The note is cleared after `update` has returned, so an `update` that threw runs again
+at the next rebuild. The branch derives once per build today (`provider.dart:707-715`).
 
 The provider the owner described on 2026-12-24 is then:
 
@@ -516,17 +539,25 @@ input declared non-nullable that is absent means `update` is not called and the 
 value; an input declared nullable is passed as null. What changes is that the proxy's element
 is mounted throughout, so its watchers are not remounted when the inputs arrive.
 
-With a `create`, `update` never receives null as `previous`, so the form a reader of
-`provider` writes holds: `update: (_, a, previous) => previous!..a = a`.
+With a `create`, `previous` is null only after `update` itself returned null. So the form a
+reader of `provider` writes holds for a non-nullable `R`:
+`update: (_, a, previous) => previous!..a = a`.
 
 - When a required input is absent at mount, the value `create` returned waits for the first
-  `update`. It is not provided while it waits, and it is disposed at unmount if `update` never
-  ran. The branch pins this today (`packages/tree/test/proxy_provider_test.dart:701-766`).
+  `update`. The proxy's state holds it; it is not given to `setValue` and is not provided. If
+  the first `update` returns another value, or the proxy is unmounted first, the state
+  disposes it at once: no dependent has seen it. The branch keeps such a value until unmount
+  today (`packages/tree/test/proxy_provider_test.dart:701-766`).
 - When a required input is lost later, the value is disposed when that flush ends (6.3). When
-  the input returns, `create` runs again and `update` receives what it returned.
+  the input returns, `create` runs again and `update` receives what it returned. It runs in
+  the phase `initState`, as the first time, so a `watch` in it is refused both times.
+- When the input is lost and found again before the tree is finalized, the new value is
+  created before the old one is disposed, and both are alive for that moment. A value that
+  holds something exclusive, a port or a lock, has to allow for it.
 
-Without a `create`, `previous` is null at the first `update` and after every loss. When
-`update` itself returned null, `create` does not run again: `update` chose to hold nothing.
+When `update` returned null, `create` does not run again, also not after a loss of input:
+`update` chose to hold nothing. Without a `create`, `previous` is null at the first `update`
+and after every loss.
 
 ### 6.3 When a value is disposed
 
@@ -602,9 +633,11 @@ after the running flush (section 5.4).
 
 The inner provider subscribes in its `initState`, so the first state is taken inside its own
 build. A state the notifier sets while the outer provider is rebuilding, in its `initState()`
-or its `update(watch)`, is applied in the same build: the outer provider rebuilds the inner one
-after its own hooks, and the inner one's `didUpdateComponent` takes a state that is waiting.
-Otherwise the subtree would build once with the new dependency and the old state.
+or its `update(watch)`, is applied in the same build. The outer provider's `buildWithChild`
+returns a new inner component in every rebuild, so the inner element rebuilds; a component
+identical to the last would be skipped (`element.dart:599`). And every rebuild takes a waiting
+value first (5.4). Otherwise the subtree would build once with the new dependency and the old
+state.
 
 `create` that returns a notifier which already has a listener throws a `StateError`: something
 else provides it. A notifier returned by two providers would be driven twice and disposed
@@ -760,22 +793,33 @@ The rules:
   rebuild, each inherited element it depends on is told, and a provider's element drops the
   selectors it holds for that dependent. The call is made where `Element.rebuild` already tells
   the owner (`element.dart:210`), over the dependencies the element already holds; `Element`
-  gains no field. This is a change to the spine. `inherited.dart:232-237` records that such
+  gains no field. This is a change to the spine. `inherited.dart:231-236` records that such
   narrowing "would need a per-build dependency reset on `Element`, which the spine deliberately
   does not have"; `InheritedModel` keeps its recorded limit. `provider` clears with a flag that
   a microtask sets (`:457-464`), which does not work here, because several flushes can run
   with no microtask between them.
+  A dependent that leaves the tree releases its selectors with its dependency.
 - **A dependent that registered a selector in an earlier build and none in its last is not
-  notified.** This is the opposite of `InheritedModelElement`, where no aspect means the whole
-  value (`inherited.dart:243-247`).
-- **At a notification**, a dependent that is already dirty is skipped, as in `provider`
-  (`:487`). For the others each selector runs against the new value, and the first result that
-  differs rebuilds the dependent. A selector that throws rebuilds the dependent, whose build
-  then meets the error. A value that goes absent rebuilds every dependent that selected.
+  notified**, unless its last build threw. This is the opposite of `InheritedModelElement`,
+  where no aspect means the whole value (`inherited.dart:242-246`).
+- **A dependent whose last build threw is always notified.** Its build may have failed before
+  it reached `select`, and nothing else would build it again when the value returns. `Element`
+  records the failure already (`_buildFailed`, `element.dart:271`); the provider's element
+  reads it package-internally. For the same reason a selector is registered before it runs,
+  and one that has no result yet, because it threw or `T` was absent, counts as changed.
+- **At a notification**, a dependent that holds only selectors and is already dirty is skipped,
+  as in `provider` (`:483-489`). A dependent on the whole value is always told, dirty or not:
+  a `State` that is dirty from `setState` still needs `didChangeDependencies`. For the others
+  each selector runs against the new value, and the first result that differs rebuilds the
+  dependent. A selector that throws rebuilds the dependent, whose build then meets the error.
+  A value that goes absent rebuilds every dependent that selected.
+- **Where it is refused.** A provider's own element is not a `BuildableElement`, so `select` in
+  a proxy's `update` and in `buildWithChild` throws; they use `watch`. So does `select` on a
+  context captured by the builder of a `Watch`, which gets no context of its own.
 - **An absent `T` follows `watch<T>`**: a `StateError` for a non-nullable `T`, and the selector
   is given null for a nullable one.
 - **`select` reaches a provider only.** On a plain `InheritedComponent<X?>`, which `watch`
-  finds, it throws the `ArgumentError` every aspect gets there (`inherited.dart:74`).
+  finds, it throws the `ArgumentError` every aspect gets there (`inherited.dart:73`).
 
 ### 8.2 `Consumer`
 
@@ -791,7 +835,7 @@ It is `provider`'s `Consumer<T>` (`consumer.dart`): it calls `builder` with
 `Provider.of<T>(context)` and its child. The child is optional, as in `provider`; a
 `Consumer` with no child and outside a `MultiProvider` passes null to `builder`. For that it
 overrides `build`, because `SingleChildStatelessComponent.build` throws when there is no child
-(`single_child.dart:114-124`).
+(`single_child.dart:113-123`).
 
 A `select` inside the builder of a `Consumer<T>` of the same `T` saves nothing: the `Consumer`
 depends on the whole value.
@@ -911,7 +955,7 @@ branch.
 | 4 | **genesis-edx, refined:** the proxy family stands on the base, `ProxyProvider0` is added, and a value comes and goes without a remount and is disposed when the flush ends | 3 | 6.2, 6.3 |
 | 5 | `StateNotifierProvider` stands on the base as two elements and drives `LocatorMixin`; the locator names are exported | 3 | 7.1, 7.2 |
 | 6 | `TreeLifecycleParticipant`, `LifecycleProvider` and `TreeDependencyScope` are removed | 5 | 7.3 |
-| 7 | `context.select` | 3 | 8.1 |
+| 7 | `context.select` | 4 | 8.1 |
 | 8 | `Consumer<T>` and `Provider.of` | 3 | 8.2, 8.3 |
 | 9 | `MultiProvider` | 3 | 9 |
 | 10 | Spike: what a provider costs on the tree before and after, and what merging the providers of a `MultiProvider` would save | 3, 9 | 9 |
@@ -925,15 +969,24 @@ Notes on the order:
   itself (section 3.2). Removing it first means the later beads never have to keep its
   announcements alive on a new element. Bead 1 carries one test for each case of section 3.2,
   among them a keyed provider that an inserted link pushes down a `Nest`
-  (`[P]` becomes `[X, P]`), whose leaf survives and is resolved again.
+  (`[P]` becomes `[X, P]`), whose leaf survives and is resolved again. Among the tests of
+  `packages/tree/test` it deletes those that pin the registry: the availability and registry
+  groups of `provider_test.dart` (from `:776` and `:847`), the sibling cases of
+  `proxy_provider_test.dart:655` and `state_notifier_provider_test.dart:442`,
+  `binding_test.dart:511-546`, and `watch_nullability_test.dart:354-363` and `:547-606`. Five
+  other files mount a scope only as a wrapper and lose it: `watch_nullability_test.dart:293`,
+  `binding_frame_count_regression_test.dart:416`, `provider_lifecycle_regression_test.dart:247`,
+  `global_key_test.dart:131` and `tree_lifecycle_phase_test.dart:259`.
 - **Bead 3 changes every caller of `Provider.value`** in genesis, because the value is then
   given by name: `lifecycle_provider.dart:105`, `state_notifier_provider.dart:90` and `:176`,
   the tests of `packages/tree`, and `packages/typesetting/test/render_region_test.dart:426`.
   It leaves the proxy family on the private bases it has today; bead 4 moves the family and
   deletes those bases.
-- **Beads 4, 5, 7, 8 and 9 all follow bead 3** and are independent of each other. To keep them
+- **Beads 4, 5, 8 and 9 all follow bead 3** and are independent of each other. To keep them
   from colliding, bead 3 splits `provider.dart` along `provider`'s own file names:
   `inherited_provider.dart`, `provider.dart`, `proxy_provider.dart`, `consumer.dart`.
+- **Bead 7 follows bead 4.** Until the proxy family is on the base, its element rejects every
+  aspect, and `select` on a proxy's value would throw.
 - **Bead 5 changes the test** "the library exports exactly four names of state_notifier" to
   seven.
 - **Bead 7 touches the spine**: the call that tells an inherited element that a dependent began
@@ -985,6 +1038,9 @@ void InheritedElementBase.dependentRebuilding(Element dependent);   // section 8
 
 // buildable_element.dart, package-internal
 whether the element's build is running                              // section 8.1
+
+// element.dart, package-internal
+whether the element's last build threw (a reader for _buildFailed)   // section 8.1
 
 // pubspec.yaml of genesis_tree
 collection: a dependency
@@ -1044,13 +1100,15 @@ document or changes them.
 3. **`buildWithChild` on the state** (section 5.1). It exists so that `StateNotifierProvider`
    is two elements and not three, and the proxy family runs `update` in it.
 4. **When a change of value takes effect** (section 5.4): at once in the provider's own
-   rebuild, later otherwise; an immediate change discards one that is waiting; `setValue`
-   throws after unmount.
-5. **A value that `updateShouldNotify` calls unchanged is not taken** (section 5.4). The
-   provider keeps the one it holds and disposes the new one. `provider` takes it silently.
-6. **With a `create`, a proxy's `update` never receives null**: `create` runs again when a lost
-   input returns (section 6.2). Without this, the ruling on Q8 makes `previous!` throw after a
-   loss.
+   rebuild, later otherwise; every rebuild takes a waiting value first; an immediate change
+   discards one that is waiting; `setValue` throws after unmount.
+5. **A provider that disposes its values notifies for every value that is not identical**
+   (section 5.4). The proxy family does. It costs a rebuild of the dependents when `update`
+   returns an equal new value, and it closes a fault the branch has today, where the old value
+   is disposed and nobody is told.
+6. **With a `create`, a proxy's `update` receives null only after it returned null itself**:
+   `create` runs again when a lost input returns (section 6.2). Without this, the ruling on Q8
+   makes `previous!` throw after a loss.
 7. **An inherited element is told when a dependent begins a rebuild** (section 8.1). `select`
    needs it, and it is a change to the spine.
 8. **`LocatorMixin.update(watch)` does not run on a rebuild of the parent** (section 11).
@@ -1082,8 +1140,9 @@ document or changes them.
 Three reviewers read the first draft against the code on 2026-12-26, before the owner did: one
 checked every claim about `provider`, `state_notifier`, `flutter_state_notifier` and `nested`
 against their source; one checked every claim about genesis, the grid and lenny and repeated
-the search for users; one tried to break the design. What they found is in the text above. The
-largest changes they caused: bead 1 moved to the front; a value that is not taken is disposed
-in place of the one held (proposal 5); `create` runs again after a loss (proposal 6); `select`
-got its mechanism in the spine (proposal 7); and one case of a flush that throws went to
-genesis-h23 (section 6.3).
+the search for users; one tried to break the design, and read the revision a second time. What
+they found is in the text above. The largest changes they caused: bead 1 moved to the front; a
+provider that disposes its values always notifies (proposal 5); `create` runs again after a
+loss (proposal 6); `select` got its mechanism in the spine and its rule for a build that threw
+(proposal 7); the rules for a waiting value and for which values are disposed (section 5.4);
+and one case of a flush that throws went to genesis-h23 (section 6.3).
