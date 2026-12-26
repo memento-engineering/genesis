@@ -152,8 +152,12 @@ an agent's, made when bead genesis-cu6 was written or built:
   promises either order, and what each shows is the same.
 
 A wrapper also held the place of an unkeyed child whose replacement threw.
-genesis#a-failed-reconcile-keeps-the-places-of-the-unkeyed-children keeps that
-place without it.
+Nothing holds it now: the next reconcile matches the unkeyed siblings after
+it one place off, and they lose their state, as they always did beneath a
+`MultiChildComponent`. A keyed sibling keeps its state. This is accepted until
+a build that throws leaves something in the failed child's place, which is a
+design of its own. `packages/typesetting/test/render_tree_test.dart` pins it
+for a stage and a box.
 
 ### Confirmation
 

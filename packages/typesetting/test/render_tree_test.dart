@@ -142,8 +142,11 @@ void main() {
       ('stage', stage),
       ('box', (children) => stage([Box(title: 'b', children: children)])),
     ]) {
-      test('beneath a $name costs the sibling of the failed child no '
-          'state', () {
+      // The failed child holds no place, so the next reconcile matches the
+      // unkeyed sibling one place off, as beneath any element with a list of
+      // children.
+      test('beneath a $name costs the unkeyed sibling of the failed child '
+          'its state', () {
         final states = <_CounterState>[];
         final counter = _Counter(states.add);
         final binding = TreeBinding()
@@ -165,8 +168,8 @@ void main() {
         _Late.fails = false;
         root.update(wrap([const _Late(), counter]));
         binding.pump();
-        expect(shown(root.region), ['late', 'n1']);
-        expect(states, hasLength(1));
+        expect(shown(root.region), ['late', 'n0']);
+        expect(states, hasLength(2));
       });
     }
 
