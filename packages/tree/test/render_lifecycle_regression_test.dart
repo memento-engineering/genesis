@@ -4,6 +4,7 @@ import 'package:genesis_tree/rendering.dart';
 import 'package:test/test.dart';
 
 import 'src/painting_render_owner.dart';
+import 'src/recording_painter.dart';
 
 /// Shows [initial] until its state is told to show something else.
 class _Host extends StatefulComponent {
@@ -41,10 +42,17 @@ class _Bomb extends StatelessComponent {
   Component build(BuildContext context) => throw StateError('bomb');
 }
 
-String _json(RenderData root) {
-  final out = StringBuffer();
-  const JsonFormatter().format(root, out);
-  return out.toString();
+/// A sink that keeps each document written on it apart. A stock painter
+/// writes a JSON document in one write.
+class _Documents implements StringSink {
+  final List<String> written = [];
+
+  @override
+  void write(Object? object) => written.add('$object');
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      fail('a JSON painter does not call ${invocation.memberName}');
 }
 
 /// Mounts [initial] beneath a host and returns the binding and the state.
@@ -153,14 +161,16 @@ class _BoxElement extends RenderElement {
 
 void main() {
   group('a node that is emptied while it is in no render tree', () {
-    test('shows no children when it moves back into a report', () {
+    test('shows no children when it moves back into a document', () {
       final key = GlobalKey();
-      final painted = <String>[];
+      final documents = _Documents();
+      final painted = documents.written;
+      final painter = JsonPainter(documents);
       final full = Node('n', key: key, children: const [Field('x', 1)]);
       final emptied = Node('n', key: key);
       Component tree({Component? inside, Component? outside}) => _Group([
-        Report(
-          onPaint: (root) => painted.add(_json(root)),
+        Document(
+          painter: painter,
           child: Node('root', children: [?inside]),
         ),
         _Group([?outside]),
@@ -181,11 +191,13 @@ void main() {
     test('shows no children when a repaired build takes it again, and the '
         'frame whose build threw paints nothing', () {
       final key = GlobalKey();
-      final painted = <String>[];
+      final documents = _Documents();
+      final painted = documents.written;
+      final painter = JsonPainter(documents);
       final full = Node('n', key: key, children: const [Field('x', 1)]);
       final emptied = Node('n', key: key);
-      Component tree(List<Component> a, List<Component> b) => Report(
-        onPaint: (root) => painted.add(_json(root)),
+      Component tree(List<Component> a, List<Component> b) => Document(
+        painter: painter,
         child: Node(
           'root',
           children: [
@@ -217,18 +229,17 @@ void main() {
     });
   });
 
-  test('a report that a failed build let go is not painted', () {
+  test('a document that a failed build let go is not painted', () {
     final key = GlobalKey();
-    final painted = <String>[];
-    Component report(int value) => Report(
-      key: key,
-      onPaint: (root) => painted.add(_json(root)),
-      child: Field('v', value),
-    );
+    final documents = _Documents();
+    final painted = documents.written;
+    final painter = JsonPainter(documents);
+    Component document(int value) =>
+        Document(key: key, painter: painter, child: Field('v', value));
 
     final (binding, host) = _mount(
       _Group([
-        _Group([report(1)]),
+        _Group([document(1)]),
         const _Group([]),
       ]),
     );
@@ -237,19 +248,19 @@ void main() {
     host.show(
       _Group([
         const _Group([]),
-        _Group([report(2), const _Bomb()]),
+        _Group([document(2), const _Bomb()]),
       ]),
     );
     expect(binding.pump, throwsStateError);
-    // No active element shows a report after this frame.
-    var reports = 0;
+    // No active element shows a document after this frame.
+    var shown = 0;
     void visit(Element element) {
-      if (element.component is Report) reports++;
+      if (element.component is Document) shown++;
       element.visitChildren(visit);
     }
 
     visit(binding.rootElement!);
-    expect(reports, 0);
+    expect(shown, 0);
     expect(painted, ['{"v":1}']);
     // A failed build paints nothing in its own frame. The frame after it
     // brings every renderer up to date, and must not paint this one either.
@@ -317,29 +328,25 @@ void main() {
   });
 
   test('a field that changes from an int to an equal double is painted', () {
-    final painted = <String>[];
-    Component tree(num value) => Report(
-      onPaint: (root) => painted.add(_json(root)),
-      child: Field('v', value),
-    );
+    final documents = _Documents();
+    final painted = documents.written;
+    final painter = JsonPainter(documents);
+    Component tree(num value) =>
+        Document(painter: painter, child: Field('v', value));
 
     final (binding, host) = _mount(tree(1));
     host.show(tree(1.0));
     binding.pump();
-    final fresh = <String>[];
-    _mount(
-      Report(
-        onPaint: (root) => fresh.add(_json(root)),
-        child: const Field('v', 1.0),
-      ),
-    );
-    expect(painted.last, fresh.single);
+    final fresh = _Documents();
+    _mount(Document(painter: JsonPainter(fresh), child: const Field('v', 1.0)));
+    expect(painted.last, fresh.written.single);
   });
 
   test('a field that holds NaN and is updated with NaN paints nothing', () {
     var paints = 0;
-    Component tree() => Report(
-      onPaint: (root) => paints++,
+    final painter = RecordingPainter((_) => paints++);
+    Component tree() => Document(
+      painter: painter,
       // Not const, so that the update reaches the field.
       // ignore: prefer_const_constructors
       child: Field('v', double.nan),

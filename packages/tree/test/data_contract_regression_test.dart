@@ -6,6 +6,8 @@ import 'package:genesis_tree/genesis_tree.dart';
 import 'package:genesis_tree/rendering.dart';
 import 'package:test/test.dart';
 
+import 'src/recording_painter.dart';
+
 /// Shows what [builder] returns, and builds again when [Handle.rebuild] runs.
 class Host extends StatefulComponent {
   const Host(this.handle, this.builder);
@@ -118,18 +120,18 @@ TreeBinding mount(Component component) {
   return binding;
 }
 
-String write(Formatter formatter, Component component) {
+String write(
+  DataPainter Function(StringSink sink) painterOn,
+  Component component,
+) {
   final out = StringBuffer();
-  mount(
-    Report(onPaint: (root) => formatter.format(root, out), child: component),
-  );
+  mount(Document(painter: painterOn(out), child: component));
   return out.toString();
 }
 
-String json(Component component) => write(const JsonFormatter(), component);
-String markdown(Component component) =>
-    write(const MarkdownFormatter(), component);
-String xml(Component component) => write(const XmlFormatter(), component);
+String json(Component component) => write(JsonPainter.new, component);
+String markdown(Component component) => write(MarkdownPainter.new, component);
+String xml(Component component) => write(XmlPainter.new, component);
 
 /// The cells of a table row as GitHub reads them: a backslash takes the
 /// character after it along, and any other pipe ends a cell.
@@ -217,8 +219,8 @@ void main() {
 
       expect(
         () => binding.attachRoot(
-          Report(
-            onPaint: (root) => const XmlFormatter().format(root, out),
+          Document(
+            painter: XmlPainter(out),
             child: const Node(
               'n',
               children: [Field('ok', 1), Field('not ok', 2)],
@@ -258,8 +260,8 @@ void main() {
 
       expect(
         () => binding.attachRoot(
-          Report(
-            onPaint: (root) => const JsonFormatter().format(root, out),
+          Document(
+            painter: JsonPainter(out),
             child: const Node(
               'n',
               children: [Field('a', 1), Field('b', double.nan)],
@@ -295,8 +297,8 @@ void main() {
       var value = double.nan;
       final handle = Handle();
       final binding = mount(
-        Report(
-          onPaint: (_) => paints++,
+        Document(
+          painter: RecordingPainter((_) => paints++),
           child: Host(handle, (_) => Field('ratio', value)),
         ),
       );
@@ -314,7 +316,10 @@ void main() {
       var next = const Field('old', 1);
       final handle = Handle();
       final binding = mount(
-        Report(onPaint: (_) {}, child: Host(handle, (_) => next)),
+        Document(
+          painter: RecordingPainter((_) {}),
+          child: Host(handle, (_) => next),
+        ),
       );
 
       next = const Field('new', <int>[]);
@@ -334,18 +339,21 @@ void main() {
 
     test('goes through every kind of value and back', () {
       final written = <String>[];
+      final out = StringBuffer();
       Object? value;
       final handle = Handle();
       final binding = mount(
-        Report(
-          onPaint: (root) {
-            final out = StringBuffer();
-            const JsonFormatter().format(root, out);
-            written.add('$out');
-          },
+        Document(
+          painter: JsonPainter(out),
           child: Host(handle, (_) => Field('f', value)),
         ),
       );
+      void keepWritten() {
+        if (out.isNotEmpty) written.add('$out');
+        out.clear();
+      }
+
+      keepWritten();
       for (final next in <Object?>[true, 1, 1.0, '1.0', FileMode.read, null]) {
         value = next;
         handle.rebuild();
@@ -354,6 +362,7 @@ void main() {
         } else {
           binding.pump();
         }
+        keepWritten();
       }
       expect(written, [
         '{"f":null}',
@@ -370,8 +379,8 @@ void main() {
       addTearDown(binding.dispose);
       expect(
         () => binding.attachRoot(
-          Report(
-            onPaint: (_) {},
+          Document(
+            painter: RecordingPainter((_) {}),
             child: Tapped((_) {}, child: const Field('a', 1)),
           ),
         ),
@@ -381,7 +390,7 @@ void main() {
     });
   });
 
-  group('a report', () {
+  group('a document', () {
     test('whose painter throws paints again at the next change', () {
       var fail = true;
       var value = 1;
@@ -391,11 +400,11 @@ void main() {
       addTearDown(binding.dispose);
       expect(
         () => binding.attachRoot(
-          Report(
-            onPaint: (root) {
+          Document(
+            painter: RecordingPainter((context) {
               if (fail) throw StateError('painter');
-              painted.add((root as RenderField).value);
-            },
+              painted.add((context.root! as RenderField).value);
+            }),
             child: Host(handle, (_) => Field('a', value)),
           ),
         ),
@@ -410,30 +419,35 @@ void main() {
       expect(painted, [2]);
     });
 
-    test('given another painter calls it at the next change of the tree', () {
-      final calls = <String>[];
-      var painter = 'first';
-      var value = 1;
-      final handle = Handle();
-      final binding = mount(
-        Host(handle, (_) {
-          final name = painter;
-          return Report(
-            onPaint: (_) => calls.add(name),
-            child: Field('a', value),
-          );
-        }),
-      );
+    test('given another painter calls it in the frame of the update when it '
+        'says so, and else at the next change of the tree', () {
+      for (final repaints in [true, false]) {
+        final calls = <String>[];
+        RecordingPainter named(String name) => RecordingPainter(
+          (_) => calls.add(name),
+          onShouldRepaint: (_) => repaints,
+        );
+        var painter = named('first');
+        final second = named('second');
+        var value = 1;
+        final handle = Handle();
+        final binding = mount(
+          Host(
+            handle,
+            (_) => Document(painter: painter, child: Field('a', value)),
+          ),
+        );
 
-      painter = 'second';
-      handle.rebuild();
-      binding.pump();
-      expect(calls, ['first']);
+        painter = second;
+        handle.rebuild();
+        binding.pump();
+        expect(calls, ['first', if (repaints) 'second']);
 
-      value = 2;
-      handle.rebuild();
-      binding.pump();
-      expect(calls, ['first', 'second']);
+        value = 2;
+        handle.rebuild();
+        binding.pump();
+        expect(calls, ['first', if (repaints) 'second', 'second']);
+      }
     });
   });
 
@@ -445,15 +459,15 @@ void main() {
       expect(binding.rootElement!.component, isA<App>());
     });
 
-    test('the examples of the report run, with a sink such as stdout', () {
+    test('the examples of the document run, with a sink such as stdout', () {
       final StringSink sink = stdout;
       expect(sink, isNotNull);
 
       final out = StringBuffer();
       final steps = ['one', 'two'];
       mount(
-        Report(
-          onPaint: (root) => const JsonFormatter().format(root, out),
+        Document(
+          painter: JsonPainter(out),
           child: Node(
             'station',
             children: [
@@ -480,8 +494,10 @@ void main() {
         read: (context) => context.dependOnInheritedValueOfExactType<int>(),
       );
       final binding = mount(
-        Report(
-          onPaint: (root) => values.add((root as RenderField).value),
+        Document(
+          painter: RecordingPainter(
+            (context) => values.add((context.root! as RenderField).value),
+          ),
           child: Host(
             handle,
             (_) => InheritedComponent<int>(value: provided, child: child),
@@ -537,8 +553,8 @@ void main() {
       final binding = TreeBinding(owner: owner);
       addTearDown(binding.dispose);
       binding.attachRoot(
-        Report(
-          onPaint: (_) => binding.scheduleFrame(),
+        Document(
+          painter: RecordingPainter((_) => binding.scheduleFrame()),
           child: const Field('a', 1),
         ),
       );

@@ -1,3 +1,4 @@
+import 'package:genesis_tree/data.dart';
 import 'package:genesis_tree/genesis_tree.dart';
 import 'package:test/test.dart';
 
@@ -42,6 +43,8 @@ final class _DiagnosticNode extends MultiChildComponent {
   }
 }
 
+enum _Mode { idle }
+
 void main() {
   test(
     'Component describes its concrete type, optional key, and subclass fields',
@@ -64,6 +67,105 @@ void main() {
       );
     },
   );
+
+  test('Node and Sequence describe their name', () {
+    expect(
+      const Node('station').toStringDeep(),
+      'Node\n'
+      '  componentType: Node (info)\n'
+      '  name: station (info)\n',
+    );
+    expect(
+      const Sequence('steps').toStringDeep(),
+      'Sequence\n'
+      '  componentType: Sequence (info)\n'
+      '  name: steps (info)\n',
+    );
+  });
+
+  test('Field describes its name and any value, also one it refuses', () {
+    DiagnosticsProperty valueOf(Object? value) {
+      final properties = DiagnosticsBuilder();
+      Field('f', value).debugFillProperties(properties);
+      return properties.properties.last;
+    }
+
+    const level = DiagnosticsLevel.info;
+    final described = <(Object?, DiagnosticsProperty, String)>[
+      (
+        'text',
+        const DiagnosticsProperty.string(
+          name: 'value',
+          level: level,
+          value: 'text',
+        ),
+        'text',
+      ),
+      (
+        7,
+        const DiagnosticsProperty.int(name: 'value', level: level, value: 7),
+        '7',
+      ),
+      (
+        2.5,
+        const DiagnosticsProperty.double(
+          name: 'value',
+          level: level,
+          value: 2.5,
+        ),
+        '2.5',
+      ),
+      (
+        true,
+        const DiagnosticsProperty.flag(
+          name: 'value',
+          level: level,
+          value: true,
+        ),
+        'true',
+      ),
+      (
+        null,
+        const DiagnosticsProperty.string(
+          name: 'value',
+          level: level,
+          value: 'null',
+        ),
+        'null',
+      ),
+      (
+        _Mode.idle,
+        const DiagnosticsProperty.enumValue(
+          name: 'value',
+          level: level,
+          value: 'idle',
+          enumType: '_Mode',
+        ),
+        'idle',
+      ),
+      (
+        [1, 2],
+        const DiagnosticsProperty.string(
+          name: 'value',
+          level: level,
+          value: '[1, 2]',
+        ),
+        '[1, 2]',
+      ),
+    ];
+    for (final (value, property, written) in described) {
+      expect(valueOf(value), property, reason: '$value');
+      expect(
+        Field('f', value).toStringDeep(),
+        allOf(
+          contains('  name: f (info)\n'),
+          matches(
+            RegExp('  value: .*${RegExp.escape(written)}.* \\(info\\)\n'),
+          ),
+        ),
+      );
+    }
+  });
 
   test('unmounted Element diagnostics do not read elementId', () {
     final element = const _DiagnosticLeaf('detached').createElement();

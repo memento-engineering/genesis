@@ -7,6 +7,7 @@ import 'package:genesis_tree/rendering.dart';
 import 'package:test/test.dart';
 
 import 'src/painting_render_owner.dart';
+import 'src/recording_painter.dart';
 
 enum Mode { idle, busy }
 
@@ -76,43 +77,81 @@ class BreakingSink implements StringSink {
   }
 }
 
-String format(Formatter formatter, RenderData root) {
+typedef PainterOn = DataPainter Function(StringSink sink);
+
+const painters = <PainterOn>[
+  JsonPainter.new,
+  MarkdownPainter.new,
+  XmlPainter.new,
+];
+
+/// Mounts [component] in a document, and returns what its painter wrote and
+/// what it refused the document with.
+(String, StateError?) attempt(PainterOn painterOn, Component component) {
   final out = StringBuffer();
-  formatter.format(root, out);
-  return out.toString();
-}
-
-const formatters = <Formatter>[
-  JsonFormatter(),
-  MarkdownFormatter(),
-  XmlFormatter(),
-];
-
-/// What each formatter makes of [root]: its document, or its refusal.
-List<String> documentsOf(RenderData root) => [
-  for (final formatter in formatters) _documentOf(formatter, root),
-];
-
-String _documentOf(Formatter formatter, RenderData root) {
-  try {
-    return format(formatter, root);
-  } on StateError catch (error) {
-    return 'refused: ${error.message}';
-  }
-}
-
-RenderData treeOf(Component component) {
   final binding = TreeBinding();
-  addTearDown(binding.dispose);
-  late RenderData painted;
-  binding.attachRoot(
-    Report(onPaint: (root) => painted = root, child: component),
-  );
-  return painted;
+  StateError? refusal;
+  try {
+    binding.attachRoot(Document(painter: painterOn(out), child: component));
+  } on StateError catch (error) {
+    refusal = error;
+  }
+  binding.dispose();
+  return ('$out', refusal);
 }
 
-String markdown(Component component) =>
-    format(const MarkdownFormatter(), treeOf(component));
+/// What each painter makes of [component]: its document, or its refusal.
+List<String> documentsOf(Component component) => [
+  for (final painterOn in painters)
+    switch (attempt(painterOn, component)) {
+      (final written, null) => written,
+      (_, final refusal?) => 'refused: ${refusal.message}',
+    },
+];
+
+String write(PainterOn painterOn, Component component) {
+  final (written, refusal) = attempt(painterOn, component);
+  expect(refusal, isNull);
+  return written;
+}
+
+String markdown(Component component) => write(MarkdownPainter.new, component);
+
+/// A document that stays mounted beneath a painter of its own.
+class LiveDocument {
+  LiveDocument(PainterOn painterOn, Component Function() builder) {
+    _show(
+      () => _binding.attachRoot(
+        Document(painter: painterOn(_out), child: Host(_handle, builder)),
+      ),
+    );
+  }
+
+  final TreeBinding _binding = TreeBinding();
+  final Handle _handle = Handle();
+  final StringBuffer _out = StringBuffer();
+
+  /// What the last paint gave, a document or a refusal. A lost paint leaves
+  /// it old.
+  late String last;
+
+  void update() => _show(() {
+    _handle.change(() {});
+    _binding.pump();
+  });
+
+  void _show(void Function() frame) {
+    _out.clear();
+    try {
+      frame();
+      if (_out.isNotEmpty) last = '$_out';
+    } on StateError catch (error) {
+      last = 'refused: ${error.message}';
+    }
+  }
+
+  void dispose() => _binding.dispose();
+}
 
 /// The data a random tree declares, kept apart from the package under test.
 class Datum {
@@ -436,47 +475,36 @@ void main() {
         var tables = 0;
         for (var i = 0; i < 2500; i++) {
           final datum = trees.datum();
-          final binding = TreeBinding();
-          late RenderData root;
-          binding.attachRoot(
-            Report(onPaint: (data) => root = data, child: datum.component),
-          );
+          final component = datum.component;
 
-          final out = StringBuffer();
+          final (json, jsonRefusal) = attempt(JsonPainter.new, component);
           if (jsonHolds(datum)) {
             wroteJson++;
-            const JsonFormatter().format(root, out);
-            expect('$out', isNot(contains('\n')));
+            expect(jsonRefusal, isNull);
+            expect(json, isNot(contains('\n')));
             final expected = jsonEncode({datum.name: jsonValue(datum)});
-            expect('$out', expected);
-            expect(jsonEncode(jsonDecode('$out')), expected);
+            expect(json, expected);
+            expect(jsonEncode(jsonDecode(json)), expected);
           } else {
-            expect(
-              () => const JsonFormatter().format(root, out),
-              throwsStateError,
-            );
-            expect('$out', isEmpty);
+            expect(jsonRefusal, isNotNull);
+            expect(json, isEmpty);
           }
 
-          out.clear();
+          final (xml, xmlRefusal) = attempt(XmlPainter.new, component);
           if (xmlHolds(datum)) {
             wroteXml++;
-            const XmlFormatter().format(root, out);
-            expect(checkXml(datum, '$out', 0), out.length);
+            expect(xmlRefusal, isNull);
+            expect(checkXml(datum, xml, 0), xml.length);
           } else {
-            expect(
-              () => const XmlFormatter().format(root, out),
-              throwsStateError,
-            );
-            expect('$out', isEmpty);
+            expect(xmlRefusal, isNotNull);
+            expect(xml, isEmpty);
           }
 
           tables += datum.all.where((each) => each.isTable).length;
-          final lines = format(const MarkdownFormatter(), root).split('\n');
+          final lines = markdown(component).split('\n');
           expect(lines.removeLast(), '');
           expect(lines.where((line) => line.contains('\r')), isEmpty);
           expect(checkMarkdown(datum, lines, 0, 1), lines.length);
-          binding.dispose();
         }
         // The walk reached what it is meant to test.
         expect(wroteJson, greaterThan(100));
@@ -489,35 +517,27 @@ void main() {
         'that data gives', () {
       final trees = Trees(71, nasty: 20);
       for (var i = 0; i < 400; i++) {
-        final handle = Handle();
         var shown = trees.datum();
-        // The documents of the last paint: a lost paint leaves them old.
-        late List<String> painted;
-        final binding = TreeBinding();
-        binding.attachRoot(
-          Report(
-            onPaint: (root) => painted = documentsOf(root),
-            child: Host(handle, () => shown.component),
-          ),
-        );
+        final live = [
+          for (final painterOn in painters)
+            LiveDocument(painterOn, () => shown.component),
+        ];
         for (var step = 0; step < 6; step++) {
-          handle.change(() => shown = trees.datum());
-          binding.pump();
-          final fresh = TreeBinding();
-          late List<String> expected;
-          fresh.attachRoot(
-            Report(
-              onPaint: (root) {
-                expected = documentsOf(root);
-                expect(documentsOf(root), expected);
-              },
-              child: shown.component,
-            ),
+          shown = trees.datum();
+          for (final document in live) {
+            document.update();
+          }
+          final expected = documentsOf(shown.component);
+          expect(documentsOf(shown.component), expected);
+          expect(
+            [for (final document in live) document.last],
+            expected,
+            reason: 'tree $i, step $step',
           );
-          expect(painted, expected, reason: 'tree $i, step $step');
-          fresh.dispose();
         }
-        binding.dispose();
+        for (final document in live) {
+          document.dispose();
+        }
       }
     });
   });
@@ -550,12 +570,11 @@ void main() {
           for (final renamed in [false, true]) {
             final handle = Handle();
             var field = Field('a', from);
-            final paints = <String>[];
+            final paints = StringBuffer();
             final binding = TreeBinding()
               ..attachRoot(
-                Report(
-                  onPaint: (root) =>
-                      paints.add(format(const MarkdownFormatter(), root)),
+                Document(
+                  painter: MarkdownPainter(paints),
                   child: Host(handle, () => field),
                 ),
               );
@@ -566,10 +585,8 @@ void main() {
             final b = shown(to);
             final alike = a.runtimeType == b.runtimeType && '$a' == '$b';
             expect(
-              paints,
-              alike && !renamed
-                  ? isEmpty
-                  : ['- ${renamed ? 'b' : 'a'}: $written\n'],
+              '$paints',
+              alike && !renamed ? '' : '- ${renamed ? 'b' : 'a'}: $written\n',
               reason: '$from to $to',
             );
             binding.dispose();
@@ -586,8 +603,10 @@ void main() {
       final binding = TreeBinding();
       addTearDown(binding.dispose);
       binding.attachRoot(
-        Report(
-          onPaint: (root) => object = root as RenderField,
+        Document(
+          painter: RecordingPainter(
+            (context) => object = context.root! as RenderField,
+          ),
           child: Host(handle, () => field),
         ),
       );
@@ -602,28 +621,39 @@ void main() {
   });
 
   group('XML', () {
-    test('an error of the sink reaches the caller, and the formatter keeps '
+    test('an error of the sink reaches the caller, and the painter keeps '
         'nothing of the document it could not write', () {
-      final root = treeOf(const Node('n', children: [Field('a', 1)]));
+      final handle = Handle();
+      var value = 0;
       final sink = BreakingSink();
-      const formatter = XmlFormatter();
+      final binding = TreeBinding();
+      addTearDown(binding.dispose);
 
-      expect(() => formatter.format(root, sink), throwsFormatException);
+      expect(
+        () => binding.attachRoot(
+          Document(
+            painter: XmlPainter(sink),
+            child: Host(handle, () => Node('n', children: [Field('a', value)])),
+          ),
+        ),
+        throwsFormatException,
+      );
       sink.broken = false;
-      formatter.format(root, sink);
+      handle.change(() => value = 1);
+      binding.pump();
 
       expect('${sink.held}', '<n><a>1</a></n>');
     });
 
     test('a list of twenty thousand items is written in full', () {
-      final root = treeOf(
-        Sequence(
-          's',
-          children: [for (var i = 0; i < 20000; i++) Field('i', i)],
-        ),
-      );
       expect(
-        format(const XmlFormatter(), root),
+        write(
+          XmlPainter.new,
+          Sequence(
+            's',
+            children: [for (var i = 0; i < 20000; i++) Field('i', i)],
+          ),
+        ),
         '<s>${[for (var i = 0; i < 20000; i++) '<i>$i</i>'].join()}</s>',
       );
     });
@@ -680,20 +710,22 @@ void main() {
   });
 
   test('a renderer of its own paints from rendering.dart alone, and a '
-      'report beneath it paints its own tree', () {
+      'document beneath it paints its own tree', () {
     final painted = <String>[];
     final binding = TreeBinding();
     addTearDown(binding.dispose);
     binding.attachRoot(
       Screen(
         onPaint: (root) => painted.add('screen ${root.children.length}'),
-        child: Report(
-          onPaint: (root) => painted.add('report ${root.name}'),
+        child: Document(
+          painter: RecordingPainter(
+            (context) => painted.add('document ${context.root!.name}'),
+          ),
           child: const Field('a', 1),
         ),
       ),
     );
-    expect(painted, ['screen 0', 'report a']);
+    expect(painted, ['screen 0', 'document a']);
   });
 
   test('an owner with a pass of its own runs it on lists that are up to date, '

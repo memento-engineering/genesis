@@ -12,11 +12,12 @@ register:
     - "packages/tree/lib/src/binding.dart"
     - "packages/tree/lib/src/render_tree.dart"
     - "packages/tree/lib/src/data_renderer.dart"
-    - "packages/tree/lib/src/data_formatters.dart"
+    - "packages/tree/lib/src/data_painters.dart"
   obsoletes: []
   updates: []
   obsoleted-by: null
   updated-by:
+    - a-document-tells-its-painter-what-changed
     - typesetting-split-build-calls-made-without-the-owner
   bead: "genesis-5vo"
   legacy-id: null

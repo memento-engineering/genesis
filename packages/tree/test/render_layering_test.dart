@@ -24,7 +24,7 @@ List<String> _directives(String path, {String keyword = 'import'}) => [
 const _renderFiles = {
   'render_tree.dart',
   'data_renderer.dart',
-  'data_formatters.dart',
+  'data_painters.dart',
 };
 
 bool _isRender(String directive) =>
@@ -79,6 +79,37 @@ void main() {
       'RenderOwner',
     });
     expect(_directives('lib/rendering.dart', keyword: 'export'), hasLength(1));
+  });
+
+  test('data.dart does not export the owner of a document', () {
+    expect(
+      _source('lib/data.dart'),
+      contains("export 'src/data_renderer.dart' hide DocumentOwner;"),
+    );
+    final exporters = [
+      for (final file in Directory('lib').listSync(recursive: true))
+        if (file is File && file.path.endsWith('.dart'))
+          if (_directives(
+            file.path,
+            keyword: 'export',
+          ).any((path) => path.endsWith('data_renderer.dart')))
+            file.uri.pathSegments.last,
+    ];
+    expect(exporters, ['data.dart']);
+  });
+
+  test('no library file declares a Report or a Formatter', () {
+    final declaration = RegExp(
+      r'\b(class|mixin|enum|typedef|extension type)\s+(Report|Formatter)\b',
+    );
+    final sources = [
+      for (final file in Directory('lib').listSync(recursive: true))
+        if (file is File && file.path.endsWith('.dart')) file.path,
+    ];
+    expect(sources, contains(endsWith('data_painters.dart')));
+    for (final path in sources) {
+      expect(_source(path), isNot(contains(declaration)), reason: path);
+    }
   });
 
   test('BuildContext names no render object', () {

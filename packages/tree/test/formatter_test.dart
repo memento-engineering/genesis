@@ -53,33 +53,20 @@ const _reference = Node(
   ],
 );
 
-/// Mounts [component] under a report and returns the data tree it painted.
-RenderData _mount(Component component, {void Function()? onPaint}) {
+typedef _PainterOn = DataPainter Function(StringSink sink);
+
+/// Mounts [component] in a document and returns what its painter wrote.
+String _write(_PainterOn painterOn, Component component) {
   final binding = TreeBinding();
   addTearDown(binding.dispose);
-  RenderData? painted;
-  binding.attachRoot(
-    Report(
-      onPaint: (root) {
-        painted = root;
-        onPaint?.call();
-      },
-      child: component,
-    ),
-  );
-  return painted!;
-}
-
-String _format(Formatter formatter, RenderData root) {
   final out = StringBuffer();
-  formatter.format(root, out);
+  binding.attachRoot(Document(painter: painterOn(out), child: component));
   return out.toString();
 }
 
-String _jsonOf(Component c) => _format(const JsonFormatter(), _mount(c));
-String _markdownOf(Component c) =>
-    _format(const MarkdownFormatter(), _mount(c));
-String _xmlOf(Component c) => _format(const XmlFormatter(), _mount(c));
+String _jsonOf(Component c) => _write(JsonPainter.new, c);
+String _markdownOf(Component c) => _write(MarkdownPainter.new, c);
+String _xmlOf(Component c) => _write(XmlPainter.new, c);
 
 Matcher _stateErrorNaming(List<String> parts) => throwsA(
   isA<StateError>().having(
@@ -105,15 +92,14 @@ class _Counted extends StatelessComponent {
 
 void main() {
   group('the reference tree', () {
-    for (final (title, formatter, document) in const [
-      ('JSON', JsonFormatter(), _json),
-      ('markdown', MarkdownFormatter(), _markdown),
-      ('XML', XmlFormatter(), _xml),
+    for (final (title, painterOn, document) in <(String, _PainterOn, String)>[
+      ('JSON', JsonPainter.new, _json),
+      ('markdown', MarkdownPainter.new, _markdown),
+      ('XML', XmlPainter.new, _xml),
     ]) {
       test('formats to its $title document byte for byte, every time', () {
-        final root = _mount(_reference);
-        final first = _format(formatter, root);
-        final second = _format(formatter, root);
+        final first = _write(painterOn, _reference);
+        final second = _write(painterOn, _reference);
         expect(utf8.encode(first), utf8.encode(document));
         expect(utf8.encode(second), utf8.encode(document));
       });
@@ -122,11 +108,10 @@ void main() {
 
   group('JSON', () {
     test('refuses a node with two children of one name, naming both', () {
-      final root = _mount(
-        const Node('station', children: [Field('pid', 1), Field('pid', 2)]),
-      );
       expect(
-        () => _format(const JsonFormatter(), root),
+        () => _jsonOf(
+          const Node('station', children: [Field('pid', 1), Field('pid', 2)]),
+        ),
         _stateErrorNaming(['"station"', '"pid"']),
       );
     });
@@ -146,9 +131,8 @@ void main() {
         double.infinity,
         double.negativeInfinity,
       ]) {
-        final root = _mount(Node('n', children: [Field('load', value)]));
         expect(
-          () => _format(const JsonFormatter(), root),
+          () => _jsonOf(Node('n', children: [Field('load', value)])),
           _stateErrorNaming(['"load"', '$value']),
         );
       }
@@ -227,9 +211,8 @@ void main() {
           Sequence(name),
           Node('ok', children: [Field(name, 1)]),
         ]) {
-          final root = _mount(component);
           expect(
-            () => _format(const XmlFormatter(), root),
+            () => _xmlOf(component),
             _stateErrorNaming(['"$name"']),
             reason: 'name "$name"',
           );
@@ -447,51 +430,39 @@ void main() {
     });
   });
 
-  test('every formatter writes a tree hundreds of levels deep', () {
+  test('every stock painter writes a tree hundreds of levels deep', () {
     const depth = 300;
     Component tree = const Field('leaf', 1);
     for (var i = 0; i < depth; i++) {
       tree = Node('n', children: [tree]);
     }
-    final root = _mount(tree);
-    expect(
-      _format(const JsonFormatter(), root),
-      '${'{"n":' * depth}{"leaf":1}${'}' * depth}',
-    );
-    expect(
-      _format(const XmlFormatter(), root),
-      '${'<n>' * depth}<leaf>1</leaf>${'</n>' * depth}',
-    );
-    expect(
-      _format(const MarkdownFormatter(), root),
-      endsWith('${'#' * depth} n\n- leaf: 1\n'),
-    );
+    expect(_jsonOf(tree), '${'{"n":' * depth}{"leaf":1}${'}' * depth}');
+    expect(_xmlOf(tree), '${'<n>' * depth}<leaf>1</leaf>${'</n>' * depth}');
+    expect(_markdownOf(tree), endsWith('${'#' * depth} n\n- leaf: 1\n'));
   });
 
-  test('formatting reads the tree and rebuilds and repaints nothing', () async {
-    var builds = 0;
-    var paints = 0;
-    final binding = TreeBinding();
-    addTearDown(binding.dispose);
-    late RenderData root;
-    binding.attachRoot(
-      Report(
-        onPaint: (painted) {
-          root = painted;
-          paints++;
-        },
-        child: _Counted(() => builds++, _reference),
-      ),
-    );
-    expect((builds, paints), (1, 1));
+  test('painting reads the tree and rebuilds and repaints nothing', () async {
+    for (final (painterOn, document) in <(_PainterOn, String)>[
+      (JsonPainter.new, _json),
+      (MarkdownPainter.new, _markdown),
+      (XmlPainter.new, _xml),
+    ]) {
+      var builds = 0;
+      final out = StringBuffer();
+      final binding = TreeBinding();
+      addTearDown(binding.dispose);
+      binding.attachRoot(
+        Document(
+          painter: painterOn(out),
+          child: _Counted(() => builds++, _reference),
+        ),
+      );
+      expect((builds, '$out'), (1, document));
 
-    _format(const JsonFormatter(), root);
-    _format(const MarkdownFormatter(), root);
-    _format(const XmlFormatter(), root);
-
-    expect(binding.owner.needsFlush, isFalse);
-    await pumpEventQueue();
-    binding.pump();
-    expect((builds, paints), (1, 1));
+      expect(binding.owner.needsFlush, isFalse);
+      await pumpEventQueue();
+      binding.pump();
+      expect((builds, '$out'), (1, document));
+    }
   });
 }

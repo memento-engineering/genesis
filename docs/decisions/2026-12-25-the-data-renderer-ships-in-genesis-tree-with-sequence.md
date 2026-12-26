@@ -12,12 +12,13 @@ register:
   surfaces:
     - "packages/tree/lib/data.dart"
     - "packages/tree/lib/src/data_renderer.dart"
-    - "packages/tree/lib/src/data_formatters.dart"
+    - "packages/tree/lib/src/data_painters.dart"
   obsoletes: []
   updates:
     - "a22-expression-row-tests-consume-genesis-perception-no-reinv"
   obsoleted-by: null
-  updated-by: []
+  updated-by:
+    - a-document-tells-its-painter-what-changed
   bead: "genesis-5vo"
   legacy-id: null
 ---

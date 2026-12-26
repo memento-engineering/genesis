@@ -9,6 +9,7 @@ import 'package:genesis_tree/rendering.dart';
 import 'package:test/test.dart';
 
 import 'binding_test.dart' show Handle, Probe, Row, Screen, ScreenLog;
+import 'src/recording_painter.dart';
 
 const _empty = Row([]);
 
@@ -87,13 +88,6 @@ class _CountField extends StatelessComponent {
 
   @override
   Component build(BuildContext context) => Field('n', context.watch<int>());
-}
-
-/// The data tree under [root] as a JSON document.
-String _json(RenderObject root) {
-  final out = StringBuffer();
-  const JsonFormatter().format(root as RenderData, out);
-  return out.toString();
 }
 
 void main() {
@@ -196,20 +190,20 @@ void main() {
     var paints = 0;
     var errors = 0;
     var fail = false;
-    var shown = '';
+    Object? shown;
     final binding = TreeBinding()
       ..attachRoot(
         StateNotifierProvider<_Counter, int>.value(
           counter,
-          child: Report(
-            onPaint: (root) {
+          child: Document(
+            painter: RecordingPainter((context) {
               paints++;
-              shown = _json(root);
+              shown = (context.root! as RenderField).value;
               // Bounds the run, so that a loop fails and does not hang.
               if (!fail || paints > 50) return;
               counter.bump();
               throw StateError('bomb');
-            },
+            }),
             child: const _CountField(),
           ),
         ),
@@ -228,9 +222,9 @@ void main() {
     fail = false;
     binding.scheduleFrame();
     await pumpEventQueue();
-    expect((paints, shown), (2, '{"n":2}'));
+    expect((paints, shown), (2, 2));
     counter.bump();
     await pumpEventQueue();
-    expect((paints, shown), (3, '{"n":3}'));
+    expect((paints, shown), (3, 3));
   });
 }

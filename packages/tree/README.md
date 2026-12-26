@@ -173,7 +173,7 @@ of its own.
 
 ### `package:genesis_tree/data.dart`
 
-A renderer that ships with the package: a tree of named data, and formatters
+A renderer that ships with the package: a tree of named data, and painters
 that write it.
 
 | Component | Shows |
@@ -181,12 +181,12 @@ that write it.
 | `Node(name, children: [...])` | a named group |
 | `Field(name, value)` | a named scalar: null, a bool, a number, a string or an enum |
 | `Sequence(name, children: [...])` | a named, ordered list |
-| `Report(child: ..., onPaint: ...)` | the root of one data tree |
+| `Document(painter: ..., child: ...)` | the root of one data tree, which the painter paints |
 
 ```dart
 binding.attachRoot(
-  Report(
-    onPaint: (root) => const JsonFormatter().format(root, stdout),
+  Document(
+    painter: JsonPainter(stdout),
     child: Node('station', children: [
       const Field('name', 'alpha'),
       Sequence('steps', children: [for (final s in steps) StepView(s)]),
@@ -195,9 +195,44 @@ binding.attachRoot(
 );
 ```
 
-`JsonFormatter`, `MarkdownFormatter` and `XmlFormatter` each read the same
-tree and nothing else, so the same tree gives the same bytes. That also makes
-the data renderer a test surface: mount a tree and compare its JSON.
+`JsonPainter`, `MarkdownPainter` and `XmlPainter` are each made with the sink
+they write on, and write the whole document in each frame in which it changed.
+They read the tree and nothing else, so the same tree gives the same bytes.
+That also makes the data renderer a test surface: mount a `Document` with a
+`JsonPainter` on a `StringBuffer` and compare what the buffer holds.
+
+A painter of your own extends `DataPainter` and overrides two hooks:
+
+```dart
+final class ChangeLog extends DataPainter {
+  final List<String> lines = [];
+
+  @override
+  @protected
+  void paint(DataPaintingContext context) {
+    final root = context.root;
+    if (root == null) {
+      lines.add('empty');
+    } else if (context.isWhole) {
+      lines.add('all of ${root.name}');
+    } else {
+      lines.addAll([for (final datum in context.dirty) datum.name]);
+    }
+  }
+
+  @override
+  @protected
+  bool shouldRepaint(ChangeLog previous) => true;
+}
+```
+
+`context.root` is the datum at the top, or null when a document came to show
+none. `context.dirty` holds the objects that changed since the last paint,
+parents before children, with the whole of each subtree that joined. In the
+first paint, after another painter took over and after a paint that threw,
+`context.isWhole` is true and the painter reads the document from its root. A
+painter that holds state is made once and kept by whoever reads it, not made
+in a build method.
 
 ## Status
 

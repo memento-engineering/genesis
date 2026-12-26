@@ -4,6 +4,7 @@ import 'package:genesis_tree/rendering.dart';
 import 'package:test/test.dart';
 
 import 'src/painting_render_owner.dart';
+import 'src/recording_painter.dart';
 
 /// Builds what a callback returns, and rebuilds when told to.
 class _Live extends StatefulComponent {
@@ -119,45 +120,43 @@ class _BoxElement extends RenderElement {
   }
 }
 
-/// The document [formatter] writes for [child].
-String _format(Formatter formatter, Component child) {
+/// The document the painter of [painterOn] writes for [child].
+String _format(
+  DataPainter Function(StringSink sink) painterOn,
+  Component child,
+) {
   final out = StringBuffer();
   final binding = TreeBinding();
-  binding.attachRoot(
-    Report(onPaint: (root) => formatter.format(root, out), child: child),
-  );
+  binding.attachRoot(Document(painter: painterOn(out), child: child));
   binding.dispose();
   return out.toString();
 }
 
 void main() {
   test('a field updated from 1 to 1.0 shows what a new field of 1.0 shows', () {
-    final documents = <String>[];
+    final out = StringBuffer();
     late BuildContext live;
     Object value = 1;
     final binding = TreeBinding();
     binding.attachRoot(
-      Report(
-        onPaint: (root) {
-          final out = StringBuffer();
-          const JsonFormatter().format(root, out);
-          documents.add(out.toString());
-        },
+      Document(
+        painter: JsonPainter(out),
         child: _Live((context) {
           live = context;
           return Field('x', value);
         }),
       ),
     );
-    expect(documents, ['{"x":1}']);
+    expect('$out', '{"x":1}');
+    out.clear();
 
     value = 1.0;
     live.markNeedsRebuild();
     binding.pump();
     binding.dispose();
 
-    final fresh = _format(const JsonFormatter(), const Field('x', 1.0));
-    expect(documents.last, fresh);
+    final fresh = _format(JsonPainter.new, const Field('x', 1.0));
+    expect('$out', fresh);
   });
 
   test('dispose gives onNeedsFlush back when a state throws on disposal', () {
@@ -179,8 +178,8 @@ void main() {
 
     expect(
       () => binding.attachRoot(
-        Report(
-          onPaint: (_) => paints++,
+        Document(
+          painter: RecordingPainter((_) => paints++),
           child: _Live((context) {
             binding.deferMark(() => throw const FormatException('mark failed'));
             return const Field('x', 1);
@@ -239,7 +238,7 @@ void main() {
 
   test('markdown writes a field whose value has a line break on one line', () {
     final document = _format(
-      const MarkdownFormatter(),
+      MarkdownPainter.new,
       const Field('note', 'first\n# second'),
     );
 
@@ -250,7 +249,7 @@ void main() {
     String? document;
     try {
       document = _format(
-        const MarkdownFormatter(),
+        MarkdownPainter.new,
         const Sequence(
           'rows',
           children: [
@@ -259,7 +258,7 @@ void main() {
         ),
       );
     } on StateError {
-      // Refusing it, as the JSON formatter does, loses nothing silently.
+      // Refusing it, as the JSON painter does, loses nothing silently.
       return;
     }
 
@@ -268,14 +267,14 @@ void main() {
 
   test('XML refuses a character that no XML document can hold', () {
     expect(
-      () => _format(const XmlFormatter(), const Field('x', 'a\u0000b')),
+      () => _format(XmlPainter.new, const Field('x', 'a\u0000b')),
       throwsStateError,
     );
   });
 
   test('XML escapes a carriage return, which a parser would change', () {
     expect(
-      _format(const XmlFormatter(), const Field('x', 'a\rb')),
+      _format(XmlPainter.new, const Field('x', 'a\rb')),
       anyOf('<x>a&#13;b</x>', '<x>a&#xD;b</x>'),
     );
   });

@@ -1,14 +1,23 @@
 /// The data renderer of `genesis_tree`: a tree of named groups, scalars and
-/// lists, and formatters that write it as JSON, markdown or XML.
+/// lists, and painters that write it as JSON, markdown or XML.
 ///
-/// [Node], [Field] and [Sequence] are the vocabulary. A [Report] is the root
-/// of one data tree and hands it to a painter, which is usually a
-/// [Formatter]. A test mounts a tree and compares the document it formats
-/// to.
+/// [Node], [Field] and [Sequence] are the vocabulary. A [Document] is the
+/// root of one data tree, and has a [DataPainter] paint it in each frame in
+/// which it changed. [JsonPainter], [MarkdownPainter] and [XmlPainter] each
+/// write the whole document on a sink:
+///
+/// ```dart
+/// binding.attachRoot(
+///   Document(painter: JsonPainter(stdout), child: const StationView()),
+/// );
+/// ```
+///
+/// A test mounts a document with a painter that writes on a `StringBuffer`,
+/// and compares what the buffer holds. A painter of your own extends
+/// [DataPainter] and is told what changed: see [DataPaintingContext].
 ///
 /// The base types these stand on, such as `RenderObject`, come from
-/// `package:genesis_tree/rendering.dart`. A formatter needs only this
-/// library.
+/// `package:genesis_tree/rendering.dart`. A painter needs only this library.
 ///
 /// `genesis_perception` declares components called `Node` and `Field` too. A
 /// file that imports both libraries hides one pair or imports one library
@@ -17,8 +26,8 @@
 /// EXPERIMENTAL: this API may change before 1.0.
 library;
 
-import 'src/data_formatters.dart';
+import 'src/data_painters.dart';
 import 'src/data_renderer.dart';
 
-export 'src/data_formatters.dart';
-export 'src/data_renderer.dart';
+export 'src/data_painters.dart';
+export 'src/data_renderer.dart' hide DocumentOwner;

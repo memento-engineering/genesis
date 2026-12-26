@@ -1,6 +1,9 @@
 /// EXPERIMENTAL: this API may change before 1.0.
 library;
 
+import 'package:genesis_foundation/genesis_foundation.dart';
+import 'package:meta/meta.dart';
+
 import 'build_context.dart';
 import 'component.dart';
 import 'element.dart';
@@ -9,9 +12,9 @@ import 'render_tree.dart';
 /// A node of a data render tree: a named group, a named scalar or a named
 /// list.
 ///
-/// A data tree is what the data renderer shows. A [Formatter] reads it and
-/// writes a document: nothing else is needed to paint it, and the same tree
-/// gives the same document.
+/// A data tree is what the data renderer shows. A [DataPainter] reads it and
+/// writes a document or keeps what it read: nothing else is needed to paint
+/// it.
 sealed class RenderData extends RenderObject {
   RenderData(this._name);
 
@@ -27,6 +30,14 @@ sealed class RenderData extends RenderObject {
 
   @override
   bool acceptsChild(RenderObject child) => child is RenderData;
+
+  // Tells the document that the list of this datum was [before] and is
+  // [after].
+  void _listChanged(List<RenderData> before, List<RenderData> after) {
+    final owner = this.owner;
+    // Null in no render tree, and another kind beneath another renderer.
+    if (owner is DocumentOwner) owner._recordList(this, before, after);
+  }
 }
 
 /// A named group of data, shown for a [Node].
@@ -43,7 +54,9 @@ final class RenderNode extends RenderData {
 
   @override
   void childrenChanged() {
+    final before = _data;
     _data = List.unmodifiable(super.children.cast<RenderData>());
+    _listChanged(before, _data);
   }
 }
 
@@ -65,7 +78,9 @@ final class RenderSequence extends RenderData {
 
   @override
   void childrenChanged() {
+    final before = _data;
     _data = List.unmodifiable(super.children.cast<RenderData>());
+    _listChanged(before, _data);
   }
 }
 
@@ -151,6 +166,12 @@ final class Node extends RenderComponent {
   final List<Component> children;
 
   @override
+  void debugFillProperties(DiagnosticsBuilder properties) {
+    super.debugFillProperties(properties);
+    properties.add(_nameProperty(name));
+  }
+
+  @override
   RenderElement createElement() => _DataListElement(this);
 
   @override
@@ -165,8 +186,8 @@ final class Node extends RenderComponent {
 /// A named, ordered list of data.
 ///
 /// Use it where position matters or where several children share a name,
-/// such as a list of steps. A formatter writes it as a list: a JSON array,
-/// or in markdown a table when every item is a group of fields.
+/// such as a list of steps. A stock painter writes it as a list: a JSON
+/// array, or in markdown a table when every item is a group of fields.
 final class Sequence extends RenderComponent {
   /// Creates a list called [name] that holds [children], optionally [key]ed.
   const Sequence(this.name, {this.children = const [], super.key});
@@ -176,6 +197,12 @@ final class Sequence extends RenderComponent {
 
   /// The components whose data are the items of this list, in order.
   final List<Component> children;
+
+  @override
+  void debugFillProperties(DiagnosticsBuilder properties) {
+    super.debugFillProperties(properties);
+    properties.add(_nameProperty(name));
+  }
 
   @override
   RenderElement createElement() => _DataListElement(this);
@@ -211,6 +238,14 @@ final class Field extends RenderComponent {
   };
 
   @override
+  void debugFillProperties(DiagnosticsBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(_nameProperty(name))
+      ..add(_valueProperty(value));
+  }
+
+  @override
   RenderElement createElement() => _DataLeafElement(this);
 
   @override
@@ -223,83 +258,399 @@ final class Field extends RenderComponent {
   }
 }
 
+DiagnosticsProperty _nameProperty(String name) => DiagnosticsProperty.string(
+  name: 'name',
+  level: DiagnosticsLevel.info,
+  value: name,
+);
+
+// Describes any value, one that a field refuses when it mounts too: a dump is
+// read to find what is wrong.
+DiagnosticsProperty _valueProperty(Object? value) {
+  const name = 'value';
+  const level = DiagnosticsLevel.info;
+  return switch (value) {
+    final String value => DiagnosticsProperty.string(
+      name: name,
+      level: level,
+      value: value,
+    ),
+    final int value => DiagnosticsProperty.int(
+      name: name,
+      level: level,
+      value: value,
+    ),
+    final double value => DiagnosticsProperty.double(
+      name: name,
+      level: level,
+      value: value,
+    ),
+    final bool value => DiagnosticsProperty.flag(
+      name: name,
+      level: level,
+      value: value,
+    ),
+    final Enum value => DiagnosticsProperty.enumValue(
+      name: name,
+      level: level,
+      value: value.name,
+      enumType: '${value.runtimeType}',
+    ),
+    _ => DiagnosticsProperty.string(name: name, level: level, value: '$value'),
+  };
+}
+
+/// Paints a data render tree: writes it somewhere, or keeps what it read.
+///
+/// A [Document] is given a painter and calls it in the paint step of a frame
+/// in which its tree changed.
+///
+/// A painter may hold state, such as the sink it writes on or what it has
+/// written. One that does is made once and kept by whoever reads it, as a
+/// controller is. It is not made in a build method, where each build would
+/// make another. The document names no destination: a painter holds its own.
+///
+/// ```dart
+/// final class NamePainter extends DataPainter {
+///   NamePainter(this.names);
+///
+///   final List<String> names;
+///
+///   @override
+///   @protected
+///   void paint(DataPaintingContext context) {
+///     final root = context.root;
+///     if (root != null) names.add(root.name);
+///   }
+///
+///   @override
+///   @protected
+///   bool shouldRepaint(NamePainter previous) =>
+///       !identical(names, previous.names);
+/// }
+/// ```
+///
+/// A painter is not told when its document mounts or unmounts. It keeps what
+/// it was last given.
+///
+/// A build that throws costs every document on the binding its paint in that
+/// frame. A painter then still holds the last document that was painted, and
+/// nothing marks it as old.
+abstract class DataPainter {
+  /// Creates a painter.
+  const DataPainter();
+
+  /// Paints the document that [context] describes.
+  ///
+  /// Only the document calls it, in the paint step of a frame in which its
+  /// tree changed. It must not change the tree it paints: it reads
+  /// [DataPaintingContext.root] and writes somewhere else.
+  ///
+  /// An error it throws leaves the frame. The next paint comes when the
+  /// document next changes, not in the next frame, and it is whole.
+  @protected
+  void paint(DataPaintingContext context);
+
+  /// Whether this painter has to be given the whole document, now that it
+  /// takes the place of [previous].
+  ///
+  /// Only the document calls it, when an update gives it another painter of
+  /// the same type. True has this painter paint the whole document in the
+  /// frame of that update. False leaves it to the next change, which this
+  /// painter is given as one: it is right only when this painter needs
+  /// nothing that [previous] was given.
+  ///
+  /// It is not called for the same object, which changes nothing, nor for a
+  /// painter of another type, which always paints the whole document. An
+  /// error it throws is an error of the build that made the update, and
+  /// leaves [previous] in place.
+  @protected
+  bool shouldRepaint(covariant DataPainter previous);
+}
+
+/// What a [DataPainter] is handed for one paint. Only a [Document] makes one.
+final class DataPaintingContext {
+  DataPaintingContext._({
+    required this.root,
+    required this.isWhole,
+    required this.dirty,
+  });
+
+  /// The datum at the top of the document, or null when it shows none.
+  ///
+  /// A document that has shown a datum and comes to show none is painted once
+  /// with null. One that has shown none yet is not painted.
+  final RenderData? root;
+
+  /// Whether the painter has to read all of the document from [root], because
+  /// [dirty] does not say what changed.
+  ///
+  /// True in the first paint of a document, in the first paint of a painter
+  /// that replaced another and has to be given everything, and in the first
+  /// paint after one that threw.
+  final bool isWhole;
+
+  /// What changed since the last paint that returned: every object that can
+  /// be reached from [root] and
+  ///
+  /// - whose name or value changed,
+  /// - whose list of children changed, or
+  /// - that is new in the list it stands in, or stands beneath one that is.
+  ///
+  /// Ordered by depth, and by the order in the tree within one depth. It
+  /// holds no object twice, and cannot be modified. What left the document is
+  /// not in it: the object whose list lost a child is.
+  ///
+  /// An object may be in it that shows what it showed before, when it left
+  /// the document and came back within one frame. It is empty when [isWhole]
+  /// is true, and it may be empty when nothing that can be reached changed.
+  final List<RenderData> dirty;
+}
+
 /// The root of a data render tree: shows the one data tree beneath [child],
-/// and hands it to [onPaint] in every frame in which it changed.
+/// and has [painter] paint it in every frame in which it changed.
 ///
 /// ```dart
 /// binding.attachRoot(
-///   Report(
-///     onPaint: (root) => const JsonFormatter().format(root, stdout),
+///   Document(
+///     painter: JsonPainter(stdout),
 ///     child: const StationView(),
 ///   ),
 /// );
 /// ```
 ///
-/// A report needs a `TreeBinding`: it throws [StateError] when it mounts in
-/// a tree that was mounted on a bare `BuildOwner`. Several reports may stand
-/// in one tree, each with a data tree of its own, and a report may stand
-/// beneath a component of another renderer.
-final class Report extends RenderComponent {
-  /// Creates a report over [child], optionally [key]ed.
-  const Report({required this.child, required this.onPaint, super.key});
+/// A document needs a `TreeBinding`: it throws [StateError] when it mounts in
+/// a tree that was mounted on a bare `BuildOwner`. Several documents may
+/// stand in one tree, each with a data tree of its own, and a document may
+/// stand beneath a component of another renderer.
+///
+/// The first paint is whole, and each later one says what changed: see
+/// [DataPaintingContext]. A document that comes to show no datum is painted
+/// once more. Unmounting it paints nothing.
+final class Document extends RenderComponent {
+  /// Creates a document over [child] that [painter] paints, optionally
+  /// [key]ed.
+  const Document({required this.painter, required this.child, super.key});
 
-  /// The component whose data this report shows. It must show one datum at
-  /// its top: one [Node], [Sequence] or [Field].
+  /// What paints this document.
+  ///
+  /// An update with the same object changes nothing. One with a painter of
+  /// another type paints the whole document, and so does one of the same type
+  /// whose [DataPainter.shouldRepaint] says so.
+  final DataPainter painter;
+
+  /// The component whose data this document shows. It shows one datum at its
+  /// top, one [Node], [Sequence] or [Field], or none. One that shows several
+  /// throws [StateError] in the paint step.
   final Component child;
 
-  /// Called with the root of the data tree in the paint step of every frame
-  /// in which the tree changed, the first frame included. Not called while
-  /// [child] shows no datum.
-  ///
-  /// It must not change the tree: it reads [root] and writes somewhere else.
-  final void Function(RenderData root) onPaint;
+  @override
+  RenderElement createElement() => _DocumentElement(this);
 
   @override
-  RenderElement createElement() => _ReportElement(this);
-
-  @override
-  RenderObject createRenderObject(BuildContext context) => _RenderReport();
+  RenderObject createRenderObject(BuildContext context) => _RenderDocument();
 }
 
-/// What a [Report] attaches nothing under: it holds the top of one data tree.
-final class _RenderReport extends RenderObject {
+/// What a [Document] attaches nothing under: it holds the top of one data
+/// tree.
+final class _RenderDocument extends RenderObject {
+  List<RenderData> _top = const [];
+
+  @override
+  List<RenderData> get children => _top;
+
   @override
   bool acceptsChild(RenderObject child) => child is RenderData;
-}
-
-/// Paints a report through its element, whose component may be replaced by one
-/// with another `onPaint`.
-final class _ReportRenderOwner extends RenderOwner {
-  _ReportRenderOwner(this._element);
-
-  final _ReportElement _element;
 
   @override
-  void performPaint(RenderObject root) => _element._paint(root);
+  void childrenChanged() {
+    final before = _top;
+    _top = List.unmodifiable(super.children.cast<RenderData>());
+    final owner = this.owner;
+    if (owner is DocumentOwner) owner._recordJoined(before, _top);
+  }
 }
 
-final class _ReportElement extends RenderElement {
-  _ReportElement(Report super.component);
+/// Package-internal: holds the render tree of one [Document], records what
+/// changes in it between paints, and hands that to the painter.
+@internal
+final class DocumentOwner extends RenderOwner {
+  /// Creates the owner of a document that [painter] paints.
+  DocumentOwner(DataPainter painter) : _painter = painter;
 
-  Element? _child;
+  DataPainter _painter;
 
-  Report get _report => component as Report;
+  // Whether the next paint is of the whole document. While it is, nothing is
+  // recorded: that paint reads everything.
+  bool _whole = true;
+
+  // Whether a painter was ever offered a datum, and whether the last paint
+  // was of a document that shows none.
+  bool _hasShown = false;
+  bool _paintedEmpty = false;
+
+  // The objects that said they changed or whose list did, and those that are
+  // new in a list. What stands beneath one that joined is found by the paint.
+  Set<RenderData> _changed = Set.identity();
+  Set<RenderData> _joined = Set.identity();
+
+  /// How many objects are recorded for the next paint.
+  @visibleForTesting
+  int get debugRecordedCount =>
+      _changed.length +
+      _joined.where((datum) => !_changed.contains(datum)).length;
+
+  void _recordList(
+    RenderData parent,
+    List<RenderData> before,
+    List<RenderData> after,
+  ) {
+    if (_whole) return;
+    _changed.add(parent);
+    _recordJoined(before, after);
+  }
+
+  void _recordJoined(List<RenderData> before, List<RenderData> after) {
+    if (_whole) return;
+    final held = Set<RenderData>.identity()..addAll(before);
+    for (final datum in after) {
+      if (!held.contains(datum)) _joined.add(datum);
+    }
+  }
+
+  void _dropRecord() {
+    _changed = Set.identity();
+    _joined = Set.identity();
+  }
+
+  void _makeWhole() {
+    _whole = true;
+    _dropRecord();
+  }
+
+  // The painter of the component after an update.
+  void _updatePainter(DataPainter next) {
+    final previous = _painter;
+    if (identical(next, previous)) return;
+    final repaint =
+        next.runtimeType != previous.runtimeType ||
+        next.shouldRepaint(previous);
+    // Not before shouldRepaint returned: one that throws replaces nothing.
+    _painter = next;
+    if (!repaint) return;
+    _makeWhole();
+    final root = this.root;
+    if (root != null) requestPaint(root);
+  }
 
   @override
-  RenderOwner createRenderOwner() => _ReportRenderOwner(this);
+  void requestPaint(RenderObject object) {
+    if (!_whole && object is RenderData) _changed.add(object);
+    super.requestPaint(object);
+  }
 
-  void _paint(RenderObject root) {
-    final top = root.children;
-    if (top.isEmpty) return;
+  @override
+  void performPaint(RenderObject root) {
+    try {
+      _paintTop((root as _RenderDocument).children);
+    } catch (_) {
+      // Kept objects would have no limit while every paint throws.
+      _makeWhole();
+      rethrow;
+    }
+  }
+
+  void _paintTop(List<RenderData> top) {
     if (top.length > 1) {
       throw StateError(
-        'A Report shows one data tree, and its child shows ${top.length} at '
-        'its top: ${[for (final datum in top) (datum as RenderData).name]}. '
+        'A Document shows one data tree, and its child shows ${top.length} at '
+        'its top: ${[for (final datum in top) datum.name]}. '
         'Put them in one Node or Sequence.',
       );
     }
-    _report.onPaint(top.single as RenderData);
+    final root = top.firstOrNull;
+    // Taken before the painter runs: a change made by it is for the next.
+    final changed = _changed;
+    final joined = _joined;
+    _dropRecord();
+    final reached = Set<RenderData>.identity();
+    final dirty = root == null || _whole
+        ? const <RenderData>[]
+        : _dirtyBeneath(root, changed, joined, reached);
+
+    if (root != null || (_hasShown && (_whole || !_paintedEmpty))) {
+      final context = DataPaintingContext._(
+        root: root,
+        isWhole: _whole,
+        dirty: dirty,
+      );
+      if (root != null) _hasShown = true;
+      _paintedEmpty = root == null;
+      _whole = false;
+      _painter.paint(context);
+    }
+
+    // The painter may have had the document given another painter.
+    if (_whole) return;
+    // An object can join between the render step and this paint. Its parent
+    // lists it one frame later, and it is painted then.
+    bool isAwaited(RenderData datum) =>
+        !reached.contains(datum) && identical(datum.owner, this);
+    _changed.addAll(changed.where(isAwaited));
+    _joined.addAll(joined.where(isAwaited));
   }
+
+  // What is dirty, breadth first from [root]. Goes only into an object that
+  // is recorded or stands above one that is, and into what joined, so the
+  // cost follows what changed. Every datum it comes to is put in [reached].
+  static List<RenderData> _dirtyBeneath(
+    RenderData root,
+    Set<RenderData> changed,
+    Set<RenderData> joined,
+    Set<RenderData> reached,
+  ) {
+    final onTheWay = Set<RenderObject>.identity();
+    for (final recorded in changed.followedBy(joined)) {
+      RenderObject? object = recorded;
+      while (object != null && onTheWay.add(object)) {
+        object = object.parent;
+      }
+    }
+    final dirty = <RenderData>[];
+    var level = [(root, false)];
+    while (level.isNotEmpty) {
+      final next = <(RenderData, bool)>[];
+      for (final (datum, isBeneathJoined) in level) {
+        final isNew = isBeneathJoined || joined.contains(datum);
+        if (!isNew && !onTheWay.contains(datum)) continue;
+        if (!reached.add(datum)) continue;
+        if (isNew || changed.contains(datum)) dirty.add(datum);
+        switch (datum) {
+          case RenderField():
+            break;
+          case RenderNode(:final children) || RenderSequence(:final children):
+            for (final child in children) {
+              next.add((child, isNew));
+            }
+        }
+      }
+      level = next;
+    }
+    return List.unmodifiable(dirty);
+  }
+}
+
+final class _DocumentElement extends RenderElement {
+  _DocumentElement(Document super.component);
+
+  Element? _child;
+
+  Document get _document => component as Document;
+
+  late final DocumentOwner _owner = DocumentOwner(_document.painter);
+
+  @override
+  RenderOwner createRenderOwner() => _owner;
 
   @override
   void mount(Element? parent, Object? slot) {
@@ -310,11 +661,14 @@ final class _ReportElement extends RenderElement {
   @override
   void performRebuild() {
     super.performRebuild();
+    // Before the children: a build that throws beneath does not cost the
+    // document its new painter.
+    _owner._updatePainter(_document.painter);
     _reconcile();
   }
 
   void _reconcile() {
-    _child = updateChild(_child, renderScopeFor(_report.child), 0);
+    _child = updateChild(_child, renderScopeFor(_document.child), 0);
   }
 
   @override

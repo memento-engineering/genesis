@@ -3,17 +3,9 @@ library;
 
 import 'dart:convert';
 
-import 'data_renderer.dart';
+import 'package:meta/meta.dart';
 
-/// Writes a data render tree as a document: the painter of the data
-/// renderer.
-///
-/// A formatter reads the tree it is handed and nothing else: no element, no
-/// context and no clock. The same tree gives the same output.
-abstract interface class Formatter {
-  /// Writes the tree beneath [root] to [out].
-  void format(RenderData root, StringSink out);
-}
+import 'data_renderer.dart';
 
 /// Writes a data tree as one JSON object, `{root.name: value}`, on one line
 /// with no trailing newline.
@@ -22,16 +14,29 @@ abstract interface class Formatter {
 /// [RenderSequence] is an array of its children's values, and a
 /// [RenderField] is its value.
 ///
+/// Each paint writes the whole document on [sink] again, after what it holds.
+/// A document that comes to show no datum is written as `{}`.
+///
 /// Throws [StateError] for a node with two children of one name, which an
 /// object cannot hold, and for a number that JSON cannot write (NaN or an
-/// infinity).
-final class JsonFormatter implements Formatter {
-  /// Creates a JSON formatter.
-  const JsonFormatter();
+/// infinity). Nothing is written then.
+final class JsonPainter extends DataPainter {
+  /// Creates a painter that writes JSON on [sink].
+  const JsonPainter(this.sink);
+
+  /// What the document is written on.
+  final StringSink sink;
 
   @override
-  void format(RenderData root, StringSink out) =>
-      out.write(jsonEncode({root.name: _value(root)}));
+  @protected
+  void paint(DataPaintingContext context) {
+    final root = context.root;
+    sink.write(jsonEncode({if (root != null) root.name: _value(root)}));
+  }
+
+  @override
+  @protected
+  bool shouldRepaint(JsonPainter previous) => !identical(sink, previous.sink);
 
   Object? _value(RenderData datum) => switch (datum) {
     RenderField() => _scalar(datum),
@@ -82,6 +87,9 @@ final class JsonFormatter implements Formatter {
 ///   other sequence writes its children in their order, one level deeper,
 ///   where a field that follows a group reads as part of that group.
 ///
+/// Each paint writes the whole document on [sink] again, after what it holds.
+/// For a document that comes to show no datum it writes nothing.
+///
 /// Names and values are written as they are: markdown syntax in them is not
 /// escaped. Three things are changed, so that a datum never ends its own
 /// line or its own cell and no field is taken for a link definition: a line
@@ -89,12 +97,24 @@ final class JsonFormatter implements Formatter {
 /// `\\` and a pipe as `\|`; and a field name that starts with `[` is written
 /// with `\[`, since the list item would otherwise define a link and show
 /// nothing.
-final class MarkdownFormatter implements Formatter {
-  /// Creates a markdown formatter.
-  const MarkdownFormatter();
+final class MarkdownPainter extends DataPainter {
+  /// Creates a painter that writes markdown on [sink].
+  const MarkdownPainter(this.sink);
+
+  /// What the document is written on.
+  final StringSink sink;
 
   @override
-  void format(RenderData root, StringSink out) => _write(root, out, 1);
+  @protected
+  void paint(DataPaintingContext context) {
+    final root = context.root;
+    if (root != null) _write(root, sink, 1);
+  }
+
+  @override
+  @protected
+  bool shouldRepaint(MarkdownPainter previous) =>
+      !identical(sink, previous.sink);
 
   void _write(RenderData datum, StringSink out, int level) {
     switch (datum) {
@@ -184,13 +204,19 @@ final class MarkdownFormatter implements Formatter {
 /// as entities and a carriage return as `&#13;`, so a reader gets back the
 /// text that was written.
 ///
+/// Each paint writes the whole document on [sink] again, after what it holds.
+/// For a document that comes to show no datum it writes nothing.
+///
 /// Throws [StateError] for a name that is not an XML name, and for a value
 /// that holds a character XML cannot carry: a control character below U+0020
 /// other than tab, line feed and carriage return, U+FFFE, U+FFFF, or half of
-/// a surrogate pair. Nothing is written to the sink when it throws.
-final class XmlFormatter implements Formatter {
-  /// Creates an XML formatter.
-  const XmlFormatter();
+/// a surrogate pair. Nothing is written on the sink when it throws.
+final class XmlPainter extends DataPainter {
+  /// Creates a painter that writes XML on [sink].
+  const XmlPainter(this.sink);
+
+  /// What the document is written on.
+  final StringSink sink;
 
   static final RegExp _name = RegExp(
     '^[$_nameStart][$_nameStart$_nameRest]*\$',
@@ -213,12 +239,19 @@ final class XmlFormatter implements Formatter {
   );
 
   @override
-  void format(RenderData root, StringSink out) {
+  @protected
+  void paint(DataPaintingContext context) {
+    final root = context.root;
+    if (root == null) return;
     // Whole or not at all: a tree that is refused leaves no half document.
     final document = StringBuffer();
     _write(root, document);
-    out.write(document);
+    sink.write(document);
   }
+
+  @override
+  @protected
+  bool shouldRepaint(XmlPainter previous) => !identical(sink, previous.sink);
 
   void _write(RenderData datum, StringSink out) {
     final name = datum.name;

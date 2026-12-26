@@ -2,6 +2,8 @@ import 'package:genesis_tree/data.dart';
 import 'package:genesis_tree/genesis_tree.dart';
 import 'package:test/test.dart';
 
+import 'src/recording_painter.dart';
+
 /// Lets a test rebuild the [Host] that holds it.
 class Signal {
   void Function()? _rebuild;
@@ -42,13 +44,17 @@ class Group extends MultiChildComponent {
   const Group(List<Component> children) : super(children: children);
 }
 
-/// Keeps every root a report painted.
+/// Keeps what a document handed its [painter] in every paint.
 class Paints {
-  final List<RenderData> roots = [];
+  final List<DataPaintingContext> contexts = [];
 
-  void call(RenderData root) => roots.add(root);
+  late final DataPainter painter = RecordingPainter(contexts.add);
 
-  int get count => roots.length;
+  /// The root of each paint, none of which was of a document that shows
+  /// nothing.
+  List<RenderData> get roots => [for (final context in contexts) context.root!];
+
+  int get count => contexts.length;
 
   String get last => describe(roots.last);
 }
@@ -70,11 +76,11 @@ TreeBinding mount(Component component) {
 }
 
 void main() {
-  group('when a report paints', () {
+  group('when a document paints', () {
     test('it paints once for the first frame', () {
       final paints = Paints();
       final binding = mount(
-        Report(onPaint: paints.call, child: const Field('a', 1)),
+        Document(painter: paints.painter, child: const Field('a', 1)),
       );
 
       expect(paints.count, 1);
@@ -90,8 +96,8 @@ void main() {
       final signal = Signal();
       var value = 1;
       final binding = mount(
-        Report(
-          onPaint: paints.call,
+        Document(
+          painter: paints.painter,
           child: Host(signal, () => Node('n', children: [Field('a', value)])),
         ),
       );
@@ -112,8 +118,8 @@ void main() {
       var node = 'n';
       var sequence = 's';
       final binding = mount(
-        Report(
-          onPaint: paints.call,
+        Document(
+          painter: paints.painter,
           child: Host(
             signal,
             () => Node(
@@ -150,8 +156,8 @@ void main() {
       final signal = Signal();
       var names = ['a'];
       final binding = mount(
-        Report(
-          onPaint: paints.call,
+        Document(
+          painter: paints.painter,
           child: Node(
             'n',
             children: [
@@ -188,8 +194,8 @@ void main() {
     test('it does not paint for a frame with nothing dirty', () {
       final paints = Paints();
       final binding = mount(
-        Report(
-          onPaint: paints.call,
+        Document(
+          painter: paints.painter,
           child: const Node('n', children: [Field('a', 1)]),
         ),
       );
@@ -204,8 +210,8 @@ void main() {
       final paints = Paints();
       final signal = Signal();
       final binding = mount(
-        Report(
-          onPaint: paints.call,
+        Document(
+          painter: paints.painter,
           child: Host(
             signal,
             // Not const, so that every build updates every object.
@@ -234,8 +240,8 @@ void main() {
       final paints = Paints();
       final signal = Signal();
       final binding = mount(
-        Report(
-          onPaint: paints.call,
+        Document(
+          painter: paints.painter,
           child: Host(signal, () => Field('ratio', double.nan)),
         ),
       );
@@ -258,8 +264,8 @@ void main() {
     test('is component order through stateless and stateful components', () {
       final paints = Paints();
       mount(
-        Report(
-          onPaint: paints.call,
+        Document(
+          painter: paints.painter,
           child: Node(
             'n',
             children: [
@@ -293,8 +299,8 @@ void main() {
       final sequence = Signal();
       var names = ['a', 'b', 'c'];
       final binding = mount(
-        Report(
-          onPaint: paints.call,
+        Document(
+          painter: paints.painter,
           child: Node(
             'n',
             children: [
@@ -324,8 +330,8 @@ void main() {
       final signal = Signal();
       var names = ['a', 'b'];
       final binding = mount(
-        Report(
-          onPaint: paints.call,
+        Document(
+          painter: paints.painter,
           child: Host(
             signal,
             () => Node(
@@ -358,7 +364,7 @@ void main() {
     for (final MapEntry(key: what, value: (given, expected)) in shown.entries) {
       test('is $what', () {
         final paints = Paints();
-        mount(Report(onPaint: paints.call, child: Field('a', given)));
+        mount(Document(painter: paints.painter, child: Field('a', given)));
 
         final field = paints.roots.single as RenderField;
         expect(field.value, expected);
@@ -379,7 +385,7 @@ void main() {
 
         expect(
           () => binding.attachRoot(
-            Report(onPaint: paints.call, child: Field('a', bad)),
+            Document(painter: paints.painter, child: Field('a', bad)),
           ),
           throwsArgumentError,
         );
@@ -391,8 +397,8 @@ void main() {
         final signal = Signal();
         Object value = 1;
         final binding = mount(
-          Report(
-            onPaint: paints.call,
+          Document(
+            painter: paints.painter,
             child: Host(signal, () => Node('n', children: [Field('a', value)])),
           ),
         );
@@ -414,8 +420,8 @@ void main() {
       final signal = Signal();
       num value = 1;
       final binding = mount(
-        Report(
-          onPaint: paints.call,
+        Document(
+          painter: paints.painter,
           child: Host(signal, () => Field('a', value)),
         ),
       );
@@ -434,8 +440,8 @@ void main() {
       var name = 'a';
       Object? value = 1;
       final binding = mount(
-        Report(
-          onPaint: paints.call,
+        Document(
+          painter: paints.painter,
           child: Host(signal, () => Field(name, value)),
         ),
       );
@@ -462,7 +468,7 @@ void main() {
     });
   });
 
-  group('the top of a report', () {
+  group('the top of a document', () {
     test('with two data throws a StateError from the first frame', () {
       final paints = Paints();
       final binding = TreeBinding();
@@ -470,8 +476,8 @@ void main() {
 
       expect(
         () => binding.attachRoot(
-          Report(
-            onPaint: paints.call,
+          Document(
+            painter: paints.painter,
             child: const Group([Field('a', 0), Field('b', 0)]),
           ),
         ),
@@ -485,8 +491,8 @@ void main() {
       final signal = Signal();
       var names = ['a'];
       final binding = mount(
-        Report(
-          onPaint: paints.call,
+        Document(
+          painter: paints.painter,
           child: Host(
             signal,
             () => Group([for (final name in names) Field(name, 0)]),
@@ -506,13 +512,14 @@ void main() {
       expect(paints.last, 'b=0');
     });
 
-    test('with no datum does not call the painter', () {
+    test('with no datum yet does not call the painter, and one that comes to '
+        'show none is painted once more', () {
       final paints = Paints();
       final signal = Signal();
       var shown = false;
       final binding = mount(
-        Report(
-          onPaint: paints.call,
+        Document(
+          painter: paints.painter,
           child: Host(
             signal,
             () => shown ? const Field('a', 0) : const Group([]),
@@ -529,11 +536,16 @@ void main() {
       shown = false;
       signal.rebuild();
       binding.pump();
-      expect(paints.count, 1);
+      expect(paints.count, 2);
+      expect(paints.contexts.last.root, isNull);
+
+      signal.rebuild();
+      binding.pump();
+      expect(paints.count, 2);
     });
   });
 
-  group('several reports', () {
+  group('several documents', () {
     test('each paint their own tree and only for their own changes', () {
       final first = Paints();
       final second = Paints();
@@ -543,12 +555,12 @@ void main() {
       var b = 0;
       final binding = mount(
         Group([
-          Report(
-            onPaint: first.call,
+          Document(
+            painter: first.painter,
             child: Host(left, () => Node('left', children: [Field('a', a)])),
           ),
-          Report(
-            onPaint: second.call,
+          Document(
+            painter: second.painter,
             child: Host(right, () => Node('right', children: [Field('b', b)])),
           ),
         ]),
@@ -570,20 +582,20 @@ void main() {
       expect(second.last, 'right{b=1}');
     });
 
-    test('keep a report beneath a node out of the outer tree', () {
+    test('keep a document beneath a node out of the outer tree', () {
       final outer = Paints();
       final inner = Paints();
       final signal = Signal();
       var value = 0;
       final binding = mount(
-        Report(
-          onPaint: outer.call,
+        Document(
+          painter: outer.painter,
           child: Node(
             'outer',
             children: [
               const Field('a', 0),
-              Report(
-                onPaint: inner.call,
+              Document(
+                painter: inner.painter,
                 child: Host(signal, () => Field('b', value)),
               ),
             ],
@@ -603,14 +615,14 @@ void main() {
   });
 
   group('without a binding', () {
-    test('a report throws a StateError', () {
+    test('a document throws a StateError', () {
       final paints = Paints();
       final owner = BuildOwner();
       addTearDown(owner.dispose);
 
       expect(
         () => owner.mountRoot(
-          Report(onPaint: paints.call, child: const Field('a', 0)),
+          Document(painter: paints.painter, child: const Field('a', 0)),
         ),
         throwsStateError,
       );
@@ -625,8 +637,8 @@ void main() {
       final key = GlobalKey();
       var onRight = false;
       final binding = mount(
-        Report(
-          onPaint: paints.call,
+        Document(
+          painter: paints.painter,
           child: Host(signal, () {
             final moved = Node(
               'moved',
@@ -657,7 +669,7 @@ void main() {
       expect(object.parent, same(side(1)));
     });
 
-    test('keeps its object when it moves to another report', () {
+    test('keeps its object when it moves to another document', () {
       final first = Paints();
       final second = Paints();
       final signal = Signal();
@@ -674,12 +686,12 @@ void main() {
         Host(
           signal,
           () => Group([
-            Report(
-              onPaint: first.call,
+            Document(
+              painter: first.painter,
               child: Node('first', children: [if (!moved) node]),
             ),
-            Report(
-              onPaint: second.call,
+            Document(
+              painter: second.painter,
               child: Node('second', children: [if (moved) node]),
             ),
           ]),
@@ -702,7 +714,7 @@ void main() {
     });
 
     test(
-      'shows no removed child after it was emptied outside every report',
+      'shows no removed child after it was emptied outside every document',
       () {
         final paints = Paints();
         final signal = Signal();
@@ -715,8 +727,8 @@ void main() {
           Host(
             signal,
             () => Group([
-              Report(
-                onPaint: paints.call,
+              Document(
+                painter: paints.painter,
                 child: Node('root', children: [if (inside) node]),
               ),
               Group([if (!inside) node]),
@@ -743,7 +755,7 @@ void main() {
     );
   });
 
-  group('a node with no report above it', () {
+  group('a node with no document above it', () {
     test('builds and reconciles without error', () {
       final signal = Signal();
       var names = ['a', 'b'];
