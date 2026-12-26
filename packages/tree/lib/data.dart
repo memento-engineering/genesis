@@ -16,6 +16,8 @@
 ///
 /// [ChangePainter] writes nothing. It keeps a copy of the document, and says
 /// what changed in it since a reader last asked: see [ChangePainter.take].
+/// [JsonPatchFormatter] writes that as a JSON Patch, for a reader in another
+/// process.
 ///
 /// A test mounts a document with a painter that writes on a `StringBuffer`,
 /// and compares what the buffer holds. A painter of your own extends
@@ -31,9 +33,11 @@ import 'src/change_painter.dart';
 import 'src/data_painters.dart';
 import 'src/data_renderer.dart';
 import 'src/json_data.dart';
+import 'src/json_patch_formatter.dart';
 
 export 'src/change_painter.dart';
 export 'src/data_painters.dart';
 export 'src/data_renderer.dart' hide DocumentOwner;
 export 'src/iterable_changes.dart';
 export 'src/json_data.dart';
+export 'src/json_patch_formatter.dart';

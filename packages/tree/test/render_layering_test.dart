@@ -27,6 +27,7 @@ const _renderFiles = {
   'data_painters.dart',
   'change_painter.dart',
   'json_data.dart',
+  'json_patch_formatter.dart',
 };
 
 bool _isRender(String directive) =>
@@ -103,6 +104,14 @@ void main() {
   test('iterable_changes.dart imports no file of the package', () {
     final imports = _directives('lib/src/iterable_changes.dart');
     expect(imports, everyElement(startsWith('dart:')));
+  });
+
+  test('json_patch_formatter.dart reads the changes and never the tree', () {
+    expect(_directives('lib/src/json_patch_formatter.dart'), [
+      'dart:convert',
+      'change_painter.dart',
+      'json_pointer.dart',
+    ]);
   });
 
   test('data.dart exports neither the pointer nor the value rule', () {

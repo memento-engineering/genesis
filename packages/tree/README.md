@@ -238,6 +238,28 @@ parent is there to be read.
 with `DocumentChanges.between(before, after)`. `IterableChanges` is the part
 that compares two lists, and can be used on lists of any kind.
 
+`JsonPatchFormatter` writes the changes as a JSON Patch (RFC 6902), for a
+reader in another process:
+
+```dart
+const JsonPatchFormatter().format(changes.take(), stdout);
+```
+
+Say that the first of three steps is gone, the last was moved to the front and
+the other one is done. The patch is then this, written on one line:
+
+```json
+[
+  {"op": "remove", "path": "/station/steps/0"},
+  {"op": "move", "from": "/station/steps/1", "path": "/station/steps/0"},
+  {"op": "replace", "path": "/station/steps/1/status", "value": "done"}
+]
+```
+
+The patch turns the document as it was into the document as it is, and the
+first one applies to `{}`. It does not carry the old values, the order of a
+group's children or the names of a list's items.
+
 A painter of your own extends `DataPainter` and overrides two hooks:
 
 ```dart
