@@ -668,7 +668,7 @@ without a prefix.
 | null, a bool, a number, a string or an enum | `Field(name, value)` |
 | a `Map` with string keys | `Node(name)`, with one `JsonData` for each entry, keyed by the entry's key |
 | a `List` | `Sequence(name)`, with one `JsonData` named `item` for each item, by position |
-| an object with a `toJson` method | what it builds for the value `toJson` returns |
+| an object with a `toJson` method, an enum included | what the rows above build for the value `toJson` returns; `toJson` is called once |
 | anything else | throws `ArgumentError` that names the value's type and the name it was given under |
 
 So `JsonData` takes what `jsonEncode` takes, and an enum besides. It calls `toJson` in every build
@@ -886,8 +886,9 @@ Where this document was wrong or silent, as the drafters found by reading the br
 - **Section 9** says `JsonData` takes what `jsonEncode` takes. Its table put an enum before
   `toJson`, so an enum that declares `toJson` would be shown by its name. The owner ruled on
   2026-12-26: "yes, match jsonEncode for the enum with toJson". So such an enum is shown by what
-  its `toJson` returns, and the bead says so. One difference stays: a `toJson` that returns an
-  object with a `toJson` is followed, where `jsonEncode` refuses it. Each map entry is keyed by a private
+  its `toJson` returns. He ruled the same day: "match jsonEncode for the nested toJson too". So
+  `toJson` is called once for a value, and one that returns an object with a `toJson` of its own
+  is refused. The bead says both. Each map entry is keyed by a private
   key type, so an entry named like a wire id does not answer to it.
 - **Section 10.2** says typesetting's tests use `Node` and `Field` only. A data `Node` cannot
   stand inside a `Stage`, so those tests get a test-only container. Dialogue and consent have
