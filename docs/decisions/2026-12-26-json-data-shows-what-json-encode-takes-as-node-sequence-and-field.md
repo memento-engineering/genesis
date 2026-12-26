@@ -16,7 +16,8 @@ register:
   updates:
     - "the-data-renderer-ships-in-genesis-tree-with-sequence"
   obsoleted-by: null
-  updated-by: []
+  updated-by:
+    - json-data-builds-its-whole-tree-from-one-element
   bead: "genesis-26p"
   legacy-id: null
 ---
