@@ -9,7 +9,7 @@ what can still change.
 | What | Where |
 |---|---|
 | The approved design | branch `design/genesis-l71`, `docs/design/render-tree-and-global-keys.md` |
-| The design that replaces its sections 7.1 and 7.3, a draft the owner has not yet approved | branch `design/genesis-26p`, `docs/design/data-renderer-changes-and-perception-retired.md` |
+| The design that replaces its sections 7.1 and 7.3; every point in it is ruled by the owner, the last on 2026-12-26 | branch `design/genesis-26p`, `docs/design/data-renderer-changes-and-perception-retired.md` |
 | This handoff | branch `design/genesis-l71`, `docs/design/render-tree-handoff.md` |
 | The code | branch `feature/render-tree` on origin; its gate passes |
 | The decisions | `docs/decisions/` on `feature/render-tree`, not on main |
@@ -42,7 +42,7 @@ under the genesis checkout. Design documents are never landed on main.
 | genesis-ztf | closed: built on `feature/render-tree`, not yet on main | The spine: the inactive lifecycle, global keys on `BuildOwner`, no lookup from an element that has left the tree. |
 | genesis-5vo | closed: built on `feature/render-tree`, not yet on main | `TreeBinding` drives the frame; `genesis_tree` ships the `Render` cluster and a data renderer. |
 | genesis-0pd | closed: built on `feature/render-tree`, not yet on main | `genesis_typesetting` renders through the render tree; `Stage` no longer drives the frame. |
-| genesis-26p | draft, its design written and awaiting the owner's approval | `genesis_perception` is retired, and the data renderer reports what changed. It will be built as six beads. |
+| genesis-26p | its design is ruled in full; six build beads are being filed from it, deferred, for `feature/render-tree` | `genesis_perception` is retired, and the data renderer reports what changed. It will be built as six beads. |
 | genesis-7wr | draft | The branch lands on main as one breaking release. |
 | genesis-oqz | closed, on main | `genesis_tree` depends on `state_notifier` and ships `StateNotifierProvider`. |
 | genesis-0vd | closed, on main | The lint for a value from `read` that is stored in a field. |
@@ -141,14 +141,16 @@ The public contract of what is built is in `packages/tree/README.md` on
 - Everything under genesis-mcx: the provider alignment, the Locator interface
   (hidden until it is designed), and whether `TreeLifecycleParticipant`
   survives. The owner's first thought is to drop it.
-- The data renderer, until the owner approves the design on `design/genesis-26p`.
-  The owner has ruled these on 2026-12-25: `genesis_perception` is retired;
-  the root of a data tree is `Document`, not `Report`, and takes a stateless
-  painter and a destination, not a callback; `RenderOwner` gets a protected
-  paint hook in place of its constructor callback; a consumer keeps its tree
-  mounted and takes what changed from the render tree. The draft's own
-  proposals (a change log, `IterableChanges`, a JSON Patch formatter) are in
-  its sections 5 to 9 and its open points in section 13.
+- The data renderer is designed but not built. The design on
+  `design/genesis-26p` is ruled in full by the owner (2026-12-25 and
+  2026-12-26): `genesis_perception` is retired; the root of a data tree is
+  `Document(painter:, child:)`, not `Report`; a painter extends `DataPainter`,
+  may hold state and holds what it writes on, so there is no callback and no
+  destination argument; `RenderOwner` gets a protected paint hook in place of
+  its constructor callback; a consumer keeps its tree mounted and takes what
+  changed from a `ChangePainter`, which keeps a plain copy of the document; a
+  JSON-able value is shown with `JsonData`. Until it is built, the branch
+  still has `Report(onPaint:)` and the `Formatter` interface.
 - The shape of genesis-edx, which follows genesis-mcx.
 
 ## What not to assume
