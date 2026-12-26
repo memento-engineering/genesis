@@ -5,6 +5,12 @@
 # README.md, its CHANGELOG.md and every file under its lib/ and example/
 # directories, which the archive ships and pub.dev renders.
 #
+# Also refuses a package that would ship its tests or its tools: one that has a
+# test/ or a tool/ directory which its .pubignore does not keep out of the
+# archive. The files under those directories are not scanned. The check asks for
+# the exact line "/test/" or "/tool/", and does not read the archive's file list
+# from "dart pub publish --dry-run", because that needs the network.
+#
 # The pattern and its one exemption are read from tool/publish_scrub.txt
 # (override with PUBLISH_SCRUB_PATTERNS): line 1 is an extended regular
 # expression, matched case-insensitively; line 2 is a word removed from a line
@@ -15,7 +21,9 @@
 # directory) whose pubspec's top-level `publish_to` is not `none`, as
 # tool/publish_pubspec.sh reads it.
 #
-# Each hit is one stdout line `<dir>/<path>:<line number>: <line>`.
+# Each hit is one stdout line, in one of two shapes (the second also for /tool/):
+#   <dir>/<path>:<line number>: <line>
+#   <dir>/.pubignore: does not keep /test/ out of the archive
 # Exit 0: no hit. Exit 1: at least one hit. Exit 2: a usage error.
 set -euo pipefail
 
@@ -74,6 +82,14 @@ fi
 
 hits=0
 for directory in ${directories[@]+"${directories[@]}"}; do
+  for unshipped in test tool; do
+    [ -d "$directory/$unshipped" ] || continue
+    # A missing or unreadable .pubignore keeps nothing out.
+    if ! grep -Fxqs -- "/$unshipped/" "$directory/.pubignore"; then
+      echo "$directory/.pubignore: does not keep /$unshipped/ out of the archive"
+      hits=$((hits + 1))
+    fi
+  done
   files="$(
     cd "$directory"
     for top in README.md CHANGELOG.md; do
@@ -103,7 +119,7 @@ for directory in ${directories[@]+"${directories[@]}"}; do
 done
 
 if [ "$hits" -ne 0 ]; then
-  echo "publish_scrub: refused: $hits line(s) carry an internal reference" >&2
+  echo "publish_scrub: refused: $hits hit(s): an internal reference in shipped text, or a test/ or tool/ directory the archive would ship" >&2
   exit 1
 fi
 

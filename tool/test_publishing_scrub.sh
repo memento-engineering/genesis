@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # Checks the publish scrub: tool/publish_scrub.txt's shape, that its pattern
 # refuses known internal references and lets clean text (and its exemption)
-# through, tool/publish_scrub.sh's exit 0/1/2 cases, that the pattern has one
-# copy in the repository, that docs/publishing.md points at the file rather than
+# through, tool/publish_scrub.sh's exit 0/1/2 cases, that it refuses a package
+# whose .pubignore does not keep an existing test/ or tool/ directory out of the
+# archive (no .pubignore, one line of the two, near misses of the line) and
+# passes one that keeps both out or has neither, that the pattern has one copy
+# in the repository, that docs/publishing.md points at the file rather than
 # carrying a literal grep, and that the runner's no-argument scan skips exactly
 # the packages whose pubspec says `publish_to: none`.
 set -euo pipefail
@@ -88,6 +91,44 @@ run env PUBLISH_SCRUB_PATTERNS="$work/one_line.txt" bash "$runner" "$work/clean"
 [ "$status" -eq 2 ] || fail "a one-line pattern file is a usage error (exit $status)"
 grep -Fq -- 'publish_scrub: usage:' "$work/stderr" ||
   fail 'a one-line pattern file prints a usage line'
+
+# The .pubignore cases. A refusal compares the whole of stdout, so an extra line
+# fails it.
+mkdir -p "$work/unkept/test" "$work/half/test" "$work/half/tool" \
+  "$work/kept/test" "$work/kept/tool" "$work/bare/lib" "$work/near/test"
+printf '%s\n' '/test/' >"$work/half/.pubignore"
+printf '%s\n' '/test/' '/tool/' >"$work/kept/.pubignore"
+printf '%s\n' '// Pins ADR-0003.' >"$work/kept/test/x_test.dart"
+printf '%s\n' '/// A clean line.' >"$work/bare/lib/x.dart"
+printf '%s\n' 'test/' '# /test/' >"$work/near/.pubignore"
+
+# refused_only_for <package> <directory> <message>: the last run exited 1 and
+# printed that one .pubignore hit and nothing else.
+refused_only_for() {
+  [ "$status" -eq 1 ] || fail "$3 (exit $status)"
+  [ "$(cat "$work/stdout")" = \
+    "$work/$1/.pubignore: does not keep /$2/ out of the archive" ] || fail "$3"
+}
+
+run bash "$runner" "$work/unkept"
+refused_only_for unkept test 'a package that would ship test/ is refused'
+grep -Fxq -- 'publish_scrub: refused: 1 hit(s): an internal reference in shipped text, or a test/ or tool/ directory the archive would ship' "$work/stderr" ||
+  fail 'the closing line names both kinds of hit'
+
+run bash "$runner" "$work/half"
+refused_only_for half tool \
+  'a package that keeps out only test/ is refused for tool/ alone'
+
+run bash "$runner" "$work/kept"
+[ "$status" -eq 0 ] ||
+  fail "a package that keeps both directories out passes whatever its tests cite (exit $status)"
+
+run bash "$runner" "$work/bare"
+[ "$status" -eq 0 ] ||
+  fail "a package with neither directory needs no .pubignore (exit $status)"
+
+run bash "$runner" "$work/near"
+refused_only_for near test 'a near miss of the ignore line is refused'
 
 # 5. The pattern has exactly one copy in the repository. In a git checkout the
 # files are those `git ls-files` lists, plus untracked files git does not
