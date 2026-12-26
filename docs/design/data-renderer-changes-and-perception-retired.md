@@ -1,11 +1,11 @@
 # The data renderer reports what changed, and `genesis_perception` is retired
 
-**Status:** draft for the owner's approval. Nothing is built from it until he approves it.
+**Status:** every point is ruled by the owner, the last on 2026-12-26 (sections 1 and 13). Nothing is open.
 **Bead:** genesis-26p.
-**Date:** 2026-12-25.
+**Date:** 2026-12-25, changed on 2026-12-26.
 **Author:** drafted by an AI with Nico Spencer in the design session of 2026-12-25. His rulings
-from that session are listed in section 1. Section 2 lists where this draft departs from what was
-said in the session. Everything else is a proposal.
+from that session are listed in section 1. Section 2 lists where this design departs from what
+was said in the session, and section 13 his answers to those departures.
 **Read against:** the branch `feature/render-tree` at `bd18197`, and the lenny repository at its
 commit `1640973`.
 **Replaces:** in `docs/design/render-tree-and-global-keys.md` on the branch `design/genesis-l71`,
@@ -14,7 +14,8 @@ the formatter contract and the `Report` row of section 7.1, and all of section 7
 changed because of it.
 
 The sample code in this document is a sketch. The types it uses do not exist yet and none of it
-has been compiled. Names marked *(name open)* are placeholders, listed in section 13.
+has been compiled. Names marked *(name open)* were placeholders when the owner read them; section
+13 says which he changed, and the others stand.
 
 ---
 
@@ -649,25 +650,27 @@ list.
 /// Shows a value as data: null, a bool, a number, a string, an enum, a
 /// list of these, a map from strings to these, or an object whose
 /// `toJson` returns one of these.
-final class Json extends StatelessComponent {
-  const Json(this.name, this.value, {super.key});
+final class JsonData extends StatelessComponent {
+  const JsonData(this.name, this.value, {super.key});
 
   final String name;
   final Object? value;
 }
 ```
 
-`Json` is *(name open)*.
+The name was `Json` until the owner ruled on it: many programs declare
+`typedef Json = Map<String, dynamic>`, and a library that imported both could use neither name
+without a prefix.
 
 | The value is | It builds |
 |---|---|
 | null, a bool, a number, a string or an enum | `Field(name, value)` |
-| a `Map` with string keys | `Node(name)`, with one `Json` for each entry, keyed by the entry's key |
-| a `List` | `Sequence(name)`, with one `Json` named `item` for each item, by position |
+| a `Map` with string keys | `Node(name)`, with one `JsonData` for each entry, keyed by the entry's key |
+| a `List` | `Sequence(name)`, with one `JsonData` named `item` for each item, by position |
 | an object with a `toJson` method | what it builds for the value `toJson` returns |
 | anything else | throws `ArgumentError` that names the value's type and the name it was given under |
 
-So `Json` takes what `jsonEncode` takes, and an enum besides. It calls `toJson` in every build
+So `JsonData` takes what `jsonEncode` takes, and an enum besides. It calls `toJson` in every build
 of the component, as `jsonEncode` calls it in every encoding. A value that contains itself is
 refused with an `ArgumentError`, where `jsonEncode` throws `JsonCyclicError`.
 
@@ -737,7 +740,7 @@ design can be checked against its first consumer.
   still holds the old document.
 - **The idle gate** is a host that builds no child, or a binding that is not pumped.
 - **A byte budget** is applied to each painter's document after the paint.
-- **Each `Field` that holds a list or a map becomes `Json`,** or real components where the items
+- **Each `Field` that holds a list or a map becomes `JsonData`,** or real components where the items
   have an identity. The semantics list is a `Sequence` of components keyed by node id. Route
   arguments come from the app under test and can hold any object, so lenny turns them into plain
   values first.
@@ -763,7 +766,7 @@ earlier sessions of this branch were. A grid station cannot build them: it build
 | 2 | `Report` becomes `Document` with a painter; the three formatters become painters, each made with its sink; `dirty` and `isWhole` are handed to `paint`; a paint that throws is offered again; the data components describe themselves | 1 |
 | 3 | `IterableChanges`, `DataSnapshot`, `ChangePainter` and `DocumentChanges`, with the three proofs of section 8 | 2 |
 | 4 | `JsonPatchFormatter` | 3 |
-| 5 | `Json` | 2 |
+| 5 | `JsonData` | 2 |
 | 6 | `genesis_perception` is retired | 2 |
 
 lenny's move is a seventh bead, in lenny's store, filed when the branch lands.
@@ -784,27 +787,24 @@ Answered by the owner on 2026-12-26:
 | 3 | Section 5.3: a paint that throws is offered again when the document next changes | "that's fine." The next paint is now whole, which was changed after the answer |
 | 4 | Section 5.2: a document that empties is painted once more | asked what `paint` looks like now, and was shown; no objection |
 | 5 | Section 6.2: a paint from another document replaces what a `ChangePainter` holds | "ok" |
-| 6 | Section 9: `Json` and `toJson` | asked why it was refused; the reasons were weak, so `Json` now takes it |
+| 6 | Section 9: `JsonData` and `toJson` | asked why it was refused; the reasons were weak, so `JsonData` now takes it |
 
 On a build that throws (section 5.4) the owner ruled the direction: "i'd rather an error bork
 the subtree and get an diagnostics report, as flutter does." That is a design of its own, in
 the bead genesis-h23. This design keeps section 5.4 until it is held.
 
-Also ruled on 2026-12-26: a painter may hold state (R12). `Document` lost its `sink`, the
-painter and the context lost their type argument, and `ChangeLog` went into `ChangePainter`.
+Also ruled on 2026-12-26:
 
-Still open:
+| Point | Ruling | The owner's words |
+|---|---|---|
+| R12 | A painter may hold state. `Document` lost its `sink`, the painter and the context lost their type argument, and `ChangeLog` went into `ChangePainter` | "we can retract that ruling." |
+| Section 2.1 | The painter that records changes keeps a copy of the document | "keep the copy" |
+| Section 5.2 | A painter has `shouldRepaint`, as Flutter's has | "yes to shouldRepaint" |
+| Section 9 | The component for a JSON-able value is `JsonData`, not `Json` | "yes to ... JsonData" |
 
-1. **Section 2.1, the copy.** The owner: "it was the memory footprint", and "I'm fine with copy
-   as well." The design without a copy was then checked, and this draft keeps the copy for the
-   reasons section 2.1 gives. The owner was told the result and has not answered it.
-2. **Section 5.2, `shouldRepaint`.** It is new with R12 and the owner has not seen it.
-3. **`Json`.** The owner: "it still feels weird because most people
-   `typedef Json = Map<String, dynamic>`". A library that imports such a typedef and this
-   component could use neither name without a prefix. `JsonData` is proposed.
-4. **The other names** stand unless the owner says: `DataPainter`, `DataPaintingContext`,
-   `ChangePainter`, `DataSnapshot`, `DocumentChanges`, `DataChange`, and the three `...Painter`
-   names that replace `...Formatter`.
+Nothing is open. The names the owner did not speak of stand: `DataPainter`,
+`DataPaintingContext`, `ChangePainter`, `DataSnapshot`, `DocumentChanges`, `DataChange`, and the
+three `...Painter` names that replace `...Formatter`.
 
 ## 14. How this draft was checked
 
