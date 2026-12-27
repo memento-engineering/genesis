@@ -202,7 +202,7 @@ void main() {
       'r',
       children: [
         deep(6, _SGate((s) => gate = s)),
-        Provider<String>.value(value, child: watching),
+        Provider<String>.value(value: value, child: watching),
       ],
     );
     final owner = BuildOwner();

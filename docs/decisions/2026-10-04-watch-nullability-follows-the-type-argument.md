@@ -18,6 +18,7 @@ register:
   obsoleted-by: null
   updated-by:
     - a-watch-that-finds-no-provider-does-only-the-spine-lookup
+    - an-inherited-element-is-found-by-the-type-it-provides
   bead: null
   legacy-id: null
 ---

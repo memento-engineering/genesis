@@ -39,8 +39,8 @@ class _FrameSink implements Sink<List<int>> {
   void close() {}
 }
 
-/// Throws [throwOnce] at the end of the next finalize, as for a disposal that
-/// throws.
+/// Throws [throwOnce] at the end of the next finalize, so that the error
+/// leaves the frame.
 class _ThrowingOwner extends ConsoleBuildOwner {
   Object? throwOnce;
 

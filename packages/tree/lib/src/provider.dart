@@ -162,7 +162,7 @@ final class Provider<T extends Object> extends _ProviderComponentBase<T> {
 
   /// A provider ADOPTING [value] — an instance held by another owner. The tree
   /// never disposes it; a changed value on reconcile propagates to dependents.
-  const Provider.value(T value, {super.child, super.key})
+  const Provider.value({required T value, super.child, super.key})
     : _value = value,
       _create = null,
       _dispose = null;
@@ -460,19 +460,19 @@ final class ProxyProvider6<T1, T2, T3, T4, T5, T6, R extends Object>
 /// cast. Every provider registers under the NULLABLE spelling of its type and
 /// every lookup asks for that spelling, so `T` and `T?` resolve the same
 /// `Provider<T>`. `watch<T>()` / `read<T>()` throw a [StateError] naming the
-/// type and the requesting element when no provider of `T` is in scope — a
-/// missing dependency is a composition defect. `watch<T?>()` / `read<T?>()`
-/// return null for absence — nullable when asked, which is how a caller
-/// declares absence a designed posture.
+/// type and the requesting element when no provider of `T` is in scope, or when
+/// the nearest one holds no value — a missing dependency is a composition
+/// defect. `watch<T?>()` / `read<T?>()` return null for absence — nullable when
+/// asked, which is how a caller declares absence a designed posture.
 extension ProviderBuildContext on BuildContext {
   /// The build-time BINDING verb: the nearest [T], binding this element to the
   /// provider that holds it, so a changed value rebuilds this element.
   ///
-  /// Nullable when asked: when no provider of [T] stands above this element,
-  /// a non-nullable [T] throws [StateError] and a nullable [T] gives null. An
-  /// element that found none is not rebuilt when a provider mounts elsewhere
-  /// in the tree. It reads again when it is next built, or when a [GlobalKey]
-  /// moves it.
+  /// Nullable when asked: when no provider of [T] stands above this element, or
+  /// the nearest one holds no value, a non-nullable [T] throws [StateError] and
+  /// a nullable [T] gives null. An element that found none is not rebuilt when
+  /// a provider mounts elsewhere in the tree. It reads again when it is next
+  /// built, or when a [GlobalKey] moves it.
   ///
   /// Use [read] for a non-binding snapshot lookup from an effect path.
   T watch<T>() {
@@ -480,7 +480,8 @@ extension ProviderBuildContext on BuildContext {
     if (value == null && null is! T) {
       throw StateError(
         'watch<$T>() found no provider of $T in scope for element '
-        '$elementId (key $key). Provide it above this element '
+        '$elementId (key $key), or the nearest one holds no value. '
+        'Provide a value above this element '
         '(Provider<$T>), or write watch<$T?>() if absence is acceptable.',
       );
     }
@@ -491,14 +492,16 @@ extension ProviderBuildContext on BuildContext {
   /// dependency. A later change, mount, or unmount of the provider does not
   /// rebuild this element.
   ///
-  /// Nullable when asked: a miss throws [StateError] for a non-nullable [T]
-  /// and returns null for a nullable [T].
+  /// Nullable when asked: when no provider of [T] stands above this element, or
+  /// the nearest one holds no value, a non-nullable [T] throws [StateError] and
+  /// a nullable [T] gives null.
   T read<T>() {
     final value = getInheritedValueOfExactType<T?>();
     if (value == null && null is! T) {
       throw StateError(
         'read<$T>() found no provider of $T in scope for element '
-        '$elementId (key $key). Provide it above this element '
+        '$elementId (key $key), or the nearest one holds no value. '
+        'Provide a value above this element '
         '(Provider<$T>), or write read<$T?>() if absence is acceptable.',
       );
     }

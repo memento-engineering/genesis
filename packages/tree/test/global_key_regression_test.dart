@@ -198,7 +198,7 @@ void main() {
       final seen = <String>[];
       final root = owner.mountRoot(
         Nest(
-          children: [Provider<String>.value('v', key: _k)],
+          children: [Provider<String>.value(value: 'v', key: _k)],
           child: _Reader(seen),
         ),
       );

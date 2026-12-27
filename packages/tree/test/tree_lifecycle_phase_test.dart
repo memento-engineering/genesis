@@ -4,6 +4,7 @@ import 'package:genesis_tree/genesis_tree.dart';
 import 'package:test/test.dart';
 
 import 'src/fixtures.dart' show takeDown;
+import 'src/recording_build_owner.dart';
 
 class _PhaseRecordingComponent extends Component {
   const _PhaseRecordingComponent({super.key});
@@ -218,19 +219,18 @@ void main() {
     takeDown(initElement);
     initOwner.dispose();
 
-    final disposeOwner = BuildOwner();
+    final disposeOwner = RecordingBuildOwner();
     disposeOwner.mountRoot(const _DisposeMessageComponent());
+    disposeOwner.unmountRoot();
     expect(
-      disposeOwner.unmountRoot,
-      throwsA(
-        isA<StateError>().having(
-          (error) => error.message,
-          'message',
-          allOf(
-            contains('dependOnInheritedValueOfExactType'),
-            contains('while a State is being disposed'),
-            contains('watch in didChangeDependencies'),
-          ),
+      disposeOwner.takeErrors().single.exception,
+      isA<StateError>().having(
+        (error) => error.message,
+        'message',
+        allOf(
+          contains('dependOnInheritedValueOfExactType'),
+          contains('while a State is being disposed'),
+          contains('watch in didChangeDependencies'),
         ),
       ),
     );
@@ -239,6 +239,7 @@ void main() {
       TreeLifecyclePhase.notInTreePhase,
     );
     disposeOwner.unmountRoot();
+    expect(disposeOwner.errors, isEmpty);
   });
 
   group('a context lookup while a State is being disposed', () {
@@ -255,21 +256,20 @@ void main() {
       ),
     ]) {
       test('$name throws StateError', () {
-        final owner = BuildOwner();
+        final owner = RecordingBuildOwner();
         owner.mountRoot(
-          Provider<int>.value(7, child: _LookupAtDispose(lookup)),
+          Provider<int>.value(value: 7, child: _LookupAtDispose(lookup)),
         );
 
+        owner.unmountRoot();
         expect(
-          owner.unmountRoot,
-          throwsA(
-            isA<StateError>().having(
-              (error) => error.message,
-              'message',
-              allOf(
-                contains('while a State is being disposed'),
-                contains('watch in didChangeDependencies'),
-              ),
+          owner.errors.single.exception,
+          isA<StateError>().having(
+            (error) => error.message,
+            'message',
+            allOf(
+              contains('while a State is being disposed'),
+              contains('watch in didChangeDependencies'),
             ),
           ),
         );
@@ -311,7 +311,7 @@ void main() {
 
     test('an element that is still in the tree cannot register a dependency '
         'while another State is disposed', () {
-      final owner = BuildOwner();
+      final owner = RecordingBuildOwner();
       late BuildContext sibling;
       final root =
           owner.mountRoot(
@@ -327,12 +327,16 @@ void main() {
               )
               as InheritedElement<int>;
       final pair = root.childElement as MultiChildElement;
+      final dropped = pair.children.first;
 
       pair.update(
         _Pair(null, second: _CaptureContext((context) => sibling = context)),
       );
-      expect(owner.finalizeTree, throwsStateError);
+      owner.finalizeTree();
+      expect(owner.takeErrors().single.exception, isStateError);
+      expect(dropped.mounted, isFalse);
       owner.dispose();
+      expect(owner.errors, isEmpty);
     });
 
     test('a raw lookup on an inactive element throws, outside a dispose '

@@ -8,6 +8,7 @@ import 'package:genesis_tree/genesis_tree.dart';
 import 'package:test/test.dart';
 
 import 'src/fixtures.dart';
+import 'src/recording_build_owner.dart';
 
 // --- capture channels (reset per test) -------------------------------------
 late List<String> renderLog;
@@ -397,22 +398,24 @@ void main() {
     );
 
     test(
-      'a throwing effect cleanup still cancels a sibling stream + surfaces',
+      'a throwing effect cleanup still cancels a sibling stream + is reported',
       () async {
         var cancels = 0;
         final c = StreamController<int>(sync: true, onCancel: () => cancels++);
         addTearDown(c.close);
-        final owner = BuildOwner();
-        owner.mountRoot(_ThrowOnCleanup(c.stream));
+        final owner = RecordingBuildOwner();
+        final root = owner.mountRoot(_ThrowOnCleanup(c.stream));
         await Future<void>.delayed(
           Duration.zero,
         ); // effect registers the cleanup
 
+        owner.unmountRoot();
         expect(
-          owner.unmountRoot,
-          throwsStateError,
-          reason: 'cleanup error surfaces',
+          owner.errors.single.exception,
+          isStateError,
+          reason: 'cleanup error is reported',
         );
+        expect(root.mounted, isFalse);
         expect(
           cancels,
           1,

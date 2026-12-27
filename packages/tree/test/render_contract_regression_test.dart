@@ -164,12 +164,13 @@ void main() {
   });
 
   test('dispose gives onNeedsFlush back when a state throws on disposal', () {
-    final owner = BuildOwner();
+    final owner = RecordingBuildOwner();
     final binding = TreeBinding(owner: owner)
       ..attachRoot(const _ThrowsOnDispose());
 
-    expect(binding.dispose, throwsFormatException);
+    binding.dispose();
 
+    expect(owner.errors.single.exception, isFormatException);
     expect(binding.rootElement, isNull);
     expect(owner.onNeedsFlush, isNull);
   });

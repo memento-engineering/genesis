@@ -194,7 +194,7 @@ void main() {
     final binding = TreeBinding(owner: owner)
       ..attachRoot(
         StateNotifierProvider<_Counter, int>.value(
-          counter,
+          value: counter,
           child: Document(
             painter: RecordingPainter((context) {
               paints++;

@@ -2,6 +2,7 @@ import 'package:genesis_tree/genesis_tree.dart';
 import 'package:test/test.dart';
 
 import 'src/fixtures.dart';
+import 'src/recording_build_owner.dart';
 
 /// A scriptable stateful component. [builder] is read on every build, so a
 /// test changes what is built by changing the variables it closes over.
@@ -103,6 +104,8 @@ class _CellHook extends HookComponent {
   }
 }
 
+const _takingDown = 'taking the tree down';
+
 final _throwsBomb = throwsA(
   isA<StateError>().having((e) => e.message, 'message', 'bomb'),
 );
@@ -170,7 +173,7 @@ void main() {
     test('at unmountRoot still takes the whole tree down', () {
       final log = <String>[];
       final values = <String>[];
-      final owner = BuildOwner();
+      final owner = RecordingBuildOwner();
       final root = owner.mountRoot(
         Node(
           'root',
@@ -191,8 +194,18 @@ void main() {
       );
       final all = elementsWhere(root, (_) => true);
 
-      expect(owner.unmountRoot, _throwsBomb);
+      owner.unmountRoot();
 
+      expect(
+        owner.takeErrors().single,
+        isA<TreeErrorDetails>()
+            .having((report) => report.context, 'context', _takingDown)
+            .having(
+              (report) => report.exception,
+              'exception',
+              isA<StateError>().having((e) => e.message, 'message', 'bomb'),
+            ),
+      );
       expect(
         _disposals(log),
         unorderedEquals(['dispose A', 'dispose B', 'dispose B1']),
@@ -202,6 +215,7 @@ void main() {
       // Nothing is left to take down.
       owner.unmountRoot();
       expect(_disposals(log), hasLength(3));
+      expect(owner.errors, isEmpty);
     });
 
     test('in a flush still drops the subtree, which the next flush '
@@ -357,7 +371,7 @@ void main() {
   test('a flush asked for from a dispose is refused, and the element it would '
       'have taken is not lost', () {
     final log = <String>[];
-    final owner = BuildOwner();
+    final owner = RecordingBuildOwner();
     final g = GlobalKey();
     var drop = false;
     var qHolds = false;
@@ -412,14 +426,14 @@ void main() {
     drop = true;
     r.refresh();
 
+    // The refusal leaves the dispose, so it is reported as its error.
+    owner.flush();
     expect(
-      owner.flush,
-      throwsA(
-        isA<StateError>().having(
-          (e) => e.message,
-          'message',
-          contains('BuildOwner.flush() called while'),
-        ),
+      owner.takeErrors().single.exception,
+      isA<StateError>().having(
+        (e) => e.message,
+        'message',
+        contains('BuildOwner.flush() called while'),
       ),
     );
     expect(disposed, [same(first)]);
@@ -429,6 +443,7 @@ void main() {
     expect(element.active, isTrue);
     expect(built.last, isNot(same(first)));
     expect(disposed, [same(first)]);
+    expect(owner.errors, isEmpty);
   });
 
   group('a move under a new provider, after a lookup that found nothing,', () {

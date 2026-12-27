@@ -432,7 +432,7 @@ void main() {
     test('shows a value that a provider above it holds', () async {
       final records = <FrameRecord>[];
       Component app(String name) => Provider<String>.value(
-        name,
+        value: name,
         child: _App(
           Stage(
             width: 16,

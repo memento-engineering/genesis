@@ -180,12 +180,14 @@ class TreeBinding {
   /// Takes the tree down: every element is unmounted, and every renderer in
   /// it has unregistered when this returns.
   ///
-  /// Does nothing to the tree when no root is attached. Every unmount runs
-  /// even when a `State.dispose` throws; the first error is rethrown.
+  /// Does nothing to the tree when no root is attached. The whole tree comes
+  /// down even when a `State.deactivate` or a `State.dispose` throws: each
+  /// such error is delivered to [BuildOwner.reportError] in a report of its
+  /// own, and none is thrown.
   ///
-  /// The errors the tree caught are delivered to [BuildOwner.reportError]
-  /// last, when the tree is down and before an error is rethrown. When an
-  /// override throws and no disposal did, its error is the one that is thrown.
+  /// The errors the tree caught are delivered last, when the tree is down.
+  /// Only an error that an override of [BuildOwner.reportError] throws leaves
+  /// this call.
   void detachRoot() {
     _checkNotRunning('detachRoot');
     // The owner may have another driver by now.
@@ -196,9 +198,11 @@ class TreeBinding {
   /// Takes the tree down and gives the owner's [BuildOwner.onNeedsFlush]
   /// back. A frame that is still scheduled does not run.
   ///
-  /// The binding is disposed even when taking the tree down throws; that
-  /// error is rethrown. The errors the tree caught are delivered last, as
-  /// [detachRoot] describes. A second call does nothing.
+  /// The whole tree comes down and each error of a `State.deactivate` or a
+  /// `State.dispose` is delivered to [BuildOwner.reportError], as
+  /// [detachRoot] describes. That happens last, when the binding is disposed,
+  /// and only an error that an override throws leaves this call. A second
+  /// call does nothing.
   void dispose() {
     if (_disposed) return;
     _checkNotRunning('dispose');

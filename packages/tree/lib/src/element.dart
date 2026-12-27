@@ -90,8 +90,8 @@ abstract class Element with Diagnosticable, DiagnosticableTree {
   ///
   /// [T] may be a nullable type. The match stays exact, so `X?` resolves an
   /// `InheritedComponent<X?>` (the spelling the provider layer registers
-  /// under) and `X` an `InheritedComponent<X>`. Provided values are never
-  /// null, so a null result always means no such ancestor exists.
+  /// under) and `X` an `InheritedComponent<X>`. A null result means that no
+  /// such ancestor exists, or that the nearest one holds no value.
   T? dependOnInheritedValueOfExactType<T>({Object? aspect}) {
     _checkLookupAllowed('dependOnInheritedValueOfExactType<$T>()');
     final provider = _findInheritedProviderOfExactType<T>();
@@ -131,8 +131,8 @@ abstract class Element with Diagnosticable, DiagnosticableTree {
   ///
   /// [T] may be a nullable type. The match stays exact, so `X?` resolves an
   /// `InheritedComponent<X?>` (the spelling the provider layer registers
-  /// under) and `X` an `InheritedComponent<X>`. Provided values are never
-  /// null, so a null result always means no such ancestor exists.
+  /// under) and `X` an `InheritedComponent<X>`. A null result means that no
+  /// such ancestor exists, or that the nearest one holds no value.
   T? getInheritedValueOfExactType<T>() {
     _checkLookupAllowed('getInheritedValueOfExactType<$T>()');
     return _findInheritedProviderOfExactType<T>()?.getValueAs<T>();
@@ -153,8 +153,7 @@ abstract class Element with Diagnosticable, DiagnosticableTree {
   InheritedElementBase? _findInheritedProviderOfExactType<T>() {
     Element? ancestor = _parent;
     while (ancestor != null) {
-      if (ancestor is InheritedElementBase &&
-          ancestor.getValueAs<T>() != null) {
+      if (ancestor is InheritedElementBase && ancestor.providesExactType<T>()) {
         return ancestor;
       }
       ancestor = ancestor._parent;
@@ -927,13 +926,27 @@ void markDirtyUnscheduled(Element element) => element._dirty = true;
 @internal
 int mountOrderOf(Element element) => element._mountOrder;
 
+/// Package-internal: receives an error that [element] threw while a subtree
+/// was taken down. [parent] is the parent it had then: an element that has
+/// unmounted no longer knows it.
+@internal
+typedef TeardownErrorCallback =
+    void Function(
+      Object error,
+      StackTrace stackTrace,
+      Element element,
+      Element? parent,
+    );
+
 /// Package-internal: takes [element] and its subtree out of the tree, parent
 /// before child. Does nothing to an element that is not active.
 ///
 /// The whole subtree leaves the tree even when a `deactivate` throws: the
-/// walk goes on, and the first error is rethrown once it is over.
+/// walk goes on. With [onError], every error is handed to it, one call for
+/// each, and none is thrown. Without it, the first error is rethrown once the
+/// walk is over.
 @internal
-void deactivateRecursively(Element element) {
+void deactivateRecursively(Element element, {TeardownErrorCallback? onError}) {
   Object? firstError;
   StackTrace? firstStackTrace;
   void walk(Element e) {
@@ -941,8 +954,12 @@ void deactivateRecursively(Element element) {
     try {
       e.deactivate();
     } catch (error, stackTrace) {
-      firstError ??= error;
-      firstStackTrace ??= stackTrace;
+      if (onError != null) {
+        onError(error, stackTrace, e, e._parent);
+      } else {
+        firstError ??= error;
+        firstStackTrace ??= stackTrace;
+      }
     }
     // An override that threw before it called super.
     if (e.active) e._leaveTree();
@@ -956,20 +973,43 @@ void deactivateRecursively(Element element) {
 }
 
 /// Package-internal: unmounts [element] and its subtree, children before
-/// parents. Every unmount that is owed runs even when one throws; the first
-/// error is passed to [onError] and the walk goes on.
+/// parents. Every unmount that is owed runs even when one throws: every error
+/// is handed to [onError], one call for each, with the element that threw and
+/// the parent it had, and the walk goes on.
 @internal
-void unmountRecursively(
-  Element element,
-  void Function(Object error, StackTrace stackTrace) onError,
-) {
+void unmountRecursively(Element element, TeardownErrorCallback onError) {
   if (!element.mounted) return;
   element.visitChildren((child) => unmountRecursively(child, onError));
+  // Unmounting clears it.
+  final parent = element._parent;
   try {
     element.unmount();
   } catch (error, stackTrace) {
-    onError(error, stackTrace);
+    onError(error, stackTrace, element, parent);
   }
+}
+
+// The most elements a report names.
+const _maxChainLength = 12;
+
+/// Package-internal: the short descriptions of [element] and of the elements
+/// above it, nearest first, for a report. It names at most twelve.
+///
+/// The walk goes up from [parent] and not from the element's own parent,
+/// which an element that has unmounted no longer knows. It ends at the top of
+/// a subtree that was dropped, because that top has no parent.
+@internal
+List<String> describeElementChain(Element element, Element? parent) {
+  String describe(Element e) => '${e._component.runtimeType}#${e.elementId}';
+  final chain = [describe(element)];
+  for (
+    var e = parent;
+    e != null && chain.length < _maxChainLength;
+    e = e._parent
+  ) {
+    chain.add(describe(e));
+  }
+  return chain;
 }
 
 /// Package-internal: the error for a use, named [member], of [element] while
@@ -1023,9 +1063,15 @@ abstract class InheritedElementBase extends Element {
   /// Forwards [component] to [Element].
   InheritedElementBase(super.component);
 
-  /// Returns this element's wrapped value as [T] if its exact value-type
-  /// equals [T]; null otherwise. Used by the parent-walk in
-  /// [Element.dependOnInheritedValueOfExactType].
+  /// Whether this element provides values of exact type [T].
+  ///
+  /// The parent walk of [Element.dependOnInheritedValueOfExactType] matches by
+  /// it, whether or not a value is held.
+  bool providesExactType<T>();
+
+  /// The provided value as [T], or null when this element holds none.
+  ///
+  /// It is also null when [providesExactType] is false for [T].
   T? getValueAs<T>();
 
   /// Registers [element] as a dependent. Idempotent (set-add).

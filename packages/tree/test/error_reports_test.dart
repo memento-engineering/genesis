@@ -510,7 +510,7 @@ void main() {
       expect(events, ['dispose', 'report false']);
     });
 
-    test('delivers before it throws the error of a disposal', () {
+    test('delivers the error of a disposal and returns', () {
       final owner = RecordingBuildOwner();
       owner.mountRoot(
         _OnDispose(() {
@@ -518,8 +518,9 @@ void main() {
           throw StateError('dispose');
         }),
       );
-      expect(owner.unmountRoot, throwsA(_stateError('dispose')));
-      expect(_exceptions(owner.errors), ['filed']);
+      owner.unmountRoot();
+      expect(_exceptions(owner.errors), ['filed', _stateError('dispose')]);
+      expect(owner.hasRoot, isFalse);
     });
   });
 
@@ -562,31 +563,34 @@ void main() {
       expect(owner.errors, isEmpty);
     });
 
-    test('that throws when it unmounts what it dropped delivers nothing, then '
-        'or later', () {
+    test('that unmounts what it dropped keeps its root when a disposal '
+        'throws, and delivers the error', () {
       final owner = RecordingBuildOwner();
+      addTearDown(owner.dispose);
       late NodeElement dropping;
-      expect(
-        () => owner.mountRoot(
-          Node(
-            'root',
-            children: [
-              _Captured(
-                (element) => dropping = element,
-                children: [
-                  _OnDispose(() {
-                    owner.fileError(_report('dispose'));
-                    throw StateError('dispose');
-                  }),
-                ],
-              ),
-              _OnBuild(() => dropping.update(_Captured((_) {}))),
-            ],
-          ),
+      final root = owner.mountRoot(
+        Node(
+          'root',
+          children: [
+            _Captured(
+              (element) => dropping = element,
+              children: [
+                _OnDispose(() {
+                  owner.fileError(_report('filed'));
+                  throw StateError('dispose');
+                }),
+              ],
+            ),
+            _OnBuild(() => dropping.update(_Captured((_) {}))),
+          ],
         ),
-        throwsA(_stateError('dispose')),
       );
-      expect(owner.hasRoot, isFalse);
+      expect(owner.hasRoot, isTrue);
+      expect(root.mounted, isTrue);
+      expect(_exceptions(owner.takeErrors()), [
+        'filed',
+        _stateError('dispose'),
+      ]);
       owner.flush();
       expect(owner.errors, isEmpty);
     });

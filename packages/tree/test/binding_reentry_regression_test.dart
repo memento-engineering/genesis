@@ -123,6 +123,8 @@ void main() {
     binding.dispose();
     // A test that shows a refused detach leaves the tree on the owner.
     owner.unmountRoot();
+    // A test that expects a report takes it.
+    expect(owner.errors, isEmpty);
   });
 
   Component watcher(List<int> seen) => _Probe(
@@ -140,7 +142,7 @@ void main() {
         final seen = <int>[];
         binding.attachRoot(
           StateNotifierProvider<_Counter, int>.value(
-            counter,
+            value: counter,
             child: watcher(seen),
           ),
         );
@@ -162,7 +164,7 @@ void main() {
       late _ProbeState state;
       binding.attachRoot(
         StateNotifierProvider<_Counter, int>.value(
-          counter,
+          value: counter,
           child: _Group(
             children: [
               _Probe(onInit: (s) => state = s),
@@ -188,7 +190,7 @@ void main() {
       final seen = <int>[];
       binding.attachRoot(
         StateNotifierProvider<_Counter, int>.value(
-          counter,
+          value: counter,
           child: _Group(
             children: [
               watcher(seen),
@@ -507,8 +509,8 @@ void main() {
     });
   });
 
-  test('a State.dispose that throws in a frame keeps that frame from '
-      'painting, leaves no frame over, and the next one paints', () async {
+  test('a State.dispose that throws in a frame is reported, and that frame '
+      'renders, paints and leaves no frame over', () async {
     late _ProbeState state;
     var show = true;
     var paints = 0;
@@ -523,16 +525,16 @@ void main() {
     show = false;
     state.mark();
     final before = owner.flushes;
-    expect(binding.pump, throwsStateError);
-    await pumpEventQueue();
-    expect(paints, 0);
-    expect(owner.flushes - before, 1);
-    expect(owner.needsFlush, isFalse);
-
-    binding.scheduleFrame();
+    binding.pump();
+    expect(paints, 1);
+    expect(
+      owner.takeErrors().single.exception,
+      isA<StateError>().having((e) => e.message, 'message', 'dispose'),
+    );
     await pumpEventQueue();
     expect(paints, 1);
-    expect(owner.flushes - before, 2);
+    expect(owner.flushes - before, 1);
+    expect(owner.needsFlush, isFalse);
   });
 
   group('a notifier', () {
@@ -541,7 +543,7 @@ void main() {
       final counter = _Counter();
       final seen = <int>[];
       Component app() => StateNotifierProvider<_Counter, int>.value(
-        counter,
+        value: counter,
         child: watcher(seen),
       );
       binding.attachRoot(app());
@@ -565,7 +567,7 @@ void main() {
       var fail = false;
       binding.attachRoot(
         StateNotifierProvider<_Counter, int>.value(
-          counter,
+          value: counter,
           child: _Group(
             children: [
               watcher(seen),
@@ -606,7 +608,7 @@ void main() {
       addTearDown(other.dispose);
       binding.attachRoot(
         StateNotifierProvider<_Counter, int>.value(
-          counter,
+          value: counter,
           child: _Probe(
             onBuild: (context) {
               seen.add(context.watch<int>());

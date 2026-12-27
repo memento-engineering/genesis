@@ -641,7 +641,7 @@ void main() {
         builds = 0;
         scene = _Scene()..onReport = (() => throw StateError('override'));
         watched = StateNotifierProvider<_Count, int>.value(
-          count,
+          value: count,
           child: _Build((context) {
             builds++;
             context.watch<int>();
@@ -765,7 +765,7 @@ void main() {
           final scene = _Scene();
           scene.binding.attachRoot(
             StateNotifierProvider<_Count, int>.value(
-              count,
+              value: count,
               child: _Build((context) {
                 builds++;
                 context.watch<int>();
@@ -883,8 +883,8 @@ void main() {
         (true, true),
       ]) {
         test('delivers once, when the tree is down'
-            '${throws ? ', and then throws the error of a disposal' : ''}'
-            '${overrideThrows ? ', and not that of an override' : ''}', () {
+            '${throws ? ', with the error of a disposal' : ''}'
+            '${overrideThrows ? ', and throws that of an override' : ''}', () {
           final scene = _Scene()..attach();
           // Checked outside the override, whose errors may be dropped.
           final seen = <Object?>[];
@@ -901,18 +901,23 @@ void main() {
                 ..add(_errorOf(scene.flush));
               if (overrideThrows) throw StateError('override');
             };
-          if (throws) {
-            expect(() => call(scene.binding), throwsA(_stateError('dispose')));
+          if (overrideThrows) {
+            expect(() => call(scene.binding), throwsA(_stateError('override')));
           } else {
             call(scene.binding);
           }
           expect(seen, [
-            isNull,
-            isFalse,
-            isStateError,
-            _stateError('the tree is being taken down'),
+            for (var reports = throws ? 2 : 1; reports > 0; reports--) ...[
+              isNull,
+              isFalse,
+              isStateError,
+              _stateError('the tree is being taken down'),
+            ],
           ]);
-          expect(scene.takeExceptions(), ['filed']);
+          expect(scene.takeExceptions(), [
+            'filed',
+            if (throws) _stateError('dispose'),
+          ]);
           call(scene.binding);
           expect(scene.errors, isEmpty);
         });

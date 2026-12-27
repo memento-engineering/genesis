@@ -66,6 +66,9 @@ class InheritedElement<T> extends InheritedElementBase {
   // --- InheritedElementBase ---
 
   @override
+  bool providesExactType<U>() => T == U;
+
+  @override
   U? getValueAs<U>() => T == U ? value as U : null;
 
   @override

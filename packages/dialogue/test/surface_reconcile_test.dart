@@ -118,6 +118,14 @@ class _DisposableState extends State<_Disposable> {
   }
 }
 
+/// Keeps every error the tree reports to it.
+class _RecordingBuildOwner extends BuildOwner {
+  final errors = <TreeErrorDetails>[];
+
+  @override
+  void reportError(TreeErrorDetails details) => errors.add(details);
+}
+
 class _Bomb extends StatelessComponent {
   const _Bomb({super.key});
 
@@ -248,6 +256,47 @@ void main() {
       });
     },
   );
+
+  test('an apply whose removed component throws on disposal returns', () {
+    final owner = _RecordingBuildOwner();
+    final surface = DialogueSurface(
+      owner: owner,
+      registry: ComponentRegistry(
+        catalogName: componentRegistry.catalogName,
+        catalogVersion: componentRegistry.catalogVersion,
+        entries: {
+          ...componentRegistry.entries,
+          'live': RegistryEntry(
+            container: false,
+            knownProps: const {},
+            build: (props, children, key) =>
+                _Disposable(() => throw StateError('dispose'), key: key),
+          ),
+        },
+      ),
+    );
+    final root = surface.mount(
+      _form({
+        'a': {'component': 'live'},
+      }),
+    );
+    final removed = elementById(root, 'a');
+    final message = _form({
+      'b': {'component': 'field', 'name': 'B', 'value': 'b'},
+    });
+
+    surface.apply(message);
+
+    expect(surface.appliedMessage, same(message));
+    expect(removed.mounted, isFalse);
+    expect(elementById(root, 'b').mounted, isTrue);
+    final report = owner.errors.single;
+    expect(
+      report.exception,
+      isA<StateError>().having((e) => e.message, 'message', 'dispose'),
+    );
+    expect(report.context, 'finalizing the tree');
+  });
 
   test('an apply that throws part way has disposed what it removed', () {
     var disposed = 0;

@@ -439,10 +439,29 @@ class Fuzz {
   /// What the last [attempt] threw, or null.
   Object? error;
 
-  /// How many errors were reported, and how many follow-up frames ran after
-  /// a frame that reported one.
-  int reported = 0;
+  /// How many errors of a render or paint step were reported, how many of a
+  /// disposal, and how many follow-up frames ran after a frame that reported.
+  int reportedSteps = 0;
+  int reportedDisposals = 0;
   int followUps = 0;
+
+  /// Takes what was reported to [owner] and says whether that was anything.
+  /// It may only be an error that this test provokes in a disposal or, when a
+  /// frame ran, in one of its [steps].
+  bool takeReports(CountingOwner owner, {bool steps = false}) {
+    final reports = owner.takeErrors();
+    for (final report in reports) {
+      switch (report.exception) {
+        case Planned(what: 'dispose'):
+          reportedDisposals++;
+        case Planned(what: 'children' || 'paint') when steps:
+          reportedSteps++;
+        default:
+          fail('an unexpected report: $report');
+      }
+    }
+    return reports.isNotEmpty;
+  }
 
   /// How many frames had a build that threw.
   int failedBuilds = 0;
@@ -573,16 +592,8 @@ void _run(Fuzz fuzz, int seed, {required int steps}) {
       if (threw) fail('$reason: threw outside a frame');
       return;
     }
-    final reports = owner.takeErrors();
-    for (final report in reports) {
-      final error = report.exception;
-      if (error is! Planned ||
-          !const {'children', 'paint'}.contains(error.what)) {
-        fail('$reason: reported $report');
-      }
-      fuzz.reported++;
-    }
-    waiting = threw || reports.isNotEmpty;
+    final reported = fuzz.takeReports(owner, steps: true);
+    waiting = threw || reported;
     if (!waiting) return;
     loose = true;
     if (threw) {
@@ -716,7 +727,8 @@ void _run(Fuzz fuzz, int seed, {required int steps}) {
             }
           }
           if (fuzz.chance(10)) {
-            if (fuzz.attempt(binding.owner.finalizeTree)) loose = true;
+            if (fuzz.attempt(owner.finalizeTree)) loose = true;
+            fuzz.takeReports(owner);
           }
         default:
           host.show(fuzz.tree());
@@ -748,6 +760,7 @@ void _run(Fuzz fuzz, int seed, {required int steps}) {
     state.failOnDispose = false;
   }
   binding.dispose();
+  fuzz.takeReports(owner);
   for (final element in fuzz.made) {
     if (element.shape.owner != null || element.shape.parent != null) {
       fail('seed $seed: attached after dispose');
@@ -790,7 +803,8 @@ void main() {
     var good = 0;
     var away = 0;
     var failedBuilds = 0;
-    var reported = 0;
+    var steps = 0;
+    var disposals = 0;
     var followUps = 0;
     final failures = <String>[];
     for (var seed = from; seed < from + seeds; seed++) {
@@ -800,7 +814,8 @@ void main() {
         good += fuzz.good;
         away += fuzz.awayMarks;
         failedBuilds += fuzz.failedBuilds;
-        reported += fuzz.reported;
+        steps += fuzz.reportedSteps;
+        disposals += fuzz.reportedDisposals;
         followUps += fuzz.followUps;
       } catch (error, stackTrace) {
         failures.add('seed $seed: $error\n$stackTrace');
@@ -815,7 +830,8 @@ void main() {
     expect(good, greaterThan(seeds));
     expect(away, greaterThan(seeds ~/ 10));
     expect(failedBuilds, greaterThan(seeds ~/ 10));
-    expect(reported, greaterThan(seeds ~/ 10));
+    expect(steps, greaterThan(seeds ~/ 10));
+    expect(disposals, greaterThan(seeds ~/ 10));
     expect(followUps, greaterThan(0));
   }, timeout: const Timeout(Duration(minutes: 10)));
 

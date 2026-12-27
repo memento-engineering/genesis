@@ -16,6 +16,8 @@ import 'package:meta/meta.dart';
 import 'buildable_element.dart';
 import 'build_context.dart';
 import 'component.dart';
+import 'element.dart' show describeElementChain, parentOf;
+import 'error_details.dart';
 import 'key.dart';
 
 /// A cleanup callback returned by a [HookBuildContext.useEffect] effect, run before
@@ -173,23 +175,24 @@ class HookElement extends BuildableElement {
   void unmount() {
     // Reverse-order teardown (React convention): later hooks may depend on
     // earlier ones. Each dispose is guarded so one throwing user cleanup can't
-    // strand a sibling's stream cancel or break the tree teardown; the first
-    // error is rethrown after every teardown has run and the element unmounts.
-    Object? firstError;
-    StackTrace? firstStack;
+    // strand a sibling's stream cancel or break the tree teardown: each error
+    // is reported to the owner, none is thrown, and the element unmounts.
     for (var i = _hooks.length - 1; i >= 0; i--) {
       try {
         _hooks[i].dispose();
-      } catch (error, stack) {
-        firstError ??= error;
-        firstStack ??= stack;
+      } catch (error, stackTrace) {
+        owner!.fileError(
+          TreeErrorDetails(
+            exception: error,
+            stack: stackTrace,
+            context: 'finalizing the tree',
+            elements: describeElementChain(this, parentOf(this)),
+          ),
+        );
       }
     }
     _pendingEffects = null;
     super.unmount();
-    if (firstError != null) {
-      Error.throwWithStackTrace(firstError, firstStack!);
-    }
   }
 
   // --- hook dispatch (private; reached via _SproutContext, same library) ---

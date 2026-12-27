@@ -239,7 +239,7 @@ void main() {
       final owner = _owner();
       owner.mountRoot(
         StateNotifierProvider<Counter, int>.value(
-          counter,
+          value: counter,
           child: _Probe(_watchInt, states),
         ),
       );
@@ -264,14 +264,14 @@ void main() {
         _Probe(_watchCounter, notifiers),
       ]);
       final host = _HostState(
-        StateNotifierProvider<Counter, int>.value(first, child: child),
+        StateNotifierProvider<Counter, int>.value(value: first, child: child),
       );
       final owner = _owner();
       owner.mountRoot(_Host(host));
       expect(first.hasListeners, isTrue);
 
       host.swap(
-        StateNotifierProvider<Counter, int>.value(second, child: child),
+        StateNotifierProvider<Counter, int>.value(value: second, child: child),
       );
       owner.flush();
       expect(states, [1, 2]);
@@ -291,14 +291,14 @@ void main() {
       final states = <Object?>[];
       final child = _Probe(_watchInt, states);
       final host = _HostState(
-        StateNotifierProvider<Counter, int>.value(first, child: child),
+        StateNotifierProvider<Counter, int>.value(value: first, child: child),
       );
       final owner = _owner();
       owner.mountRoot(_Host(host));
 
       first.set(99);
       host.swap(
-        StateNotifierProvider<Counter, int>.value(second, child: child),
+        StateNotifierProvider<Counter, int>.value(value: second, child: child),
       );
       owner.flush();
       expect(states, [1, 2]);
@@ -315,14 +315,14 @@ void main() {
       final states = <Object?>[];
       final child = _Probe(_watchInt, states);
       final host = _HostState(
-        StateNotifierProvider<Counter, int>.value(first, child: child),
+        StateNotifierProvider<Counter, int>.value(value: first, child: child),
       );
       final owner = _owner();
       owner.mountRoot(_Host(host));
 
       first.set(99);
       host.swap(
-        StateNotifierProvider<Counter, int>.value(second, child: child),
+        StateNotifierProvider<Counter, int>.value(value: second, child: child),
       );
       owner.flush();
       second.set(3);
@@ -360,7 +360,7 @@ void main() {
       final owner = _owner();
       owner.mountRoot(
         StateNotifierProvider<Counter, int>.value(
-          counter,
+          value: counter,
           child: const _Leaf(),
         ),
       );

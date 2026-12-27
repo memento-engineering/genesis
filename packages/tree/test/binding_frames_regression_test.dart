@@ -159,12 +159,19 @@ void main() {
     });
 
     test('dispose gives onNeedsFlush back when a State.dispose throws', () {
-      final binding = TreeBinding()
+      final owner = RecordingBuildOwner();
+      final binding = TreeBinding(owner: owner)
         ..attachRoot(_Probe(onDispose: () => throw StateError('dispose')));
+      final root = binding.rootElement!;
 
-      expect(binding.dispose, throwsStateError);
+      binding.dispose();
 
-      expect(binding.owner.onNeedsFlush, isNull);
+      expect(
+        owner.errors.single.exception,
+        isA<StateError>().having((e) => e.message, 'message', 'dispose'),
+      );
+      expect(root.mounted, isFalse);
+      expect(owner.onNeedsFlush, isNull);
     });
 
     test('attachRoot from a State.dispose of detachRoot leaves nothing '
@@ -377,9 +384,9 @@ void main() {
       final seen = <int>[];
       binding.attachRoot(
         Provider<TreeBinding>.value(
-          other,
+          value: other,
           child: StateNotifierProvider<_Counter, int>.value(
-            counter,
+            value: counter,
             child: _Probe(
               onBuild: (context) {
                 seen.add(context.watch<int>());
@@ -422,7 +429,7 @@ void main() {
           final box = _Box();
           binding.attachRoot(
             StateNotifierProvider<_Counter, int>.value(
-              counter,
+              value: counter,
               child: _Render(
                 box: box,
                 renderOwner: PaintingRenderOwner((_) => fire('paint')),

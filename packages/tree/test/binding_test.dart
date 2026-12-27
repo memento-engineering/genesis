@@ -427,7 +427,7 @@ void main() {
         final binding = TreeBinding()
           ..attachRoot(
             StateNotifierProvider<Counter, int>.value(
-              counter,
+              value: counter,
               child: Row(writerFirst ? [a, b] : [b, a]),
             ),
           );
@@ -453,7 +453,7 @@ void main() {
       final binding = TreeBinding()
         ..attachRoot(
           StateNotifierProvider<Counter, int>.value(
-            counter,
+            value: counter,
             child: Row([
               Probe(writer, (_) {
                 counter.set(next);
@@ -483,7 +483,7 @@ void main() {
       final binding = TreeBinding()
         ..attachRoot(
           StateNotifierProvider<Counter, int>.value(
-            counter,
+            value: counter,
             child: Row([
               Probe(writer, (_) {
                 counter.set(next);
@@ -674,7 +674,7 @@ void main() {
 
     test('gives onNeedsFlush back even when a state throws in its '
         'dispose', () {
-      final owner = BuildOwner();
+      final owner = RecordingBuildOwner();
       final binding = TreeBinding(owner: owner)
         ..attachRoot(
           Probe(
@@ -683,7 +683,13 @@ void main() {
             onDispose: () => throw StateError('bomb'),
           ),
         );
-      expect(binding.dispose, throwsStateError);
+      final root = binding.rootElement!;
+      binding.dispose();
+      expect(
+        owner.errors.single.exception,
+        isA<StateError>().having((e) => e.message, 'message', 'bomb'),
+      );
+      expect(root.mounted, isFalse);
       expect(owner.onNeedsFlush, isNull);
     });
   });
@@ -956,7 +962,7 @@ void main() {
       final binding = TreeBinding()
         ..attachRoot(
           StateNotifierProvider<Counter, int>.value(
-            counter,
+            value: counter,
             child: Row([
               Probe(writer, (_) {
                 if (!fail) return _empty;
