@@ -473,9 +473,9 @@ class TreeBinding {
   /// step of a frame when that comes first. It never runs inside this call.
   ///
   /// A change that arrives from outside the tree may arrive while an element
-  /// is building: a notifier that some build wrote to, a provider that
-  /// mounted. Marking its dependents at once would mark elements the running
-  /// build has passed already, which the owner refuses.
+  /// is building, as when some build writes to a notifier. Marking its
+  /// dependents at once would mark elements the running build has passed
+  /// already, which the owner refuses.
   void deferMark(VoidCallback mark) {
     if (_disposed) return;
     _marks.add(mark);

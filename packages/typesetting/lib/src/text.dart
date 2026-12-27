@@ -1,3 +1,4 @@
+import 'package:characters/characters.dart';
 import 'package:genesis_tree/genesis_tree.dart';
 import 'package:genesis_tree/rendering.dart';
 import 'package:meta/meta.dart';
@@ -11,8 +12,11 @@ class Text extends RenderComponent {
   /// Creates a one-line glyph run, optionally [key]ed.
   const Text(this.content, {super.key});
 
-  /// The characters to set. Truncated to the width of the laid-out rect; one
-  /// UTF-16 code unit is one column.
+  /// The characters to set, cut to the width of the laid-out rect between
+  /// grapheme clusters. One grapheme cluster, what a reader sees as one
+  /// character, takes one cell. A terminal shows some characters two columns
+  /// wide (most emoji, East Asian wide characters), which this library does
+  /// not account for.
   final String content;
 
   @override
@@ -56,10 +60,7 @@ class RenderText extends RenderRegion {
   void paint(CellGrid grid) {
     if (rect.isEmpty) return;
     clearRect(grid);
-    var content = this.content;
-    if (content.length > rect.width) {
-      content = content.substring(0, rect.width);
-    }
-    grid.putText(rect.left, rect.top, content);
+    final shown = content.characters.take(rect.width).string;
+    grid.putText(rect.left, rect.top, shown);
   }
 }

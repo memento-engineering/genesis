@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Fix: a `Text`, the title of a `Box` and `CellGrid.putText` count, cut and place text by grapheme cluster, what a reader sees as one character. An emoji is never split, and a letter with a combining accent, a joined emoji or a CR LF pair takes one cell.
+- Add `Cell.rest`, the code points of a cell's cluster after the first, and `Cell.text`, the whole cluster. `AnsiEncoder` and `CellGrid.frontToString` now write `Cell.text`; code that reads only `Cell.rune` sees the first code point.
+- Add a dependency on `characters`.
+
 ## 0.2.0-dev.2
 
 - **Breaking:** a `Stage` is painted by the frames of a `TreeBinding` and no longer drives the frame itself. Mounting one on a bare `BuildOwner` throws a `StateError`. Write `TreeBinding().attachRoot(Stage(...))` in place of `BuildOwner().mountRoot(Stage(...))`, or `TreeBinding(owner: owner)` for an owner you made; read the `StageElement` from `binding.rootElement`; run a frame at once with `binding.pump()` in place of `owner.flush()`; take the tree down with `binding.dispose()`. Frame 0 is still painted when `attachRoot` returns.

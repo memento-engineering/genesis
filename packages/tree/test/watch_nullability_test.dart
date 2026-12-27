@@ -11,8 +11,6 @@
 // `BuildContext` (also through the `HookBuildContext` wrapper), and the
 // lifecycle participant readers `TreeSnapshotReader.read` and
 // `TreeWatchingReader.watch`.
-import 'dart:async';
-
 import 'package:genesis_tree/genesis_tree.dart';
 import 'package:test/test.dart';
 
@@ -47,8 +45,7 @@ final class _LeafElement extends Element {
   _LeafElement(_Leaf super.component);
 }
 
-/// Drains the microtask queue: availability notifications are delivered from
-/// a microtask scheduled during the announcing flush.
+/// Lets every microtask run, so a test sees what the tree settles on.
 Future<void> _pump() => Future<void>.delayed(Duration.zero);
 
 /// Runs [probe] on every build and records its outcome — the returned value,
@@ -89,10 +86,6 @@ final class _HookProbe extends HookComponent {
   }
 }
 
-final class _Slots extends MultiChildComponent {
-  _Slots(List<Component> children) : super(children: children);
-}
-
 final class _Host extends StatefulComponent {
   const _Host({required this.onCreate, required this.describe});
 
@@ -117,8 +110,8 @@ final class _HostState extends State<_Host> {
   Component build(BuildContext context) => (_override ?? component.describe)();
 }
 
-/// Mounts [child] under a ProviderScope, optionally under a `_Config`
-/// provider, and returns the outcomes recorded by the first build.
+/// Mounts [child], optionally under a `_Config` provider, and returns the
+/// outcomes recorded by the first build.
 List<Object?> _mount(
   Component Function(List<Object?> outcomes) child, {
   _Config? provided,
@@ -128,11 +121,7 @@ List<Object?> _mount(
   addTearDown(owner.dispose);
   final probe = child(outcomes);
   owner.mountRoot(
-    ProviderScope(
-      child: provided == null
-          ? probe
-          : Provider<_Config>.value(provided, child: probe),
-    ),
+    provided == null ? probe : Provider<_Config>.value(provided, child: probe),
   );
   return outcomes;
 }
@@ -195,11 +184,9 @@ _Participant _mountParticipant({
     child: const _Leaf(),
   );
   owner.mountRoot(
-    ProviderScope(
-      child: provided == null
-          ? lifecycle
-          : Provider<_Config>.value(provided, child: lifecycle),
-    ),
+    provided == null
+        ? lifecycle
+        : Provider<_Config>.value(provided, child: lifecycle),
   );
   return participant;
 }
@@ -273,12 +260,10 @@ void main() {
         outcomes,
       );
       owner.mountRoot(
-        ProviderScope(
-          child: _Host(
-            onCreate: (state) => host = state,
-            describe: () =>
-                Provider<_Config>.value(const _Config('a'), child: probe),
-          ),
+        _Host(
+          onCreate: (state) => host = state,
+          describe: () =>
+              Provider<_Config>.value(const _Config('a'), child: probe),
         ),
       );
       expect(outcomes, ['a']);
@@ -290,8 +275,8 @@ void main() {
       expect(outcomes, ['a', 'b']);
     });
 
-    test('a non-nullable miss still parks its registration: the provider '
-        'appearing later wakes the watcher, which then resolves', () async {
+    test('a non-nullable miss throws, and the watcher that is mounted again '
+        'beneath a provider reads its value', () async {
       final outcomes = <Object?>[];
       late _HostState host;
       final owner = BuildOwner();
@@ -301,12 +286,7 @@ void main() {
         outcomes,
       );
       owner.mountRoot(
-        ProviderScope(
-          child: _Host(
-            onCreate: (state) => host = state,
-            describe: () => probe,
-          ),
-        ),
+        _Host(onCreate: (state) => host = state, describe: () => probe),
       );
       expect(outcomes, [_missNaming('watch', '_Config')]);
 
@@ -349,17 +329,6 @@ void main() {
         (o) => _Probe((context) => context.read<_Absent?>(), o),
       );
       expect(outcomes, [null]);
-    });
-
-    test('read never registers: a nullable miss parks nothing', () {
-      late AvailabilityRegistry registry;
-      _mount(
-        (o) => _Probe((context) {
-          registry = context.read<AvailabilityRegistry>();
-          return context.read<_Absent?>();
-        }, o),
-      );
-      expect(registry.debugPendingOf<_Absent>(), isEmpty);
     });
   });
 
@@ -446,9 +415,7 @@ void main() {
         ),
       );
       owner.mountRoot(
-        ProviderScope(
-          child: _Host(onCreate: (state) => host = state, describe: proxy),
-        ),
+        _Host(onCreate: (state) => host = state, describe: proxy),
       );
       expect(updates, isEmpty, reason: 'a required input is absent');
       expect(outcomes, [null], reason: 'no _Derived is projected');
@@ -497,9 +464,7 @@ void main() {
         ),
       );
       owner.mountRoot(
-        ProviderScope(
-          child: _Host(onCreate: (state) => host = state, describe: proxy),
-        ),
+        _Host(onCreate: (state) => host = state, describe: proxy),
       );
       expect(updates, isEmpty, reason: 'the non-nullable _Config is absent');
       expect(outcomes, [null]);
@@ -528,9 +493,7 @@ void main() {
         child: const _Leaf(),
       );
       owner.mountRoot(
-        ProviderScope(
-          child: _Host(onCreate: (state) => host = state, describe: proxy),
-        ),
+        _Host(onCreate: (state) => host = state, describe: proxy),
       );
       expect(updates, [null]);
 
@@ -541,67 +504,6 @@ void main() {
       await _pump();
       owner.flush();
       expect(updates.last, 'now');
-    });
-  });
-
-  group('AvailabilityRegistry (existing behaviour)', () {
-    test('a parked registration wakes the dependent when the provider '
-        'appears later', () async {
-      final outcomes = <Object?>[];
-      late _HostState host;
-      late AvailabilityRegistry registry;
-      final owner = BuildOwner();
-      addTearDown(owner.dispose);
-      final probe = _Probe((context) {
-        registry = context.read<AvailabilityRegistry>();
-        return context.watch<_Config?>()?.name;
-      }, outcomes);
-      owner.mountRoot(
-        ProviderScope(
-          child: _Host(
-            onCreate: (state) => host = state,
-            describe: () => probe,
-          ),
-        ),
-      );
-      expect(outcomes, [null]);
-      expect(registry.debugPendingOf<_Config>(), hasLength(1));
-
-      host.swap(
-        () => Provider<_Config>.value(const _Config('appeared'), child: probe),
-      );
-      owner.flush();
-      expect(
-        registry.debugPendingOf<_Config>(),
-        isEmpty,
-        reason: 'the provider mount drained the nullable watcher\'s bucket',
-      );
-      await _pump();
-      owner.flush();
-      expect(outcomes.last, 'appeared');
-    });
-
-    test('required and nullable watchers of one type share one bucket', () {
-      late AvailabilityRegistry registry;
-      final outcomes = <Object?>[];
-      final owner = BuildOwner();
-      addTearDown(owner.dispose);
-      owner.mountRoot(
-        ProviderScope(
-          child: _Slots([
-            _Probe((context) {
-              registry = context.read<AvailabilityRegistry>();
-              return context.watch<_Absent>();
-            }, outcomes),
-            _Probe((context) => context.watch<_Absent?>(), outcomes),
-          ]),
-        ),
-      );
-      expect(registry.debugPendingOf<_Absent>(), hasLength(2));
-      expect(
-        registry.debugPendingOf<_Absent?>(),
-        registry.debugPendingOf<_Absent>(),
-      );
     });
   });
 

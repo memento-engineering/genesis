@@ -38,7 +38,7 @@ class AnsiEncoder {
         bg = c.bg;
         bold = c.bold;
       }
-      sb.writeCharCode(c.rune);
+      sb.write(c.text);
       nextX = ch.x + 1;
       nextY = ch.y;
     }

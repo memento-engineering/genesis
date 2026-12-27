@@ -438,31 +438,7 @@ void main() {
     });
   });
 
-  group('availability under a ProviderScope', () {
-    test('a provider mounted in a sibling slot wakes a watcher that still '
-        'reads null', () async {
-      final states = <Object?>[];
-      final host = _HostState(const _Leaf());
-      final owner = _owner();
-      owner.mountRoot(
-        ProviderScope(
-          child: _Slots([_Probe(_watchIntOrNull, states), _Host(host)]),
-        ),
-      );
-      expect(states, [null]);
-
-      host.swap(
-        StateNotifierProvider<Counter, int>(
-          create: (_) => Counter(8),
-          child: const _Leaf(),
-        ),
-      );
-      owner.flush();
-      await _pump();
-      owner.flush();
-      expect(states, [null, null]);
-    });
-
+  group('a provider put above a watcher', () {
     test('a provider put above a watcher remounts it, and it reads the state '
         'on its first build', () {
       final states = <Object?>[];
@@ -473,7 +449,7 @@ void main() {
       );
       final host = _HostState(watcher);
       final owner = _owner();
-      owner.mountRoot(ProviderScope(child: _Host(host)));
+      owner.mountRoot(_Host(host));
       expect(states, [null]);
 
       host.swap(
