@@ -330,113 +330,107 @@ final class ProxyProvider6<T1, T2, T3, T4, T5, T6, R extends Object>
 /// is not a replacement. Final disposal clears first, so every value is
 /// disposed at most once even when a callback throws.
 final class _ProviderValueOwner<R extends Object> {
-  _ProviderValueOwner(this._disposeValue);
+  _ProviderValueOwner(this._disposeValue, this._value);
 
   final ProviderDispose<R>? _disposeValue;
   R? _value;
 
-  /// The inherited element that projects [value] now. A proxy that loses its
-  /// inputs and finds them again builds a second one over this same owner
-  /// while the first may still be waiting to be unmounted; only the current
-  /// one disposes. It is null while the proxy rebuilds, and stays so when that
-  /// rebuild fails: the proxy drops its child then and keeps the value.
-  Object? _projection;
+  /// Whether [_value] came from an update. A created seed did not: it is kept
+  /// for the first update, however long the inputs are absent.
+  bool _derived = false;
+
+  /// Whether the inputs were lost and no update has returned since.
+  bool _withdrawn = false;
 
   R? get value => _value;
 
-  /// Installs [value]. A distinct previous value is disposed through
-  /// [after], which runs the disposal once the flush has unmounted what it
-  /// dropped; with no [after] it is disposed at once.
-  void _replace(R value, {void Function(VoidCallback work)? after}) {
+  /// Installs the [value] an update returned. A distinct previous value is
+  /// disposed through [after], which runs the disposal once the flush has
+  /// unmounted what it dropped.
+  void _replace(R value, {required void Function(VoidCallback work) after}) {
     final previous = _value;
+    _derived = true;
+    _withdrawn = false;
     if (identical(previous, value)) return;
     _value = value;
     final dispose = _disposeValue;
     if (previous == null || dispose == null) return;
-    if (after == null) {
-      dispose(previous);
-    } else {
-      after(() => dispose(previous));
-    }
+    after(() => dispose(previous));
+  }
+
+  /// Disposes a derived value through [after], unless an update returns
+  /// before that: the proxy may find its inputs again before the finalize.
+  void _withdraw({required void Function(VoidCallback work) after}) {
+    if (!_derived || _withdrawn) return;
+    _withdrawn = true;
+    after(() {
+      if (_withdrawn) _dispose();
+    });
   }
 
   void _dispose() {
     final value = _value;
     _value = null;
+    _derived = false;
+    _withdrawn = false;
     if (value != null) _disposeValue?.call(value);
   }
 }
 
-/// The ownership/projection state of every ProxyProvider arity.
+/// The ownership state of every ProxyProvider arity.
 final class _ProxyProviderState<R extends Object>
     extends SingleChildState<_ProxyProviderBase<R>> {
   _ProviderValueOwner<R>? _owner;
 
   /// The tree's owner, set by [_ProviderElement] before every build.
-  BuildOwner? _treeOwner;
+  late BuildOwner _treeOwner;
 
   @override
   void initState() {
-    final owner = _owner = _ProviderValueOwner<R>(component._dispose);
-    final create = component._create;
-    if (create != null) owner._replace(create(context));
+    _owner = _ProviderValueOwner<R>(
+      component._dispose,
+      component._create?.call(context),
+    );
   }
 
-  /// Resolves the value to project for this build, or null while the proxy is
-  /// still missing at least one dependency.
-  R? _valueForBuild(BuildContext context) {
-    final owner = _owner!;
-    final value = component._derive(context, owner.value);
-    if (value == null) return null;
-    // A state this flush drops kept the previous value and calls it from its
-    // dispose, which runs when the flush ends: dispose the value after that.
-    owner._replace(value, after: _treeOwner?.runAfterFinalize);
-    return owner.value;
-  }
-
-  /// Final-disposal fallback for a value that no [_ProviderInherited]
-  /// projects when the proxy unmounts: its dependencies never resolved, or
-  /// were lost again, or its last build threw. For a projected value this is
-  /// a no-op, because that inherited element has already cleared the same
-  /// stable owner.
+  /// Disposes the value the proxy still holds. [_ProviderElement] calls it
+  /// once the subtree is unmounted.
   void _disposeOwnedAfterSubtree() => _owner?._dispose();
 
   @override
   Component buildWithChild(BuildContext context, Component child) {
     final owner = _owner!;
-    // Until this rebuild has a projection again, nobody disposes the value: a
-    // projection that is dropped because the rebuild throws must not, since
-    // the next update is given the value.
-    final projection = owner._projection;
-    owner._projection = null;
-    final value = _valueForBuild(context);
+    // An update that throws leaves the value as it is, for the next update.
+    final value = component._derive(context, owner.value);
+    // A state this flush drops kept the previous value and calls it from its
+    // dispose, which runs when the flush ends: dispose the value after that.
     if (value == null) {
-      // The inputs are lost: the projection goes, and the value with it.
-      owner._projection = projection;
+      owner._withdraw(after: _treeOwner.runAfterFinalize);
       return child;
     }
+    owner._replace(value, after: _treeOwner.runAfterFinalize);
     // Registered under the NULLABLE spelling `R?`: every lookup verb asks for
     // `T?`, so `watch<R>()` and `watch<R?>()` resolve the same exact key.
-    return _ProviderInherited<R?>(value: value, child: child, owner: owner);
+    return InheritedComponent<R?>(value: value, child: child);
   }
 }
 
 /// The proxy's element: a [SingleChildStatefulElement] that hands the tree's
-/// owner to its state and disposes a value that was never projected.
+/// owner to its state and disposes the value the proxy holds when it unmounts.
 ///
 /// A proxy needs no unwind of its own for a mount that fails beneath it.
 /// The tree lets go of every element whose mount threw, with what it had
 /// mounted, and unmounts them when the flush ends (at once under
-/// [BuildOwner.mountRoot]). The owned value is then disposed where it always
-/// is: by the projecting element's unmount, after the states beneath it, or
-/// by this element's unmount when nothing was projected. Across a [Nest]
-/// chain that is still inner-before-outer.
+/// [BuildOwner.mountRoot]). The value is disposed only with the subtree fully
+/// down: a descendant state that kept it can still call it from its own
+/// dispose. Across a [Nest] chain the subtree contains every inner provider,
+/// so disposal runs inner-before-outer.
 final class _ProviderElement extends SingleChildStatefulElement {
   _ProviderElement(_ProxyProviderBase<Object> super.component);
 
   @override
   void performRebuild() {
-    (state as _ProxyProviderState)._treeOwner = owner;
+    (state as _ProxyProviderState)._treeOwner = owner!;
     super.performRebuild();
   }
 
@@ -444,57 +438,5 @@ final class _ProviderElement extends SingleChildStatefulElement {
   void unmount() {
     super.unmount();
     (state as _ProxyProviderState)._disposeOwnedAfterSubtree();
-  }
-}
-
-/// The proxy's projection over its child: a plain [InheritedComponent] whose
-/// element disposes the owned value after the subtree is unmounted.
-///
-/// [T] is always the nullable spelling of the provided type (`R?` for a proxy
-/// that provides `R`); the value itself is never null.
-final class _ProviderInherited<T> extends InheritedComponent<T> {
-  const _ProviderInherited({
-    required super.value,
-    required super.child,
-    required this.owner,
-  }) : assert(null is T, 'a provider registers under the nullable spelling');
-
-  /// The stable owner whose disposal policy was captured at mount.
-  final _ProviderValueOwner<Object> owner;
-
-  @override
-  InheritedElement<T> createElement() => _ProviderInheritedElement<T>(this);
-}
-
-final class _ProviderInheritedElement<T> extends InheritedElement<T> {
-  _ProviderInheritedElement(_ProviderInherited<T> super.component);
-
-  @override
-  void mount(Element? parent, Object? slot) {
-    (component as _ProviderInherited<T>).owner._projection = this;
-    super.mount(parent, slot);
-  }
-
-  @override
-  void update(Component newComponent) {
-    super.update(newComponent);
-    (component as _ProviderInherited<T>).owner._projection = this;
-  }
-
-  @override
-  void unmount() {
-    final owner = (component as _ProviderInherited<T>).owner;
-    super.unmount();
-    // Dispose the value only now, with the subtree fully down: a
-    // descendant state that kept a handle to it could still call it from its
-    // own dispose, and across a Nest chain this element's subtree contained
-    // every inner provider — disposal therefore runs inner-before-outer,
-    // reverse creation order (an inner value built from an outer one goes
-    // down before its dependency). An element that the proxy replaced
-    // with another projection of the same owner leaves the value alone.
-    if (identical(owner._projection, this)) {
-      owner._projection = null;
-      owner._dispose();
-    }
   }
 }
