@@ -1,10 +1,13 @@
 // `context.select`: which changes of a provided value rebuild an element that
-// took a part of it, what an absent value does, what a failed build does, and
-// where the lookup may be made.
+// took a part of it, what an absent value does, what a failed build does, where
+// the lookup may be made, and what a selection answers when it is asked whether
+// a value changes it.
 //
 // The subtree beneath the provider is one instance in every configuration a
 // test shows, so only a dependency can rebuild the element under test.
 import 'package:genesis_tree/genesis_tree.dart';
+import 'package:genesis_tree/src/inherited_provider.dart'
+    show ProviderSelection;
 import 'package:test/test.dart';
 
 import 'src/fixtures.dart';
@@ -19,6 +22,15 @@ final class _Foo {
 
 final class _Boom implements Exception {
   const _Boom();
+}
+
+/// A selected value that cannot be compared.
+final class _Incomparable {
+  @override
+  bool operator ==(Object other) => throw const _Boom();
+
+  @override
+  int get hashCode => 0;
 }
 
 /// Runs [onBuild] in its build, and counts the builds.
@@ -235,6 +247,38 @@ void main() {
       ]);
     });
 
+    test('a new map that holds an equal list does not, one that holds another '
+        'list does', () {
+      final seen = <Map<String, List<int>>>[];
+      final selecting = _Selecting(
+        (context) => seen.add(
+          context.select<_Foo, Map<String, List<int>>>(
+            (foo) => {
+              'parts': [foo.a, 0],
+            },
+          ),
+        ),
+      );
+      final tree = _Tree(selecting, _Foo(1, 1));
+
+      tree.show(_Foo(1, 2));
+      expect(seen, [
+        {
+          'parts': [1, 0],
+        },
+      ]);
+
+      tree.show(_Foo(2, 2));
+      expect(seen, [
+        {
+          'parts': [1, 0],
+        },
+        {
+          'parts': [2, 0],
+        },
+      ]);
+    });
+
     test('a change of any of the parts one build selected does', () {
       final selecting = _Selecting((context) {
         context
@@ -322,6 +366,41 @@ void main() {
       state.setState(() {});
       tree.show(_Foo(1, 4));
       expect((dependencies, builds), (4, 5));
+    });
+
+    test('every change does for a build that selects a part and then watches '
+        'the whole value', () {
+      final seen = <int>[];
+      final selecting = _Selecting((context) {
+        context.select<_Foo, int>((foo) => foo.a);
+        seen.add(context.watch<_Foo>().b);
+      });
+      final tree = _Tree(selecting, _Foo(1, 1));
+      expect(seen, [1]);
+
+      tree.show(_Foo(1, 2));
+      expect(seen, [1, 2]);
+      tree.show(_Foo(1, 3));
+      expect(seen, [1, 2, 3]);
+    });
+
+    test('every change does once a later build watches the whole value', () {
+      var watches = false;
+      final selecting = _Selecting((context) {
+        context.select<_Foo, int>((foo) => foo.a);
+        if (watches) context.watch<_Foo>();
+      });
+      final tree = _Tree(selecting, _Foo(1, 1));
+      tree.show(_Foo(1, 2));
+      expect(selecting.record.builds, 1, reason: 'it only selects so far');
+
+      watches = true;
+      selecting.record.context.markNeedsRebuild();
+      tree.owner.flush();
+      expect(selecting.record.builds, 2);
+
+      tree.show(_Foo(1, 3));
+      expect(selecting.record.builds, 3);
     });
 
     test('an element that is dirty already builds once, and its selector '
@@ -649,6 +728,12 @@ void main() {
       expect(() => select(selecting.record.context), _refused);
     });
 
+    test('not on a context that was kept from a build that threw', () {
+      final selecting = _Selecting((_) => throw const _Boom());
+      expect(() => mount(selecting), throwsA(isA<_Boom>()));
+      expect(() => select(selecting.record.context), _refused);
+    });
+
     test('not in the update of a proxy', () {
       expect(
         () => mount(
@@ -692,6 +777,42 @@ void main() {
         ),
         throwsArgumentError,
       );
+    });
+  });
+
+  group('asking whether a value changes a selection', () {
+    test('does not change it', () {
+      final first = _Foo(1, 1);
+      final other = _Foo(2, 1);
+      final selection = ProviderSelection<_Foo, int>((foo) => foo.a)
+        ..resolve(first);
+
+      expect(selection.isChangedBy(other), isTrue);
+      expect(selection.isChangedBy(other), isTrue, reason: 'asked again');
+      expect(selection.isChangedBy(first), isFalse);
+    });
+
+    test('answers true when no result is kept', () {
+      final selection = ProviderSelection<_Foo, int>((foo) => foo.a);
+      expect(selection.hasOutcome, isFalse);
+      expect(selection.isChangedBy(_Foo(1, 1)), isTrue);
+    });
+
+    test('answers true when the selector throws', () {
+      final selection = ProviderSelection<_Foo, int>(
+        (foo) => foo.a == 2 ? throw const _Boom() : foo.a,
+      )..resolve(_Foo(1, 1));
+      expect(selection.outcome, 1);
+      expect(selection.isChangedBy(_Foo(2, 1)), isTrue);
+    });
+
+    test('answers true when the comparison throws', () {
+      // A new instance each time, so the two are never identical.
+      final selection = ProviderSelection<_Foo, _Incomparable>(
+        (_) => _Incomparable(),
+      )..resolve(_Foo(1, 1));
+      expect(selection.outcome, isA<_Incomparable>());
+      expect(selection.isChangedBy(_Foo(1, 1)), isTrue);
     });
   });
 }

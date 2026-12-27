@@ -22,6 +22,7 @@ register:
   updated-by:
     - a-render-element-finds-its-render-parent-by-walking-up
     - a-step-that-throws-is-reported-and-buys-one-follow-up-frame
+    - text-with-longer-grapheme-clusters-is-outside-the-same-bytes-promise
   bead: "genesis-0pd"
   legacy-id: null
 ---
