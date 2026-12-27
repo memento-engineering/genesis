@@ -547,7 +547,7 @@ abstract class Element with Diagnosticable, DiagnosticableTree {
   /// A child is never skipped while its children are not all reconciled: when
   /// an error left its last rebuild, or a move that failed took a child it
   /// declares. The same instance builds it again. A child that holds an error,
-  /// with an `ErrorComponent` in place of its own child, has finished its
+  /// with a stand-in in place of its own child, has finished its
   /// build and is skipped like any other.
   ///
   /// An error that the reconcile throws rises to the nearest element above

@@ -1,12 +1,15 @@
 /// EXPERIMENTAL: this API may change before 1.0.
 library;
 
+import 'dart:convert';
+
 import 'package:genesis_foundation/genesis_foundation.dart';
 import 'package:meta/meta.dart';
 
 import 'build_context.dart';
 import 'component.dart';
 import 'element.dart';
+import 'error_details.dart';
 import 'render_tree.dart';
 import 'written_alike.dart';
 
@@ -325,9 +328,15 @@ DiagnosticsProperty _valueProperty(Object? value) {
 /// A painter is not told when its document mounts or unmounts. It keeps what
 /// it was last given.
 ///
-/// A build that throws costs no document its paint. The element that failed
-/// shows an `ErrorComponent`, which has no data, so a document with a failed
-/// part is painted without the data of that part.
+/// A document with a part whose build threw is painted in the same frame. The
+/// failed part reaches the painter as a [Node] named `error-<n>` with the
+/// fields `message` and `context`, a datum like any other. There is one
+/// exception. Where the failed part stands beside the datum at the top of the
+/// document, its error node is a second datum at the top: the paint is refused
+/// and reported until that part builds again.
+///
+/// An error that rises above a document is held by an element above it. The
+/// document is dropped, and its painter is not told, as for any unmount.
 abstract class DataPainter {
   /// Creates a painter.
   const DataPainter();
@@ -484,6 +493,17 @@ final class _RenderDocument extends RenderObject {
   }
 }
 
+// Each control character, each unpaired surrogate and the two noncharacters
+// that XML refuses. In unicode mode a surrogate pair is one character, which
+// the class of surrogates does not match.
+final RegExp _unwritable = RegExp(
+  r'[\u0000-\u001F\u007F-\u009F\uD800-\uDFFF\uFFFE\uFFFF]',
+  unicode: true,
+);
+
+// The text of a stand-in, in characters that every format can write.
+String _writable(String text) => text.replaceAll(_unwritable, '\uFFFD');
+
 /// Package-internal: holds the render tree of one [Document], records what
 /// changes in it between paints, and hands that to the painter.
 @internal
@@ -566,6 +586,41 @@ final class DocumentOwner extends RenderOwner {
   void requestPaint(RenderObject object) {
     if (!_whole && object is RenderData) _changed.add(object);
     super.requestPaint(object);
+  }
+
+  // How many stand-ins this document was given. It never goes back, so no two
+  // of them share a name.
+  int _standInCount = 0;
+
+  /// A [Node] that says a part of the document is in error.
+  ///
+  /// It is named `error-<n>`, where n counts the stand-ins of this document
+  /// from 1. Its field `message` holds the first line of the exception's text,
+  /// and its field `context` what the tree was doing. A character that some
+  /// format cannot write is shown as U+FFFD in both. An exception that throws
+  /// when it is asked for its text is named by its type.
+  ///
+  /// Names of the form `error-<n>` are used for stand-ins. A sibling that the
+  /// author gave such a name makes two of one name, which a painter refuses.
+  @override
+  @protected
+  Component buildErrorComponent(TreeErrorDetails details) {
+    final exception = details.exception;
+    String text;
+    try {
+      text = exception.toString();
+    } catch (_) {
+      // An answer that throws would cost more of the tree than the failed part.
+      text = '${exception.runtimeType}';
+    }
+    final message = const LineSplitter().convert(text).firstOrNull ?? '';
+    return Node(
+      'error-${++_standInCount}',
+      children: [
+        Field('message', _writable(message)),
+        Field('context', _writable(details.context ?? '')),
+      ],
+    );
   }
 
   @override

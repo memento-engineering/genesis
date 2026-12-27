@@ -1,5 +1,54 @@
 # Changelog
 
+## Unreleased
+
+- **Breaking:** an error thrown by a `build` is no longer thrown from `BuildOwner.flush`, `TreeBinding.pump`, `BuildOwner.mountRoot` or `TreeBinding.attachRoot`. The element that was building holds it when it has one child and shows nothing itself, such as that of a stateless, stateful, hook or inherited component or of a provider: a stand-in replaces its child, and the error is reported to `BuildOwner.reportError`. An error that rises from beneath is held in the same way by the nearest such element above. One that no element holds in a flush is reported, and nothing is put in its place. The mount of a root still throws when nothing holds the error, and nothing stays mounted then. **Migration:** a driver that caught these errors subclasses `BuildOwner`, overrides `reportError` and gives its owner to the binding.
+- **Breaking:** the default `BuildOwner.reportError` hands the error to the current zone as uncaught, which ends a process whose zones handle no errors. **Migration:** a program that must go on after an error overrides `reportError`. A test that expects an error uses an owner that records it.
+- **Breaking:** a hook that throws, such as `State.initState` or `State.didChangeDependencies`, is not held by the element it belongs to. A stand-in replaces the child of the nearest element above it that has one child and shows nothing itself, siblings of the failed part included. When the flush builds the element of the hook by itself, as after a change of a value it watched, the error is reported and nothing is put in place. **Migration:** to hold a part's hooks to that part, put a stateless component around it.
+- **Breaking:** nothing builds a failed element again by itself. The stand-in stays until the element that holds it is rebuilt for an ordinary reason, and that rebuild mounts what is beneath it fresh. **Migration:** a program that wants another try causes an ordinary rebuild of that element, by a change of its state or a new component from its parent.
+- **Breaking:** a flush always finalizes, also when a build threw. An element with a `GlobalKey` that was on its way to a place whose build threw is unmounted with its state. When the failed place had taken it already, a parent that still declares it has it back, with its state, in the same flush. **Migration:** state that must outlive a failed build is kept outside the keyed element that moves, above the place that may throw.
+- **Breaking:** a `dispose`, a render step, a paint step and a mark held with `TreeBinding.deferMark` that throw are reported and no longer thrown. `BuildOwner.unmountRoot`, `TreeBinding.detachRoot` and `dispose` return with the whole tree down, and of the errors met on the way only what an override of `reportError` throws leaves them. A call to one of them from a build, a flush, a disposal or an override of `reportError` is still refused with a `StateError`. **Migration:** code that caught these errors around those calls or around a frame receives them in an override of `reportError`.
+- **Breaking:** a frame or a flush that reported an error schedules or announces at most one more, only for what was marked during it, and one that reports an error again schedules and announces none. A step or a build that failed is no mark, and buys no frame. **Migration:** a driver does not count on a further frame after a report. A program that wants one marks what it wants rebuilt after the frame or the flush has ended.
+- **Breaking:** a `GlobalKey` that two places hold is reported, not thrown. One that a parent meets while it builds its children is an error of that build, and is held like any other. One found when the tree is finalized is reported once, and nothing is put in place. **Migration:** give each place its own key. Code or a test that caught this error receives it in an override of `reportError`.
+- **Breaking:** `ProviderScope` and `AvailabilityRegistry` are removed. **Migration:** delete the `ProviderScope` wrapper. A watcher that found no provider is resolved again when a `GlobalKey` moves it, and nothing else ever reached it.
+- **Breaking:** `Provider.value` and `StateNotifierProvider.value` take `value:` by name. **Migration:** `Provider<T>.value(x)` becomes `Provider<T>.value(value: x)`, and `StateNotifierProvider.value` changes in the same way.
+- **Breaking:** a provider is one inherited element that stays mounted and may hold no value. A `StateNotifierProvider`, which provides a notifier and its state, is two. `Provider<T?>` is legal, the bound `extends Object` is gone from every provider and typedef, and a provider that holds no value shadows an outer provider of the same type. `watch<T>()` and `read<T>()` throw when the nearest provider holds none. **Migration:** where absence is acceptable, write `watch<T?>()`.
+- **Breaking:** a proxy provider stays mounted while it lacks an input, and what is beneath it is no longer remounted when its value comes or goes. A value that goes absent is disposed when that flush ends; with a `create`, `create` runs again when the lost input returns. A proxy notifies its dependents for every value that is not identical to the last. `ProxyProviderUpdate` and `ProxyProvider2Update` to `ProxyProvider6Update` are renamed `ProxyProviderBuilder` and `ProxyProviderBuilder2` to `ProxyProviderBuilder6`. **Migration:** rename the typedefs. A `State` that relied on being remounted when a service arrived takes the service with `watch` in `didChangeDependencies`.
+- **Breaking:** `StateNotifierProvider(create:)` refuses a notifier that already has a listener. **Migration:** return a new notifier from `create`, and provide a notifier that already exists with `StateNotifierProvider.value(value:)`.
+- **Breaking:** `TreeLifecycleParticipant`, `LifecycleProvider`, `LifecycleProviderCreate`, `TreeDependencyScope`, `TreeSnapshotReader` and `TreeWatchingReader` are removed. **Migration:** the object becomes a `StateNotifier` with `LocatorMixin`, provided by `StateNotifierProvider(create:)`. `initState(read)` becomes `initState()` with the mixin's `read`, and `didChangeDependencies(watch)` becomes `update(watch)`. `TreeDependencyScope.isCurrent` becomes a pass counter that the notifier keeps:
+
+  ```dart
+  var _pass = 0;
+
+  @override
+  void update(Locator watch) {
+    final pass = ++_pass;
+    final client = watch<Client>();
+    unawaited(_load(client, pass));
+  }
+
+  Future<void> _load(Client client, int pass) async {
+    final result = await client.fetch();
+    if (pass != _pass || !mounted) return;
+    state = result;
+  }
+  ```
+
+- **Breaking:** an inherited element is found by the type it provides, whether it holds a value or not: a plain `InheritedComponent<X?>(value: null)` is found and shadows an outer one. **Migration:** where a lookup should reach the outer one, leave the inner `InheritedComponent<X?>` out of the tree while it has no value, instead of giving it `null`.
+- Add `TreeErrorDetails`, the report of one error: what was thrown, its stack, what the tree was doing, and the element it came from with those above it.
+- Add `BuildOwner.reportError`, which a subclass overrides to receive each report. It is called when the call that met the error is about to return.
+- Add `ErrorComponent`, which stands in place of a failed part where no renderer says what to show. It shows nothing and holds the report as its `details`.
+- Add `RenderOwner.buildErrorComponent`, the protected method in which a renderer says what stands in place of a failed part. Experimental.
+- Add the error node of a `Document`: a part whose build throws is shown as a node named `error-<n>` with the fields `message` and `context`, so give no datum of your own such a name. Experimental.
+- Add `InheritedProvider`, `InheritedProviderState` and `InheritedProviderElement`, the public base for a provider of your own. Its state sets, clears and disposes the value in protected hooks. Experimental.
+- Add `ProxyProvider0`, a provider with an `update` and no declared input, for a value that depends on what `update` watches and that may come and go.
+- Add `context.select`, which rebuilds an element only when the selected part of a value changes.
+- Add `Provider.of(context, listen: ...)`, the lookup that `watch` and `read` call.
+- Add `Consumer`, which hands a value to a builder together with a child that is not built again.
+- Add `MultiProvider`, a `Nest` of providers under the name that `provider` uses.
+- Export `LocatorMixin`, `Locator` and `DependencyNotFoundException` from `state_notifier`. `StateNotifierProvider(create:)` gives a notifier that mixes in `LocatorMixin` its `read`, and calls its `initState` and `update`.
+- Add a dependency on `package:collection`.
+
 ## 0.7.0-dev.1
 
 - **Breaking:** a dropped element is unmounted when the flush ends, not at the moment its parent drops it. Until then it is inactive: out of the tree, and still mounted. So `State.dispose`, the cleanups of `useEffect` and `TreeLifecycleParticipant.dispose` run later than they did, and a replacement's `initState` runs before the `dispose` of what it replaces. **Migration:** release something the replacement needs at once, such as a port or a lock, in the new `State.deactivate`, and take it again in `State.activate`. After a direct `Element.update` outside a flush, call `BuildOwner.finalizeTree()` where the disposals must have run, or `flush()` when an element may still be dirty: `finalizeTree` then does nothing.

@@ -80,12 +80,17 @@ looks nothing up: a lookup from `dispose` throws a `StateError`.
 An element that composes one child and shows nothing itself, such as that of a
 stateless, stateful, hook or inherited component or of a provider, **holds** an
 error: one of its own build, and one that rises to it from beneath. It drops
-its whole child, puts an `ErrorComponent` in the place of that child, and
-reports the error to `BuildOwner.reportError`. The rest of the tree is built,
-and `flush()` returns.
+its whole child, puts a stand-in in the place of that child, and reports the
+error to `BuildOwner.reportError`. The rest of the tree is built, and
+`flush()` returns.
 
-- `ErrorComponent` is the counterpart of Flutter's `ErrorWidget`. It has no
-  child and shows nothing, under every renderer. Its `details` are the report.
+- The renderer above says what the stand-in is, through the protected method
+  `RenderOwner.buildErrorComponent`. Beneath a `Document` it is a node named
+  `error-<n>` with the fields `message` and `context`, and beneath the `Stage`
+  of `genesis_typesetting` it is a line of text. With no renderer above it is
+  an `ErrorComponent`, the counterpart of Flutter's `ErrorWidget`, which shows
+  nothing and holds the report as its `details`.
+- A stand-in that fails itself gets an `ErrorComponent`.
 - An error of a hook, such as `State.initState` or
   `State.didChangeDependencies`, is not held by the element it belongs to. It
   rises to the nearest element above that holds. When a flush rebuilds an
@@ -95,7 +100,7 @@ and `flush()` returns.
   An error of a child's hook passes it, so the siblings of that child go too.
   An error of a child's own build stays at the child, and the siblings keep
   their state.
-- Nothing is retried. The stand-in is replaced at the next ordinary rebuild of
+- Nothing is retried. The stand-in is dropped at the next ordinary rebuild of
   the element above it, and what was beneath it is mounted fresh.
 - When a subtree that is dropped had taken a child from another parent by its
   `GlobalKey`, that parent has the child back, with its state, when the flush
@@ -104,8 +109,72 @@ and `flush()` returns.
   `mountRoot` and `attachRoot` throw, and nothing stays mounted. An
   `initState` of the root itself is such an error.
 
-The default `reportError` hands the error to the current zone. Override it to
-show or send the report.
+**Which part an error costs.** Here `Engine` and `Radio` are stateful components
+of yours, and each shows a field:
+
+```dart
+/// Shows an engine and a radio side by side.
+final class Station extends StatelessComponent {
+  const Station();
+
+  @override
+  Component build(BuildContext context) =>
+      const Node('station', children: [Engine(), Radio()]);
+}
+```
+
+| What throws | Who holds the error | What the stand-in replaces |
+|---|---|---|
+| the `build` of `Radio` | the element of `Radio` | what `Radio` built. `Engine` keeps its state |
+| `State.initState` of `Radio` | the element of `Station`, because a `Node` has a list of children and does not hold | the whole `Node`. `Engine` is disposed, though it did not fail |
+
+To hold the hooks of `Radio` to `Radio`, put a stateless component around it in
+the list. That component is then the nearest that holds, and `Engine` stays.
+
+**How a driver receives reports.** It subclasses `BuildOwner`, overrides
+`reportError` and gives its owner to the binding:
+
+```dart
+/// Keeps every error that its tree reports.
+final class RecordingOwner extends BuildOwner {
+  final List<TreeErrorDetails> reports = [];
+
+  @override
+  void reportError(TreeErrorDetails details) => reports.add(details);
+}
+
+/// Shows [root] once, takes it down, and returns every error it reported.
+List<TreeErrorDetails> failuresOf(Component root) {
+  final owner = RecordingOwner();
+  TreeBinding(owner: owner)
+    ..attachRoot(root)
+    ..dispose();
+  return owner.reports;
+}
+```
+
+A `dispose` that throws, a renderer's step that throws and a `GlobalKey` at two
+places arrive there too, each as a report. The reports come in the order the
+errors were caught, when the outermost call, such as `flush()` or
+`binding.pump()`, has done its work and is about to return. Nothing is building
+then, so an override may read the tree and mark elements, and it may not call
+`flush()` or `pump()`. What an override throws leaves that call.
+
+The default `reportError` hands the error to the current zone as uncaught, which
+ends a process whose zones handle no errors. A program that must go on overrides
+it to show or send the report.
+
+**Beside Flutter:**
+
+| Flutter | Here | What differs |
+|---|---|---|
+| `ErrorWidget` | `ErrorComponent` | It shows nothing. The renderer above may put a component of its own there, and there is no static builder. |
+| `FlutterErrorDetails` | `TreeErrorDetails` | It names the element the error came from and those above it as text. |
+| `FlutterError.onError` | `BuildOwner.reportError` | It is a method of each owner and not static, because one isolate may hold several trees. It is called when the running call is about to return, and not where the error is caught. |
+
+Two more things differ. The mount of a root throws when nothing holds the error.
+And every unmount that is owed runs, also after one that threw, with a report for
+each error.
 
 ## Composition layer (experimental)
 
@@ -130,6 +199,228 @@ before 1.0:
 - `SingleChildStatelessComponent` / `SingleChildStatefulComponent` + `Nest` — the
   single-child *chain* vocabulary: each link wraps the next, and `Nest` stacks
   a list of links into a vertical spine down to one leaf (composes vertically).
+
+## Providers
+
+A provider makes a value available to everything beneath it. The value is
+created when the provider is mounted, always: there is no `lazy`. A `create`
+runs even if nothing ever asks for the value. This is the difference most likely
+to surprise a reader who knows Flutter's `provider`, which creates a value when
+it is first read. Providers are part of the composition layer and are
+**experimental** too.
+
+```dart
+MultiProvider(
+  providers: [
+    Provider<Settings>(create: (context) => Settings()),
+    ProxyProvider<Settings, Client>(
+      update: (context, settings, previous) => Client(settings),
+      dispose: (client) => client.close(),
+    ),
+    StateNotifierProvider<Counter, int>(create: (context) => Counter()),
+  ],
+  child: const App(),
+)
+```
+
+- `Provider` provides a value it creates once, or one it is given with
+  `Provider.value(value: ...)`.
+- `ProxyProvider` derives its value from one other value, and `ProxyProvider2` to
+  `ProxyProvider6` from more. `ProxyProvider0` has no declared input: its
+  `update` calls `watch` itself.
+- `StateNotifierProvider` provides a `StateNotifier` and its state. Whoever
+  watches the state is rebuilt when it changes.
+
+A provider disposes what it created. A value that was replaced, or that went
+absent, is disposed when that flush ends, while the subtree is still mounted. The
+last one is disposed after everything beneath the provider is unmounted. A value
+given to a `.value` constructor is never disposed.
+
+A `StateNotifier` given to a plain `Provider` is provided as a value, and
+nothing listens to it: a change of its state rebuilds nobody. Give it to a
+`StateNotifierProvider`.
+
+### A value that may be absent
+
+Whether absence is an error follows the type argument:
+
+| Call | When no provider is above, or the nearest one holds no value |
+|---|---|
+| `context.watch<T>()`, `context.read<T>()` | throws a `StateError` that names the type and the element |
+| `context.watch<T?>()`, `context.read<T?>()` | returns null |
+
+`Provider<T>` and `Provider<T?>` are found by the same lookups. A provider may
+hold no value for a time, and null is no value. It stays mounted then, and so does
+everything beneath it. It hides an outer provider of the same type, and whoever
+watches it is rebuilt when a value arrives. So a service can come and go:
+
+```dart
+ProxyProvider0<SomeService?>(
+  update: (context, previous) =>
+      context.watch<Settings>().enabled ? previous ?? SomeService() : null,
+  dispose: (service) => service?.dispose(),
+  child: const App(),
+)
+```
+
+The inputs of a `ProxyProvider` follow the same rule. While a non-nullable input
+is absent, `update` is not called and the proxy holds no value. A nullable input
+that is absent reaches `update` as null.
+
+### A provider of your own
+
+Extend `InheritedProvider` and `InheritedProviderState` for a provider that
+replaces its value by itself. In this example `Address` and `Connection` are
+classes of yours, and `Timer` comes from `dart:async`:
+
+```dart
+/// Provides a [Connection] to the [Address] above it. Opens a new one when the
+/// address changes, and every hour.
+final class ConnectionProvider extends InheritedProvider<Connection> {
+  const ConnectionProvider({super.child, super.key});
+
+  @override
+  InheritedProviderState<Connection, ConnectionProvider> createState() =>
+      _ConnectionProviderState();
+}
+
+final class _ConnectionProviderState
+    extends InheritedProviderState<Connection, ConnectionProvider> {
+  late final Timer _hourly;
+  late Address _address;
+
+  @override
+  void initState() {
+    _hourly = Timer.periodic(
+      const Duration(hours: 1),
+      (_) => setValue(Connection(_address)),
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    _address = context.watch<Address>();
+    setValue(Connection(_address));
+  }
+
+  @override
+  void disposeValue(Connection value) => value.close();
+
+  @override
+  void dispose() => _hourly.cancel();
+}
+```
+
+- `initState` runs once, and `watch` is refused in it. `didChangeDependencies`
+  runs after it, and again when a watched value has changed.
+- `setValue` takes effect at once inside a hook of the provider. At any other
+  time, as in the timer above, it waits and is delivered shortly after.
+  `clearValue` leaves the provider with no value.
+- `disposeValue` runs for a replaced value when the flush has ended, after the
+  states that the flush dropped, and for the last one after the subtree is
+  unmounted.
+- `updateShouldNotify` compares with `==` unless it is overridden. A state that
+  disposes its values and whose values can be equal overrides it to return true,
+  so that nobody keeps a value that is about to be disposed.
+
+### A notifier that reaches other values
+
+A `StateNotifier` that mixes in `LocatorMixin` reaches what is provided above
+it, when `StateNotifierProvider(create:)` created it. The provider calls
+`initState()` once and then `update(watch)`. It calls `update` again when
+something that `update` watched has changed, and not when only the parent was
+rebuilt. `read` is for a call made now, in the notifier's own methods. Both throw
+a `DependencyNotFoundException` when a value of a non-nullable type is absent.
+A notifier given to `StateNotifierProvider.value` is not driven.
+
+Nothing is looked up from the notifier's `dispose`. A notifier that must call
+something then keeps what it watched in `update`, replaces it at each `update`,
+and calls what it kept.
+
+Work that finishes later may finish after a newer `update` has started. Count the
+passes, and drop the result of an old one. `Forecast` and `Client` are classes of
+yours, and `unawaited` comes from `dart:async`:
+
+```dart
+/// Holds the forecast of the [Client] above it, and null until it is loaded.
+class Weather extends StateNotifier<Forecast?> with LocatorMixin {
+  Weather() : super(null);
+
+  var _pass = 0;
+
+  @override
+  void update(Locator watch) {
+    final pass = ++_pass;
+    final client = watch<Client>();
+    unawaited(_load(client, pass));
+  }
+
+  Future<void> _load(Client client, int pass) async {
+    final result = await client.fetch();
+    if (pass != _pass || !mounted) return;
+    state = result;
+  }
+}
+```
+
+Nobody awaits `_load`, so an error of `fetch` is unhandled. Catch it inside
+`_load` where it can happen.
+
+### `select`, `Consumer`, `Provider.of` and `MultiProvider`
+
+`context.select` binds a build to one part of a value, so that a change of the
+rest does not rebuild it:
+
+```dart
+final name = context.select<User, String>((user) => user.name);
+```
+
+Lists, sets and maps are compared by their contents. Call it from a build only,
+and select data: take an object that a provider disposes with `watch`.
+
+`Consumer` hands a value to a builder. Its context is beneath a provider that the
+same build mounts, and its `child` is not built again when the value changes:
+
+```dart
+Provider<Settings>(
+  create: (context) => Settings(),
+  child: Consumer<Settings>(
+    builder: (context, settings, child) => Title(settings.name, child),
+    child: const Body(),
+  ),
+)
+```
+
+`Provider.of<T>(context)` is `context.watch<T>()`, and
+`Provider.of<T>(context, listen: false)` is `context.read<T>()`.
+
+`MultiProvider` stacks several providers over one child, the first outermost.
+Each sees the values of those before it. It is a `Nest` under the name that
+`provider` uses.
+
+### Beside `provider` and `flutter_state_notifier`
+
+| `genesis_tree` | Counterpart | What differs |
+|---|---|---|
+| `Provider`, `Provider.value` | `Provider`, `Provider.value` | no `lazy`, no `builder`, no `updateShouldNotify` parameter |
+| `Provider.of` | `Provider.of` | no check that a listening call is made in a build |
+| `ProviderCreate` | `Create` | the name |
+| `ProviderDispose` | `Dispose` | the name, and it is given no context |
+| `ProviderBuildContext`: `watch`, `read`, `select` | `WatchContext`, `ReadContext`, `SelectContext` | one extension for three |
+| `StateError` | `ProviderNotFoundException`, `ProviderNullException` | one error with one message for two exception types |
+| `MultiProvider` | `MultiProvider` | no `builder` |
+| `Nest` | `Nested` of `nested` | the name |
+| `SingleChildComponent` | `SingleChildWidget` of `nested` | the name |
+| `Consumer` | `Consumer` | no `Consumer2` to `Consumer6` |
+| `context.select` | `context.select`, `Selector` | no `Selector` component |
+| `ProxyProvider0`, `ProxyProvider` to `ProxyProvider6` | the same names | no `lazy`, no `builder`, no `updateShouldNotify` parameter; in `ProxyProvider` to `ProxyProvider6` a non-nullable input that is absent leaves the proxy without a value and does not throw |
+| `ProxyProviderBuilder` to `ProxyProviderBuilder6` | the same names | none |
+| `InheritedProvider` | `InheritedProvider` | a base class with a state in place of callbacks; no `lazy`, no `builder` |
+| `InheritedProviderState` | none | the hooks stand where `provider` takes `create`, `update`, `startListening` and `dispose` |
+| `InheritedProviderElement` | none that is public | it is not extended |
+| `StateNotifierProvider`, `StateNotifierProvider.value` | the same names in `flutter_state_notifier` | no `lazy`, no `builder`; `create` must return a notifier that nothing listens to |
+| `StateNotifier`, `Locator`, `DependencyNotFoundException` | the same names in `state_notifier` | none, they are exported from there |
+| `LocatorMixin` | `LocatorMixin` of `state_notifier` | `update` does not run on a rebuild of the parent |
 
 ## Element purity invariant
 
@@ -176,9 +467,10 @@ binding.attachRoot(const App());
 
 The first mark after a frame schedules the next one in a microtask;
 `binding.pump()` runs one at once, which is what a test calls. A notifier
-that changes while the tree is building, or a provider that mounts or
-unmounts then, is held until the build step is over, and its watchers build
-in the next frame. One binding serves any number of renderers in the same tree.
+that changes while the tree is building, or a provider whose value is set
+outside its own hooks then, is held until the build step is over, and its
+watchers build in the next frame. One binding serves any number of renderers
+in the same tree.
 
 A render step, a paint step or a held change that throws is reported to
 `BuildOwner.reportError`. The other renderers get their turn, and nothing is
@@ -188,8 +480,8 @@ error is reported too schedules none, so a fault that happens every time never
 loops.
 
 A build that throws is reported in the same way, and the frame renders and
-paints: an `ErrorComponent` stands where the build failed, and the rest of the
-tree shows what it built. What an override of `reportError` throws still
+paints: what the renderer puts in place of the failed part is shown, and the
+rest of the tree shows what it built. What an override of `reportError` throws still
 leaves `pump()`, and such a frame schedules no other.
 
 What a failed step left owed asks for no frame. It is served by the next frame
@@ -204,7 +496,7 @@ The base every renderer builds its own vocabulary on:
 | `RenderObject` | a node of a render tree: parent, children, owner, `markNeedsPaint()` | `RenderObject` |
 | `RenderComponent` | configures one: `createRenderObject`, `updateRenderObject` | `RenderObjectWidget` |
 | `RenderElement` | creates it at mount and attaches it under the nearest render object above | `RenderObjectElement` |
-| `RenderOwner` | holds one render tree and what in it is out of date; a renderer subclasses it and paints in `performPaint` | `PipelineOwner` |
+| `RenderOwner` | holds one render tree and what in it is out of date; a renderer subclasses it, paints in `performPaint` and says in `buildErrorComponent` what stands in place of a part whose build threw | `PipelineOwner` |
 
 A render object's children are the render objects of the nearest render
 elements beneath its own, in element order, however many other components
@@ -244,6 +536,10 @@ they write on, and write the whole document in each frame in which it changed.
 They read the tree and nothing else, so the same tree gives the same bytes.
 That also makes the data renderer a test surface: mount a `Document` with a
 `JsonPainter` on a `StringBuffer` and compare what the buffer holds.
+
+A part of a document whose build throws is shown as a node named `error-<n>`,
+whose fields `message` and `context` say what was thrown and where, so a reader
+can tell it from a part that is empty.
 
 `ChangePainter` writes nothing. It keeps a copy of the document as plain
 values, and `take()` says what changed since it was last called:

@@ -52,8 +52,13 @@ class Datum {
     };
   }
 
-  String describe() {
-    final inner = children.map((child) => child.describe()).join(',');
+  /// What a document shows for this datum. A stand-in for the build that throws
+  /// beneath [bomb] is the last child there.
+  String describe(Datum? bomb) {
+    final inner = [
+      for (final child in children) child.describe(bomb),
+      if (identical(this, bomb)) _standIn,
+    ].join(',');
     return switch (kind) {
       0 => '"$name"{$inner}',
       1 => '"$name"[$inner]',
@@ -61,6 +66,15 @@ class Datum {
     };
   }
 }
+
+/// What is compared in place of an error node, whose number and whose element
+/// the test does not know.
+const _standIn = '<stand-in>';
+
+final _errorNode = RegExp(
+  r'"error-\d+"\{"message"="Bad state: build",'
+  r'"context"="building Bomb#\d+"\}',
+);
 
 const _names = ['', 'a', 'b', 'a/b', '~', '~1', '0', '/'];
 const _values = <Object?>[
@@ -433,9 +447,10 @@ class History {
         canvas.checkFailedPaint();
         // What a paint was not made for is not in the copy either.
         if (canvas.isBehind) continue;
+        final bomb = this.bomb;
         expect(
-          describe(canvas.painter.current),
-          canvas.top?.describe() ?? 'nothing',
+          describe(canvas.painter.current).replaceAll(_errorNode, _standIn),
+          canvas.top?.describe(bomb is Datum ? bomb : null) ?? 'nothing',
           reason: reason,
         );
       }

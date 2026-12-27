@@ -105,6 +105,12 @@ class _SurfaceElement extends RenderElement {
   }
 }
 
+/// The pattern of what [describeRendered] says of the [number]th stand-in of a
+/// document, for a [part] whose build threw `StateError(message)`.
+String _errorNode(int number, String message, String part) =>
+    '"error-$number"{"message"="Bad state: $message",'
+    '"context"="building $part#\\d+"}';
+
 void main() {
   late _CountingBuildOwner owner;
   late TreeBinding binding;
@@ -207,7 +213,14 @@ void main() {
       part.markNeedsRebuild();
       binding.pump();
       expect(owner.takeErrors(), hasLength(1));
-      expect(describeRendered(last.root), '"root"{"fresh"{"round"=$round}}');
+      // The mount made the first stand-in.
+      expect(
+        describeRendered(last.root),
+        matches(
+          '^"root"{"fresh"{"round"=$round},'
+          '${_errorNode(round + 1, 'build', '_Part')}}\$',
+        ),
+      );
       expect(documentOwner.debugRecordedCount, 0);
     }
   });
@@ -336,7 +349,10 @@ void main() {
     binding.pump();
     expect(owner.takeErrors(), hasLength(1));
     expect(surface.remade, 1);
-    expect(shown.last, '"root"{"moved"=1}');
+    expect(
+      shown.last,
+      matches('^"root"{"moved"=1,${_errorNode(1, 'mount', 'Host')}}\$'),
+    );
 
     binding.pump();
     expect(surface.remade, 1);

@@ -516,7 +516,11 @@ void main() {
       final stage = binding.rootElement! as StageElement;
       failing.set(1);
       expect(reportedBy(binding, binding.pump), [isA<StateError>()]);
-      expect(_front(stage), 'b///');
+      expect(
+        _front(stage),
+        matches(r'^building _Live#\d+: Ba/b//$'),
+        reason: 'the stand-in, cut to 20 cells, then the sibling',
+      );
 
       sibling.set(2);
       binding.pump();
@@ -552,7 +556,7 @@ void main() {
       live.set(1);
       await pumpEventQueue();
       expect(owner.errors.single.exception, isA<StateError>());
-      expect(_front(stage), '/');
+      expect(_front(stage), 'building _/');
 
       live.set(2);
       await pumpEventQueue();

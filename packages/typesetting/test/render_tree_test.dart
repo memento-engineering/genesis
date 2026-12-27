@@ -138,6 +138,8 @@ void main() {
         if (child is RenderText) child.content else ...shown(child),
     ];
 
+    final standIn = matches(r'^building _Late#\d+: Bad state: late$');
+
     for (final (name, wrap) in <(String, Component Function(List<Component>))>[
       ('stage', stage),
       ('box', (children) => stage([Box(title: 'b', children: children)])),
@@ -162,7 +164,7 @@ void main() {
         expect(reportedBy(binding, binding.pump), [
           isA<StateError>().having((e) => e.message, 'message', 'late'),
         ]);
-        expect(shown(root.region), ['n1']);
+        expect(shown(root.region), [standIn, 'n1']);
         expect(states.single.context, same(sibling));
 
         // The identical instance would not be built again.
@@ -175,7 +177,8 @@ void main() {
       });
     }
 
-    test('shows the children it made, and an empty box where one failed', () {
+    test('shows the children it made, and a line of text in the box where one '
+        'failed', () {
       final binding = TreeBinding(owner: RecordingBuildOwner())
         ..attachRoot(stage(const [Box(title: 'x'), Text('y')]));
       addTearDown(binding.dispose);
@@ -191,7 +194,7 @@ void main() {
       root.update(next());
       expect(reportedBy(binding, binding.pump), [isA<StateError>()]);
       expect(root.region.regions, [isA<RenderText>(), isA<RenderBox>()]);
-      expect(shown(root.region), ['added']);
+      expect(shown(root.region), ['added', standIn]);
       expect(root.grid.frontToString(), contains('b'));
 
       _Late.fails = false;
