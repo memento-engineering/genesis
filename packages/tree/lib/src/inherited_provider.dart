@@ -3,11 +3,13 @@ library;
 
 import 'dart:async';
 
+import 'package:collection/collection.dart' show DeepCollectionEquality;
 import 'package:meta/meta.dart';
 
 import 'binding.dart';
 import 'build_context.dart';
 import 'build_owner.dart';
+import 'buildable_element.dart' show isBuildCallRunning;
 import 'component.dart';
 import 'element.dart';
 import 'error_details.dart';
@@ -208,6 +210,9 @@ abstract class InheritedProviderState<T, P extends InheritedProvider<T>> {
   /// always rebuild them. When this returns false the new value is held all
   /// the same, and the next lookup returns it.
   ///
+  /// When this returns true, a descendant that selected a part of the value
+  /// is rebuilt only when that part changed.
+  ///
   /// A state whose [disposeValue] disposes the value returns true for every
   /// value. A dependent that is not told keeps [previous], which is about to
   /// be disposed.
@@ -248,6 +253,64 @@ T runInInitStatePhase<T>(
     .lifecyclePhaseGuard
     .runInPhase<T>(TreeLifecyclePhase.initState, callback);
 
+/// Package-internal: one selector of a dependent, and what it returned or
+/// threw. The aspect with which `select` looks a provider up.
+@internal
+final class ProviderSelection<T, R> {
+  /// Creates a selection that has no outcome yet.
+  ProviderSelection(this._selector);
+
+  final R Function(T value) _selector;
+  ({R value})? _result;
+  ({Object error, StackTrace stackTrace})? _failure;
+
+  /// Whether the selector has returned or thrown.
+  bool get hasOutcome => _result != null || _failure != null;
+
+  /// Runs the selector against [value] and keeps what it returns or throws.
+  ///
+  /// Null is no value: when [T] is not nullable the selector does not run,
+  /// and there is no outcome. Never throws.
+  void resolve(Object? value) {
+    if (value == null && null is! T) return;
+    try {
+      _result = (value: _selector(value as T));
+    } catch (error, stackTrace) {
+      _failure = (error: error, stackTrace: stackTrace);
+    }
+  }
+
+  /// Whether the selector returns something else for [value] than the result
+  /// kept, which stays as it is.
+  ///
+  /// True when no result is kept, and when the selector or the comparison
+  /// throws. The build that follows meets the error.
+  bool isChangedBy(Object? value) {
+    final result = _result;
+    if (result == null) return true;
+    try {
+      return !const DeepCollectionEquality().equals(
+        result.value,
+        _selector(value as T),
+      );
+    } catch (_) {
+      return true;
+    }
+  }
+
+  /// What the selector returned. Throws what the selector threw, and a
+  /// [StateError] when [hasOutcome] is false.
+  R get outcome {
+    final failure = _failure;
+    if (failure != null) {
+      Error.throwWithStackTrace(failure.error, failure.stackTrace);
+    }
+    final result = _result;
+    if (result == null) throw StateError('The selector has not run.');
+    return result.value;
+  }
+}
+
 /// The mounted element of an [InheritedProvider].
 ///
 /// EXPERIMENTAL: this API may change before 1.0.
@@ -267,6 +330,12 @@ final class InheritedProviderElement<T> extends InheritedElementBase
   late final InheritedProviderState<T, InheritedProvider<T>> _state;
 
   final Set<Element> _dependents = {};
+
+  // What each dependent selected in its last build. A dependent has a key
+  // exactly when it has never asked for the whole value since it was linked,
+  // so one without a key depends on the whole value.
+  final Map<Element, List<ProviderSelection<Object?, Object?>>> _selections =
+      {};
   Element? _child;
   TreeBinding? _binding;
 
@@ -345,12 +414,30 @@ final class InheritedProviderElement<T> extends InheritedElementBase
     if (previous != null) attempt(() => _oweDisposal(previous));
     if (notify) {
       for (final dependent in List.of(_dependents)) {
-        attempt(dependent.dependencyChanged);
+        attempt(() {
+          if (_isAffected(dependent, previous, next)) {
+            dependent.dependencyChanged();
+          }
+        });
       }
     }
     if (firstError != null) {
       Error.throwWithStackTrace(firstError!, firstStackTrace!);
     }
+  }
+
+  // Whether [dependent] is told that [next] took the place of [previous].
+  bool _isAffected(Element dependent, T? previous, T? next) {
+    final selections = _selections[dependent];
+    if (selections == null) return true;
+    // A build that threw may not have reached all of its lookups.
+    if (lastBuildFailed(dependent)) return true;
+    // A dirty one rebuilds anyway, and one whose last build selected nothing
+    // does not use the value any more.
+    if (dependent.dirty || selections.isEmpty) return false;
+    // A value that arrives and one that goes absent are always told.
+    if (previous == null || next == null) return true;
+    return selections.any((selection) => selection.isChangedBy(next));
   }
 
   // Keeps [next] until the delivery or the next rebuild takes it.
@@ -417,6 +504,10 @@ final class InheritedProviderElement<T> extends InheritedElementBase
 
   @override
   void addDependent(Element element, {Object? aspect}) {
+    if (aspect is ProviderSelection<Object?, Object?>) {
+      _addSelection(element, aspect);
+      return;
+    }
     if (aspect != null) {
       throw ArgumentError.value(
         aspect,
@@ -426,10 +517,38 @@ final class InheritedProviderElement<T> extends InheritedElementBase
       );
     }
     _dependents.add(element);
+    // For good: a later selector does not narrow it.
+    _selections.remove(element);
+  }
+
+  void _addSelection(
+    Element element,
+    ProviderSelection<Object?, Object?> selection,
+  ) {
+    // The selectors kept are those of the last build, so only a build may
+    // add one.
+    if (!isBuildCallRunning(element)) {
+      throw StateError(
+        'select called outside a build, for element ${element.elementId}. A '
+        'selected part belongs to one build of the element. To keep the '
+        'value, call watch in didChangeDependencies; for a call made now, '
+        'use read.',
+      );
+    }
+    if (_dependents.add(element)) _selections[element] = [];
+    // Before the selector runs, which may throw: the element is rebuilt at
+    // the next change then too.
+    _selections[element]?.add(selection);
+    selection.resolve(_held);
   }
 
   @override
+  void dependentRebuilding(Element dependent) =>
+      _selections[dependent]?.clear();
+
+  @override
   void removeDependent(Element element) {
+    _selections.remove(element);
     if (_dependents.remove(element)) element.removeDependency(this);
   }
 
@@ -565,6 +684,7 @@ final class InheritedProviderElement<T> extends InheritedElementBase
       dependent.removeDependency(this);
     }
     _dependents.clear();
+    _selections.clear();
     super.unmount();
   }
 

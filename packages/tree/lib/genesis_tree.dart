@@ -39,7 +39,8 @@ export 'src/element.dart'
 export 'src/error_details.dart';
 export 'src/hook_component.dart';
 export 'src/inherited.dart';
-export 'src/inherited_provider.dart' hide runInInitStatePhase;
+export 'src/inherited_provider.dart'
+    hide ProviderSelection, runInInitStatePhase;
 export 'src/key.dart';
 export 'src/lifecycle_provider.dart';
 export 'src/multi_child.dart';

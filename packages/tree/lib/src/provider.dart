@@ -1,5 +1,7 @@
 import 'package:genesis_tree/genesis_tree.dart';
 
+import 'inherited_provider.dart' show ProviderSelection;
+
 /// Creates the value a [Provider] OWNS, from ambient tree state.
 ///
 /// Runs exactly once per mount, inside `initState`. Lookups through [BuildContext]
@@ -126,11 +128,10 @@ final class Provider<T> extends InheritedProvider<T> {
         : context.getInheritedValueOfExactType<T?>();
     if (value == null && null is! T) {
       final verb = listen ? 'watch' : 'read';
-      throw StateError(
-        '$verb<$T>() found no provider of $T in scope for element '
-        '${context.elementId} (key ${context.key}), or the nearest one holds '
-        'no value. Provide a value above this element '
-        '(Provider<$T>), or write $verb<$T?>() if absence is acceptable.',
+      throw _noValueError<T>(
+        context,
+        call: '$verb<$T>()',
+        nullableCall: '$verb<$T?>()',
       );
     }
     return value as T;
@@ -221,8 +222,22 @@ class MultiProvider extends Nest {
   }) : super(children: providers);
 }
 
-/// Adds the provider lookup verbs to [BuildContext] — two verbs, one lookup
-/// system.
+// The error for [call], a lookup of a [T] that found no value. [nullableCall]
+// is what to write where absence is acceptable.
+StateError _noValueError<T>(
+  BuildContext context, {
+  required String call,
+  required String nullableCall,
+}) => StateError(
+  '$call found no provider of $T in scope for element '
+  '${context.elementId} (key ${context.key}), or the nearest one holds '
+  'no value. Provide a value above this element '
+  '(Provider<$T>), or write $nullableCall if absence is acceptable.',
+);
+
+/// Adds the provider lookup verbs to [BuildContext] — three verbs, one lookup
+/// system: [watch] binds to the whole value, [select] binds to a part of it,
+/// and [read] binds to nothing.
 ///
 /// **Nullability follows the type argument.** Each verb is one lookup and one
 /// cast. Every provider registers under the NULLABLE spelling of its type and
@@ -231,7 +246,9 @@ class MultiProvider extends Nest {
 /// type and the requesting element when no provider of `T` is in scope, or when
 /// the nearest one holds no value — a missing dependency is a composition
 /// defect. `watch<T?>()` / `read<T?>()` return null for absence — nullable when
-/// asked, which is how a caller declares absence a designed posture.
+/// asked, which is how a caller declares absence a designed posture. `select`
+/// follows the same rule: `select<T, R>` throws, and `select<T?, R>` hands its
+/// selector null.
 extension ProviderBuildContext on BuildContext {
   /// The build-time BINDING verb: the nearest [T], binding this element to the
   /// provider that holds it, so a changed value rebuilds this element.
@@ -253,4 +270,50 @@ extension ProviderBuildContext on BuildContext {
   /// the nearest one holds no value, a non-nullable [T] throws [StateError] and
   /// a nullable [T] gives null.
   T read<T>() => Provider.of<T>(this, listen: false);
+
+  /// The build-time verb for a PART of a value: what [selector] returns for
+  /// the nearest [T], binding this element to that part, so that it is not
+  /// rebuilt for a change of the rest.
+  ///
+  /// ```dart
+  /// final name = context.select<User, String>((user) => user.name);
+  /// ```
+  ///
+  /// When one value replaces another, [selector] runs against the new one, and
+  /// this element is rebuilt when the result differs, or when [selector]
+  /// throws. Results are compared with `==`, and lists, sets and maps by their
+  /// contents, so a selector may return a new list each time. A value that
+  /// arrives where none was held, or that goes absent, always rebuilds this
+  /// element.
+  ///
+  /// Call it from a build only, as often as needed. The parts that count are
+  /// those the last build selected. Everywhere else it throws a [StateError]:
+  /// use [watch] in `didChangeDependencies`, or [read] for a call made now.
+  /// (`State.initState` refuses it as it refuses [watch].) An element that also
+  /// watches the whole value is rebuilt for every change of it.
+  ///
+  /// Nullable when asked: when no provider of [T] stands above this element, or
+  /// the nearest one holds no value, a non-nullable [T] throws [StateError] and
+  /// a nullable [T] gives [selector] null.
+  ///
+  /// Select data, and not an object that the provider disposes: this element
+  /// is not told when an equal object takes its place, and would keep one that
+  /// is disposed. Take such an object with [watch].
+  ///
+  /// The value must come from a provider. Over a plain [InheritedComponent] it
+  /// throws an [ArgumentError].
+  R select<T, R>(R Function(T value) selector) {
+    final selection = ProviderSelection<T, R>(selector);
+    dependOnInheritedValueOfExactType<T?>(aspect: selection);
+    // No provider was reached, or it holds no value and T is not nullable.
+    if (!selection.hasOutcome) selection.resolve(null);
+    if (!selection.hasOutcome) {
+      throw _noValueError<T>(
+        this,
+        call: 'select<$T, $R>(...)',
+        nullableCall: 'select<$T?, $R>(...)',
+      );
+    }
+    return selection.outcome;
+  }
 }

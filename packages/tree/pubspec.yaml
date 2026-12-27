@@ -10,6 +10,7 @@ environment:
   sdk: ^3.11.0
 
 dependencies:
+  collection: ^1.19.1
   genesis_foundation: ^0.3.0
   meta: ^1.15.0
   state_notifier: ^1.0.0
