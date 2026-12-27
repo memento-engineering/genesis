@@ -528,16 +528,18 @@ class LifecycleRun {
   // --- Steps -----------------------------------------------------------------
 
   /// Takes the errors reported since the last call. The only one that may be
-  /// reported is an injected dispose fault, caught by a finalize.
-  List<Object> _takeReported() => [
+  /// reported is an injected dispose fault, caught by a finalize, and, when
+  /// the root was [takenDown], an injected deactivate fault.
+  List<Object> _takeReported({bool takenDown = false}) => [
     for (final report in owner.takeErrors())
-      if (report case TreeErrorDetails(
-        exception: final _Injected error,
-        context: 'finalizing the tree',
-      ) when error.fault == _Fault.dispose)
-        error
-      else
-        _fail('an unexpected report: $report'),
+      switch ((report.exception, report.context)) {
+        (_Injected(fault: _Fault.dispose), 'finalizing the tree') =>
+          report.exception,
+        (_Injected(fault: _Fault.deactivate), 'taking the tree down')
+            when takenDown =>
+          report.exception,
+        _ => _fail('an unexpected report: $report'),
+      },
   ];
 
   /// Runs [work] and then flushes until nothing is owed, or [_maxFlushes]
@@ -755,12 +757,9 @@ class LifecycleRun {
       _reachesLeft = random.nextInt(4);
     }
     _record('unmount');
-    try {
-      owner.unmountRoot();
-    } on _Injected catch (error) {
-      if (error.fault != _Fault.deactivate) _fail('a dispose fault was thrown');
-    }
-    _takeReported();
+    owner.unmountRoot();
+    final reported = _takeReported(takenDown: true);
+    if (reported.length > 1) _fail('one fault, more reports: $reported');
     if (root.mounted) _fail('the root is mounted after unmountRoot');
     _checkStateCounts();
     if (_liveStates.isNotEmpty) _fail('a state was never disposed');

@@ -9,10 +9,16 @@ import 'package:test/test.dart';
 import 'src/fixtures.dart';
 import 'src/recording_build_owner.dart';
 
-/// Runs [onDispose] when its state is disposed.
+/// Runs [onDeactivate] when its state is deactivated and [onDispose] when it
+/// is disposed.
 class _Life extends StatefulComponent {
-  const _Life({this.onDispose, this.child = const Leaf('life')});
+  const _Life({
+    this.onDeactivate,
+    this.onDispose,
+    this.child = const Leaf('life'),
+  });
 
+  final void Function()? onDeactivate;
   final void Function()? onDispose;
   final Component child;
 
@@ -23,6 +29,9 @@ class _Life extends StatefulComponent {
 class _LifeState extends State<_Life> {
   @override
   Component build(BuildContext context) => component.child;
+
+  @override
+  void deactivate() => component.onDeactivate?.call();
 
   @override
   void dispose() => component.onDispose?.call();
@@ -257,6 +266,61 @@ void main() {
     expectDown(disposeOwner, disposedElements);
     expect(disposeOwner.onNeedsFlush, isNull);
     expect(() => disposed.attachRoot(const Leaf('late')), throwsStateError);
+  });
+
+  test('two deactivates that throw in a take-down give two reports', () {
+    final owner = RecordingBuildOwner();
+    final disposed = <String>[];
+    final root = owner.mountRoot(
+      Node(
+        'root',
+        children: [
+          _Life(
+            onDeactivate: _throws('outer'),
+            onDispose: () => disposed.add('outer'),
+            child: _Life(
+              onDeactivate: _throws('inner'),
+              onDispose: () => disposed.add('inner'),
+            ),
+          ),
+          _Life(onDispose: () => disposed.add('quiet')),
+        ],
+      ),
+    );
+    final all = _all(root);
+    final [outer, inner, _] = _of<_Life>(root);
+
+    owner.unmountRoot();
+
+    const context = 'taking the tree down';
+    // A subtree is deactivated parent before child.
+    expect(owner.errors, [
+      _report('outer', context, [_name(outer), _name(root)]),
+      _report('inner', context, [_name(inner), _name(outer), _name(root)]),
+    ]);
+    expect(disposed, ['inner', 'outer', 'quiet']);
+    expect(all.where((element) => element.mounted), isEmpty);
+  });
+
+  test('a deactivate that throws in a reconcile is thrown and not '
+      'reported', () {
+    final owner = RecordingBuildOwner();
+    addTearDown(owner.dispose);
+    late HostState host;
+    owner.mountRoot(
+      Host(
+        _Life(
+          onDeactivate: _throws('outer'),
+          child: _Life(onDeactivate: _throws('inner')),
+        ),
+        (state) => host = state,
+      ),
+    );
+
+    host.show(const Leaf('empty'));
+
+    expect(owner.flush, throwsA(_stateError('outer')));
+    expect(owner.errors, isEmpty);
   });
 
   test('on a plain owner a disposal error reaches the zone', () {

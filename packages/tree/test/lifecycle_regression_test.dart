@@ -104,6 +104,8 @@ class _CellHook extends HookComponent {
   }
 }
 
+const _takingDown = 'taking the tree down';
+
 final _throwsBomb = throwsA(
   isA<StateError>().having((e) => e.message, 'message', 'bomb'),
 );
@@ -171,7 +173,7 @@ void main() {
     test('at unmountRoot still takes the whole tree down', () {
       final log = <String>[];
       final values = <String>[];
-      final owner = BuildOwner();
+      final owner = RecordingBuildOwner();
       final root = owner.mountRoot(
         Node(
           'root',
@@ -192,8 +194,18 @@ void main() {
       );
       final all = elementsWhere(root, (_) => true);
 
-      expect(owner.unmountRoot, _throwsBomb);
+      owner.unmountRoot();
 
+      expect(
+        owner.takeErrors().single,
+        isA<TreeErrorDetails>()
+            .having((report) => report.context, 'context', _takingDown)
+            .having(
+              (report) => report.exception,
+              'exception',
+              isA<StateError>().having((e) => e.message, 'message', 'bomb'),
+            ),
+      );
       expect(
         _disposals(log),
         unorderedEquals(['dispose A', 'dispose B', 'dispose B1']),
@@ -203,6 +215,7 @@ void main() {
       // Nothing is left to take down.
       owner.unmountRoot();
       expect(_disposals(log), hasLength(3));
+      expect(owner.errors, isEmpty);
     });
 
     test('in a flush still drops the subtree, which the next flush '

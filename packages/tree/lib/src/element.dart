@@ -927,13 +927,27 @@ void markDirtyUnscheduled(Element element) => element._dirty = true;
 @internal
 int mountOrderOf(Element element) => element._mountOrder;
 
+/// Package-internal: receives an error that [element] threw while a subtree
+/// was taken down. [parent] is the parent it had then: an element that has
+/// unmounted no longer knows it.
+@internal
+typedef TeardownErrorCallback =
+    void Function(
+      Object error,
+      StackTrace stackTrace,
+      Element element,
+      Element? parent,
+    );
+
 /// Package-internal: takes [element] and its subtree out of the tree, parent
 /// before child. Does nothing to an element that is not active.
 ///
 /// The whole subtree leaves the tree even when a `deactivate` throws: the
-/// walk goes on, and the first error is rethrown once it is over.
+/// walk goes on. With [onError], every error is handed to it, one call for
+/// each, and none is thrown. Without it, the first error is rethrown once the
+/// walk is over.
 @internal
-void deactivateRecursively(Element element) {
+void deactivateRecursively(Element element, {TeardownErrorCallback? onError}) {
   Object? firstError;
   StackTrace? firstStackTrace;
   void walk(Element e) {
@@ -941,8 +955,12 @@ void deactivateRecursively(Element element) {
     try {
       e.deactivate();
     } catch (error, stackTrace) {
-      firstError ??= error;
-      firstStackTrace ??= stackTrace;
+      if (onError != null) {
+        onError(error, stackTrace, e, e._parent);
+      } else {
+        firstError ??= error;
+        firstStackTrace ??= stackTrace;
+      }
     }
     // An override that threw before it called super.
     if (e.active) e._leaveTree();
@@ -960,16 +978,7 @@ void deactivateRecursively(Element element) {
 /// is handed to [onError], one call for each, with the element that threw and
 /// the parent it had, and the walk goes on.
 @internal
-void unmountRecursively(
-  Element element,
-  void Function(
-    Object error,
-    StackTrace stackTrace,
-    Element element,
-    Element? parent,
-  )
-  onError,
-) {
+void unmountRecursively(Element element, TeardownErrorCallback onError) {
   if (!element.mounted) return;
   element.visitChildren((child) => unmountRecursively(child, onError));
   // Unmounting clears it.

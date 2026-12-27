@@ -24,6 +24,7 @@ export 'src/element.dart'
     hide
         InheritedBranchBase,
         InheritedElementBase,
+        TeardownErrorCallback,
         buildFailedAtOrAbove,
         deactivateRecursively,
         describeElementChain,

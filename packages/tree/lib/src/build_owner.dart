@@ -1173,12 +1173,12 @@ class BuildOwner {
   /// Takes the current root and its whole tree down, if there is one: every
   /// element is deactivated, then unmounted, children before parents. Nothing
   /// is mounted and nothing is inactive when it returns, even when a
-  /// `deactivate` or a `dispose` throws: the first error is rethrown once the
-  /// whole tree is down.
+  /// `deactivate` or a `dispose` throws: each such error is delivered to
+  /// [reportError] in a report of its own, and none is thrown.
   ///
   /// The errors the tree caught are delivered to [reportError] last, when the
-  /// tree is down, also when there was no root, and before an error is
-  /// rethrown.
+  /// tree is down, also when there was no root. Only an error that an
+  /// override of it throws leaves this call.
   ///
   /// Throws [StateError] when called while an element is building, while a
   /// flush runs, or from a disposal.
@@ -1190,28 +1190,24 @@ class BuildOwner {
   void _takeRootDown() {
     final root = _root;
     _root = null;
-    Object? deactivateError;
-    StackTrace? deactivateStackTrace;
     if (root != null && root.active) {
       _deactivatingRoot = true;
       try {
-        deactivateRecursively(root);
-      } catch (error, stackTrace) {
-        deactivateError = error;
-        deactivateStackTrace = stackTrace;
+        deactivateRecursively(
+          root,
+          onError: (error, stackTrace, element, parent) => _fileCaught(
+            'taking the tree down',
+            error,
+            stackTrace,
+            describeElementChain(element, parent),
+          ),
+        );
       } finally {
         _deactivatingRoot = false;
       }
       _inactiveElements.add(root);
     }
-    try {
-      _finalize();
-    } catch (_) {
-      if (deactivateError == null) rethrow;
-    }
-    if (deactivateError != null) {
-      Error.throwWithStackTrace(deactivateError, deactivateStackTrace!);
-    }
+    _finalize();
   }
 
   /// Unmounts the root, as [unmountRoot] does, and clears the dirty set.
