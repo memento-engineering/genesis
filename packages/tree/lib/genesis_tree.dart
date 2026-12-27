@@ -24,6 +24,7 @@ export 'src/build_owner.dart';
 export 'src/buildable_element.dart' hide isBuildCallRunning;
 export 'src/component.dart';
 export 'src/consumer.dart';
+export 'src/each.dart';
 export 'src/element.dart'
     hide
         InheritedBranchBase,

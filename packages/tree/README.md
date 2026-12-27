@@ -199,6 +199,8 @@ before 1.0:
   container kind that means something. `Fragment` is the kind for children that
   have no container of their own: it shows what they show, and
   `const Fragment()` shows nothing;
+- `Each<T>` — one child for each item of a list, and the same component again for
+  an item that is equal to the last one with its identity;
 - `SingleChildStatelessComponent` / `SingleChildStatefulComponent` + `Nest` — the
   single-child *chain* vocabulary: each link wraps the next, and `Nest` stacks
   a list of links into a vertical spine down to one leaf (composes vertically).
@@ -221,6 +223,48 @@ final class Alarms extends StatelessComponent {
 
 A `Document` shows one datum at its top, so a `Fragment` directly under one may
 show one at most.
+
+### A list of items
+
+A build that makes a new component for each item of a list has every child built
+again, also where the item did not change. `Each` gives the same component again
+for an item that is `==` to the last one with its identity, so that child is not
+built again.
+
+```dart
+/// A step of a plan. Two steps with equal fields are equal.
+typedef Step = ({String id, String status});
+
+/// Shows the steps of a plan, and builds again only those that changed.
+final class StepList extends StatelessComponent {
+  const StepList(this.steps);
+
+  final List<Step> steps;
+
+  @override
+  Component build(BuildContext context) => Sequence(
+    'steps',
+    children: [
+      Each(
+        steps,
+        keyOf: (step) => step.id,
+        builder: (step, key) => Node(
+          'step',
+          key: key,
+          children: [Field('id', step.id), Field('status', step.status)],
+        ),
+      ),
+    ],
+  );
+}
+```
+
+`keyOf` gives the identity of an item. Two items of one list with one identity
+are refused with an `ArgumentError`. `builder` must depend on the item alone, and
+must pass the key on to the child. A child that needs anything else reads it from
+its own context. A new closure drops nothing that is kept, so both functions may
+be written in the build. To change what is built for equal items, give the `Each`
+a new `key`.
 
 ## Providers
 
