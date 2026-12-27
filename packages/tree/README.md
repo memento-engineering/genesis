@@ -42,7 +42,8 @@ identity carries intent and type-safety:
 that returns the element, the context or the state it names, so the tree stays
 one-way: a value is reached by an inherited lookup, and a cross-boundary
 reference is a handle passed down through the parent. One key names one place:
-a key used at two places at once throws a `StateError`, in release builds too.
+a key used at two places at once is an error, reported to
+`BuildOwner.reportError`, in release builds too.
 
 ## Element lifecycle
 
@@ -59,8 +60,9 @@ again, or `BuildOwner` unmounts it. So:
   element's `BuildContext` throws on every member but `mounted`.
 - A reconcile made outside a flush (a direct `Element.update`) drops elements
   too; `BuildOwner.finalizeTree()` unmounts them without waiting for the next
-  flush. While an element is still dirty it does nothing: the flush that
-  builds that element unmounts them.
+  flush. It also gives a parent back a keyed child that a failed move took.
+  While an element is still dirty that is all it does: the flush that builds
+  that element unmounts what was dropped.
 - `flush`, `finalizeTree` and `unmountRoot` throw when called from a build or
   a disposal. An `onNeedsFlush` callback schedules the flush; it does not
   call it.
@@ -72,6 +74,38 @@ through its context takes it with `watch` in `didChangeDependencies`, replaces
 what it stored when that runs again, and calls the stored handle from
 `dispose`. `read` is for a call made now. An element that has left the tree
 looks nothing up: a lookup from `dispose` throws a `StateError`.
+
+## When a build throws
+
+An element that composes one child and shows nothing itself, such as that of a
+stateless, stateful, hook or inherited component or of a provider, **holds** an
+error: one of its own build, and one that rises to it from beneath. It drops
+its whole child, puts an `ErrorComponent` in the place of that child, and
+reports the error to `BuildOwner.reportError`. The rest of the tree is built,
+and `flush()` returns.
+
+- `ErrorComponent` is the counterpart of Flutter's `ErrorWidget`. It has no
+  child and shows nothing, under every renderer. Its `details` are the report.
+- An error of a hook, such as `State.initState` or
+  `State.didChangeDependencies`, is not held by the element it belongs to. It
+  rises to the nearest element above that holds. When a flush rebuilds an
+  element and nothing between holds the error, the flush reports it and puts
+  nothing in place.
+- An element with a list of children, or with a render object, does not hold.
+  An error of a child's hook passes it, so the siblings of that child go too.
+  An error of a child's own build stays at the child, and the siblings keep
+  their state.
+- Nothing is retried. The stand-in is replaced at the next ordinary rebuild of
+  the element above it, and what was beneath it is mounted fresh.
+- When a subtree that is dropped had taken a child from another parent by its
+  `GlobalKey`, that parent has the child back, with its state, when the flush
+  ends.
+- A root with nothing above the error to hold it still fails to mount:
+  `mountRoot` and `attachRoot` throw, and nothing stays mounted. An
+  `initState` of the root itself is such an error.
+
+The default `reportError` hands the error to the current zone. Override it to
+show or send the report.
 
 ## Composition layer (experimental)
 
@@ -153,9 +187,10 @@ one follow-up frame, for what was marked during it. A follow-up in which an
 error is reported too schedules none, so a fault that happens every time never
 loops.
 
-A build that throws still leaves `pump()`, and so does what an override of
-`reportError` throws. Such a frame schedules no other. When the build step
-threw, nothing is rendered or painted in it.
+A build that throws is reported in the same way, and the frame renders and
+paints: an `ErrorComponent` stands where the build failed, and the rest of the
+tree shows what it built. What an override of `reportError` throws still
+leaves `pump()`, and such a frame schedules no other.
 
 What a failed step left owed asks for no frame. It is served by the next frame
 that runs: the next mark asks for one, and so does `binding.scheduleFrame()`.
