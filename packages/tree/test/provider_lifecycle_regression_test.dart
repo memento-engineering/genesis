@@ -97,18 +97,16 @@ void main() {
           return const Leaf('w');
         }),
       );
-      return ProviderScope(
-        child: Node(
-          'root',
-          children: [
-            Node('b', children: [if (!under) proxy]),
-            Provider<String>.value(
-              's',
-              child: Node('a', children: [if (under) proxy]),
-            ),
-            ?extra,
-          ],
-        ),
+      return Node(
+        'root',
+        children: [
+          Node('b', children: [if (!under) proxy]),
+          Provider<String>.value(
+            's',
+            child: Node('a', children: [if (under) proxy]),
+          ),
+          ?extra,
+        ],
       );
     }
 
@@ -150,22 +148,20 @@ void main() {
     var n = 0;
     _V? handle;
     bool? deadAtDispose;
-    Component tree(String s, {required bool show}) => ProviderScope(
-      child: Provider<String>.value(
-        s,
-        child: ProxyProvider<String, _V>(
-          update: (_, _, _) => _V('v${++n}'),
-          dispose: (v) => v.kill(),
-          child: Node(
-            'box',
-            children: [
-              if (show)
-                _Probe(
-                  onDependencies: (context) => handle = context.watch<_V>(),
-                  onDispose: () => deadAtDispose = handle!.dead,
-                ),
-            ],
-          ),
+    Component tree(String s, {required bool show}) => Provider<String>.value(
+      s,
+      child: ProxyProvider<String, _V>(
+        update: (_, _, _) => _V('v${++n}'),
+        dispose: (v) => v.kill(),
+        child: Node(
+          'box',
+          children: [
+            if (show)
+              _Probe(
+                onDependencies: (context) => handle = context.watch<_V>(),
+                onDispose: () => deadAtDispose = handle!.dead,
+              ),
+          ],
         ),
       ),
     );
@@ -257,14 +253,12 @@ void main() {
         },
       ),
     );
-    Component tree({required bool first}) => ProviderScope(
-      child: Node(
-        'root',
-        children: [
-          Node('a', children: [if (first) moved]),
-          Node('b', children: [if (!first) moved]),
-        ],
-      ),
+    Component tree({required bool first}) => Node(
+      'root',
+      children: [
+        Node('a', children: [if (first) moved]),
+        Node('b', children: [if (!first) moved]),
+      ],
     );
     late HostState host;
     final owner = BuildOwner()
@@ -273,7 +267,7 @@ void main() {
     host.show(tree(first: false));
     owner.flush();
     expect(calls, 2);
-    // The arrival announced to the scope is delivered in a microtask.
+    // Nothing arrives later, in a microtask either.
     await Future<void>.delayed(Duration.zero);
     owner.flush();
     expect(calls, 2);
