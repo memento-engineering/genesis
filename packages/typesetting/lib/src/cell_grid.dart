@@ -123,15 +123,15 @@ class CellGrid {
     return changes;
   }
 
-  /// Renders the front buffer to a multi-line string — runes only, styles
-  /// dropped, trailing spaces trimmed per row. The snapshot format used by
-  /// the tests.
+  /// Renders the front buffer to a multi-line string — the text of each
+  /// cell, styles dropped, trailing spaces trimmed per row. The snapshot
+  /// format used by the tests.
   String frontToString() {
     final rows = <String>[];
     for (var y = 0; y < height; y++) {
       final sb = StringBuffer();
       for (var x = 0; x < width; x++) {
-        sb.writeCharCode(frontAt(x, y).rune);
+        sb.write(frontAt(x, y).text);
       }
       rows.add(sb.toString().replaceFirst(RegExp(r' +$'), ''));
     }

@@ -165,6 +165,52 @@ void main() {
       expect('m'.allMatches(payload).length, 3);
     });
   });
+
+  group('a cell holds a whole cluster', () {
+    // An e with an acute accent, as two code points.
+    const accented = Cell(0x65, rest: '\u0301');
+
+    test('cells that differ in rest alone are not equal', () {
+      expect(accented, isNot(const Cell(0x65)));
+
+      // Not const, so the two are not the same object.
+      final other = Cell(0x65, rest: String.fromCharCode(0x301));
+      expect(other, isNot(same(accented)));
+      expect(other, accented);
+      expect(other.hashCode, accented.hashCode);
+
+      expect(accented.text, 'e\u0301');
+      expect(accented.toString(), contains('e\u0301'));
+    });
+
+    test('a change of rest alone is one change', () {
+      final grid = CellGrid(3, 1);
+      grid.set(1, 0, const Cell(0x65));
+      grid.swap();
+
+      grid.set(1, 0, accented);
+      final change = grid.swap().single;
+      expect((change.x, change.y), (1, 0));
+      expect(change.cell, accented);
+      expect(grid.swap(), isEmpty);
+    });
+
+    test('the encoder writes every code point of a cell in order', () {
+      final bytes = const AnsiEncoder().encodeBytes(const [
+        CellChange(0, 0, accented),
+      ]);
+      final at = bytes.indexOf(0x65);
+      expect(at, isNonNegative);
+      expect(bytes.sublist(at, at + 3), [0x65, 0xCC, 0x81]);
+    });
+
+    test('frontToString shows the whole cluster', () {
+      final grid = CellGrid(3, 1);
+      grid.set(1, 0, accented);
+      grid.swap();
+      expect(grid.frontToString(), ' e\u0301');
+    });
+  });
 }
 
 /// Deterministic random draw ops, including no-op rewrites (case 3) that
