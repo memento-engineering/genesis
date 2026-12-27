@@ -1081,9 +1081,8 @@ class BuildOwner {
   /// A drained element is included iff it was still active and dirty when
   /// drained, also when its build threw. An element that was force-rebuilt
   /// earlier by an update cascade (which clears its dirty flag) is drained but
-  /// excluded — it
-  /// was not rebuilt by this call. An element that its parent dropped leaves
-  /// the dirty set and is not built.
+  /// excluded — it was not rebuilt by this call. An element that its parent
+  /// dropped leaves the dirty set and is not built.
   /// Branches dirtied mid-flush are rebuilt in the same pass and included —
   /// but a element already built in this pass may not be re-dirtied; that
   /// throws [StateError] (see [scheduleRebuildFor]).

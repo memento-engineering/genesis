@@ -185,6 +185,16 @@ class _Inline extends HookComponent {
 }
 
 void main() {
+  // The one report of an update that [owner] was given, which the element of
+  // the hook component holds: its child is the stand-in for it.
+  Object heldBy(Element element, RecordingBuildOwner owner) {
+    owner.finalizeTree();
+    final report = owner.takeErrors().single;
+    final standIn = (element as HookElement).child!.component;
+    expect((standIn as ErrorComponent).details, same(report));
+    return report.exception;
+  }
+
   setUp(() {
     renderLog = [];
     effectLog = [];
@@ -442,34 +452,35 @@ void main() {
   });
 
   group('rules of hooks', () {
-    test('calling MORE hooks than last build throws', () {
-      final owner = BuildOwner();
+    test('calling MORE hooks than last build is refused', () {
+      final owner = RecordingBuildOwner();
       addTearDown(owner.dispose);
       final root = owner.mountRoot(const _Drift(false));
-      expect(() => root.update(const _Drift(true)), throwsStateError);
+      root.update(const _Drift(true));
+      expect(heldBy(root, owner), isStateError);
     });
 
-    test('calling FEWER hooks throws (always-on, not debug-only)', () {
-      final owner = BuildOwner();
+    test('calling FEWER hooks is refused (always-on, not debug-only)', () {
+      final owner = RecordingBuildOwner();
       addTearDown(owner.dispose);
       final root = owner.mountRoot(const _Drift(true));
-      expect(() => root.update(const _Drift(false)), throwsStateError);
+      root.update(const _Drift(false));
+      expect(heldBy(root, owner), isStateError);
     });
 
     test('setting a StateCell during build asserts', () {
-      final owner = BuildOwner();
+      final owner = RecordingBuildOwner();
       addTearDown(owner.dispose);
-      expect(
-        () => owner.mountRoot(const _SetDuringBuild()),
-        throwsA(isA<AssertionError>()),
-      );
+      final root = owner.mountRoot(const _SetDuringBuild());
+      expect(heldBy(root, owner), isA<AssertionError>());
     });
 
-    test('changing hook order/type throws', () {
-      final owner = BuildOwner();
+    test('changing hook order/type is refused', () {
+      final owner = RecordingBuildOwner();
       addTearDown(owner.dispose);
       final root = owner.mountRoot(const _Order(false));
-      expect(() => root.update(const _Order(true)), throwsStateError);
+      root.update(const _Order(true));
+      expect(heldBy(root, owner), isStateError);
     });
 
     test('calling a hook outside build asserts', () {
@@ -598,9 +609,9 @@ void main() {
 
     test('a StateCell can be set after a HookComponent build that threw', () {
       late StateCell<int> cell;
-      final owner = BuildOwner();
+      final owner = RecordingBuildOwner();
       addTearDown(owner.dispose);
-      owner.mountRoot(
+      final root = owner.mountRoot(
         _Inline((context) {
           cell = context.useState(0);
           if (cell.value == 1) throw StateError('bomb');
@@ -608,12 +619,177 @@ void main() {
         }),
       );
       cell.value = 1;
+      owner.flush();
       expect(
-        owner.flush,
-        throwsA(isA<StateError>().having((e) => e.message, 'message', 'bomb')),
+        heldBy(root, owner),
+        isA<StateError>().having((e) => e.message, 'message', 'bomb'),
       );
       expect(() => cell.value = 2, returnsNormally);
-      expect(owner.flush, returnsNormally);
+      owner.flush();
+      expect(owner.errors, isEmpty);
+      expect((root as HookElement).child!.component, isA<Leaf>());
+    });
+  });
+
+  group('a first build that threw', () {
+    test('keeps the hooks it reached, and its once-only effect runs exactly '
+        'once', () async {
+      var fails = true;
+      final cells = <StateCell<int>>[];
+      var made = 0;
+      final owner = RecordingBuildOwner();
+      addTearDown(owner.dispose);
+      final root = owner.mountRoot(
+        _Inline((context) {
+          cells.add(context.useState(cells.length));
+          context.useEffect(() {
+            effectLog.add('run');
+            return () => effectLog.add('cleanup');
+          }, const []);
+          if (fails) throw StateError('bomb');
+          context.useMemo(() => ++made, const []);
+          return const Leaf('l');
+        }),
+      );
+      expect(heldBy(root, owner), isStateError);
+      await pumpEventQueue();
+      expect(effectLog, isEmpty);
+
+      fails = false;
+      for (var build = 0; build < 2; build++) {
+        root.markNeedsRebuild();
+        owner.flush();
+        await pumpEventQueue();
+      }
+      expect(owner.errors, isEmpty);
+      // One cell for the three builds, and one memo for the two that got
+      // there: no hook was registered twice.
+      expect(cells, everyElement(same(cells.first)));
+      expect(cells, hasLength(3));
+      expect(made, 1);
+      expect(effectLog, ['run']);
+
+      owner.unmountRoot();
+      expect(effectLog, ['run', 'cleanup']);
+    });
+
+    test('keeps the one subscription it made', () async {
+      var listens = 0;
+      final events = StreamController<int>.broadcast(onListen: () => listens++);
+      addTearDown(events.close);
+      var fails = true;
+      final seen = <int>[];
+      final owner = RecordingBuildOwner();
+      final root = owner.mountRoot(
+        _Inline((context) {
+          final value = context.useStream(events.stream, initial: 0);
+          if (fails) throw StateError('bomb');
+          seen.add(value);
+          return const Leaf('l');
+        }),
+      );
+      expect(heldBy(root, owner), isStateError);
+      fails = false;
+      events.add(7);
+      await pumpEventQueue();
+      owner.flush();
+      expect(seen, [7]);
+      expect(listens, 1);
+      owner.unmountRoot();
+      expect(events.hasListener, isFalse);
+    });
+
+    test('may be followed by another that throws earlier', () async {
+      var reached = 2;
+      final owner = RecordingBuildOwner();
+      addTearDown(owner.dispose);
+      final root = owner.mountRoot(
+        _Inline((context) {
+          for (var i = 0; i < 3; i++) {
+            if (i == reached) throw StateError('bomb');
+            context.useEffect(() {
+              effectLog.add('run $i');
+              return null;
+            }, const []);
+          }
+          return const Leaf('l');
+        }),
+      );
+      expect(heldBy(root, owner), isStateError);
+      for (reached = 1; reached < 4; reached += 2) {
+        root.markNeedsRebuild();
+        owner.flush();
+        await pumpEventQueue();
+      }
+      expect(owner.takeErrors(), hasLength(1));
+      expect(effectLog, ['run 0', 'run 1', 'run 2']);
+    });
+  });
+
+  group('a rebuild that threw', () {
+    test('owes the effect whose keys changed to the next build that '
+        'returns', () async {
+      var key = 0;
+      var fails = false;
+      final owner = RecordingBuildOwner();
+      addTearDown(owner.dispose);
+      final root = owner.mountRoot(
+        _Inline((context) {
+          final at = key;
+          context.useEffect(() {
+            effectLog.add('run $at');
+            return () => effectLog.add('cleanup $at');
+          }, [key]);
+          if (fails) throw StateError('bomb');
+          return const Leaf('l');
+        }),
+      );
+      await pumpEventQueue();
+      expect(effectLog, ['run 0']);
+
+      key = 1;
+      fails = true;
+      root.markNeedsRebuild();
+      owner.flush();
+      await pumpEventQueue();
+      expect(heldBy(root, owner), isStateError);
+      expect(effectLog, ['run 0']);
+
+      // The keys are those the failed build had.
+      fails = false;
+      root.markNeedsRebuild();
+      owner.flush();
+      await pumpEventQueue();
+      expect(effectLog, ['run 0', 'cleanup 0', 'run 1']);
+
+      root.markNeedsRebuild();
+      owner.flush();
+      await pumpEventQueue();
+      expect(effectLog, hasLength(3));
+    });
+
+    test('does not stop an effect that the build before it queued', () async {
+      var fails = false;
+      final owner = RecordingBuildOwner();
+      addTearDown(owner.dispose);
+      final root = owner.mountRoot(
+        _Inline((context) {
+          final failing = fails;
+          context.useEffect(() {
+            effectLog.add('run, failing: $failing');
+            return null;
+          }, [fails]);
+          if (fails) throw StateError('bomb');
+          return const Leaf('l');
+        }),
+      );
+      // Before the microtask of the effect.
+      fails = true;
+      root.markNeedsRebuild();
+      owner.flush();
+      expect(heldBy(root, owner), isStateError);
+      await pumpEventQueue();
+      expect(effectLog, ['run, failing: false']);
     });
   });
 }
