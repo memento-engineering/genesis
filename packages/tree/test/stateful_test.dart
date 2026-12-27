@@ -341,20 +341,23 @@ void main() {
     );
 
     test('dependOnInheritedValueOfExactType in initState asserts', () {
-      final owner = BuildOwner();
+      final owner = RecordingBuildOwner();
+      final root =
+          owner.mountRoot(
+                InheritedComponent<int>(
+                  value: 7,
+                  child: const _InitDependComponent(),
+                ),
+              )
+              as InheritedElement<int>;
+      // The element whose hook threw does not hold it; the one above does.
+      expect(root.childElement!.component, isA<ErrorComponent>());
       expect(
-        () => owner.mountRoot(
-          InheritedComponent<int>(
-            value: 7,
-            child: const _InitDependComponent(),
-          ),
-        ),
-        throwsA(
-          isA<AssertionError>().having(
-            (e) => e.message,
-            'message',
-            contains('called from initState'),
-          ),
+        owner.takeErrors().single.exception,
+        isA<AssertionError>().having(
+          (e) => e.message,
+          'message',
+          contains('called from initState'),
         ),
       );
     });

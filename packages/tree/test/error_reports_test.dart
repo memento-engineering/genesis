@@ -67,6 +67,23 @@ class _OnDisposeState extends State<_OnDispose> {
   void dispose() => component.onDispose();
 }
 
+/// Throws `StateError('bomb')` from `initState`, so no element between it and
+/// the one above holds the error.
+class _InitBomb extends StatefulComponent {
+  const _InitBomb();
+
+  @override
+  State<_InitBomb> createState() => _InitBombState();
+}
+
+class _InitBombState extends State<_InitBomb> {
+  @override
+  void initState() => throw StateError('bomb');
+
+  @override
+  Component build(BuildContext context) => const Leaf('never');
+}
+
 /// A mounted tree whose flushes a driver runs, one microtask after each
 /// announcement. Each flush drops an element, whose disposal files a report
 /// when [reports] says so for the number of that flush, from 1, and marks the
@@ -213,8 +230,8 @@ void main() {
       expect(_exceptions(owner.takeErrors()), ['0', '1']);
     });
 
-    test('that throws delivers its report once and then throws the error of '
-        'the build', () {
+    test('in which a build throws delivers what was filed and the error of '
+        'the build, once each', () {
       final owner = _CallbackOwner();
       addTearDown(owner.dispose);
       late HostState host;
@@ -229,15 +246,16 @@ void main() {
         ),
       );
 
-      expect(owner.flush, throwsA(_stateError('bomb')));
-      expect(_exceptions(owner.takeErrors()), ['filed']);
+      owner.flush();
+      expect(_exceptions(owner.takeErrors()), ['filed', _stateError('bomb')]);
 
       host.show(const Leaf('good'));
       owner.flush();
       expect(owner.errors, isEmpty);
     });
 
-    test('that throws goes before an override that throws', () {
+    test('in which a build throws hands its error to an override that throws, '
+        'whose own error leaves the call', () {
       final owner = _CallbackOwner((_) => throw StateError('override'));
       addTearDown(owner.dispose);
       late HostState host;
@@ -245,8 +263,8 @@ void main() {
       owner.fileError(_report('filed'));
       host.show(const Bomb());
 
-      expect(owner.flush, throwsA(_stateError('bomb')));
-      expect(_exceptions(owner.errors), ['filed']);
+      expect(owner.flush, throwsA(_stateError('override')));
+      expect(_exceptions(owner.errors), ['filed', _stateError('bomb')]);
     });
 
     test('that a build is refused leaves the reports of the running flush in '
@@ -305,8 +323,8 @@ void main() {
       expect(driven.owner.needsFlush, isFalse);
     });
 
-    test('a flush that reports and throws leaves the next mark to be '
-        'announced', () {
+    test('a flush that reports, also the error of a build, leaves the next '
+        'mark to be announced', () {
       var announced = 0;
       final owner = RecordingBuildOwner();
       addTearDown(owner.dispose);
@@ -323,7 +341,8 @@ void main() {
           ],
         ),
       );
-      expect(owner.flush, throwsA(_stateError('bomb')));
+      owner.flush();
+      expect(_exceptions(owner.errors), ['filed', _stateError('bomb')]);
       announced = 0;
       host.show(const Leaf('good'));
       expect(announced, 1);
@@ -510,8 +529,8 @@ void main() {
   });
 
   group('finalizeTree', () {
-    test('that finds a duplicate GlobalKey delivers its report once and then '
-        'throws', () {
+    test('that finds a duplicate GlobalKey reports it once, after what was '
+        'filed before', () {
       const key = GlobalValueKey('held');
       const kept = Node('kept', children: [Leaf('a', key: key)]);
       final owner = RecordingBuildOwner();
@@ -532,8 +551,11 @@ void main() {
       );
       owner.fileError(_report('filed'));
 
-      expect(owner.finalizeTree, throwsA(_stateError('Duplicate GlobalKey')));
-      expect(_exceptions(owner.takeErrors()), ['filed']);
+      owner.finalizeTree();
+      expect(_exceptions(owner.takeErrors()), [
+        'filed',
+        _stateError('Duplicate GlobalKey'),
+      ]);
       owner.finalizeTree();
       expect(owner.errors, isEmpty);
     });
@@ -608,7 +630,7 @@ void main() {
             children: [
               _OnBuild(() => owner.fileError(_report('build'))),
               _OnDispose(() => owner.fileError(_report('unwind'))),
-              const Bomb(),
+              const _InitBomb(),
             ],
           ),
         ),
@@ -656,7 +678,10 @@ void main() {
 
     test('that throws keeps what was filed before it', () {
       final owner = RecordingBuildOwner()..fileError(_report('before'));
-      expect(() => owner.mountRoot(const Bomb()), throwsA(_stateError('bomb')));
+      expect(
+        () => owner.mountRoot(const _InitBomb()),
+        throwsA(_stateError('bomb')),
+      );
       expect(owner.errors, isEmpty);
       owner.flush();
       expect(_exceptions(owner.errors), ['before']);

@@ -8,6 +8,7 @@ import 'package:genesis_tree/genesis_tree.dart';
 import 'package:test/test.dart';
 
 import 'src/fixtures.dart';
+import 'src/recording_build_owner.dart';
 
 // Build counter for the identical-skip proof. Reset per test.
 int _wrapBuilds = 0;
@@ -282,11 +283,14 @@ void main() {
       expect(_labels(root), ['node:counter:0', 'leaf:leaf']);
     });
 
-    test('a single-child component with no child throws on build', () {
-      expect(
-        () => owner.mountRoot(const _Wrap('x')),
-        throwsA(isA<StateError>()),
-      );
+    test('a single-child component with no child is refused in its build, '
+        'which it holds', () {
+      final recording = RecordingBuildOwner();
+      addTearDown(recording.dispose);
+      final root =
+          recording.mountRoot(const _Wrap('x')) as SingleChildStatelessElement;
+      expect(recording.takeErrors().single.exception, isA<StateError>());
+      expect(root.child!.component, isA<ErrorComponent>());
     });
   });
 

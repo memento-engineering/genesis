@@ -4,6 +4,7 @@ import 'package:genesis_tree/genesis_tree.dart';
 import 'package:test/test.dart';
 
 import 'src/fixtures.dart';
+import 'src/recording_build_owner.dart';
 
 final class _Config {
   const _Config(this.name);
@@ -124,7 +125,7 @@ String _place(Element root, Element element) {
 }
 
 void main() {
-  late BuildOwner owner;
+  late RecordingBuildOwner owner;
   late _HostState host;
   late List<String> log;
 
@@ -132,7 +133,7 @@ void main() {
       owner.mountRoot(_Host(describe, (state) => host = state));
 
   setUp(() {
-    owner = BuildOwner();
+    owner = RecordingBuildOwner();
     log = [];
   });
   tearDown(() => owner.dispose());
@@ -348,26 +349,37 @@ void main() {
   });
 
   group('one GlobalKey at two places', () {
-    test('throws at mount, naming the key', () {
-      final key = GlobalKey(debugLabel: 'twice');
+    // Runs [call], which reports one key at two places by [name], and finds
+    // nothing more to say of it in the next flush.
+    void expectReported(String name, void Function() call) {
+      call();
       expect(
+        owner.takeErrors().single.exception,
+        isA<StateError>().having(
+          (e) => e.message,
+          'message',
+          allOf(contains('Duplicate GlobalKey'), contains(name)),
+        ),
+      );
+      owner.flush();
+      expect(owner.errors, isEmpty);
+    }
+
+    test('is reported at mount by name, and the root is mounted', () {
+      final key = GlobalKey(debugLabel: 'twice');
+      expectReported(
+        'twice',
         () => owner.mountRoot(
           _places(
             left: _Tracked(log, key: key),
             right: _Tracked(log, key: key),
           ),
         ),
-        throwsA(
-          isA<StateError>().having(
-            (e) => e.message,
-            'message',
-            allOf(contains('Duplicate GlobalKey'), contains('twice')),
-          ),
-        ),
       );
+      expect(owner.hasRoot, isTrue);
     });
 
-    test('throws from the flush when a second place appears', () {
+    test('is reported by the flush in which a second place appears', () {
       const key = GlobalValueKey('twice');
       mount(() => _places(left: _Tracked(log, key: key)));
 
@@ -377,19 +389,11 @@ void main() {
           right: _Tracked(log, key: key),
         ),
       );
-      expect(
-        owner.flush,
-        throwsA(
-          isA<StateError>().having(
-            (e) => e.message,
-            'message',
-            allOf(contains('Duplicate GlobalKey'), contains("'twice'")),
-          ),
-        ),
-      );
+      expectReported("'twice'", owner.flush);
     });
 
-    test('throws when the old place is not rebuilt and still declares it', () {
+    test('is reported when the old place is not rebuilt and still declares '
+        'it', () {
       const key = GlobalValueKey('held');
       // The same instance on both builds: the identical-skip leaves this
       // subtree, which declares the key, unbuilt.
@@ -409,16 +413,7 @@ void main() {
           ],
         ),
       );
-      expect(
-        owner.flush,
-        throwsA(
-          isA<StateError>().having(
-            (e) => e.message,
-            'message',
-            allOf(contains('Duplicate GlobalKey'), contains("'held'")),
-          ),
-        ),
-      );
+      expectReported("'held'", owner.flush);
     });
 
     test('a component cannot be moved under itself', () {
@@ -434,7 +429,8 @@ void main() {
           ),
         ),
       );
-      expect(owner.flush, throwsStateError);
+      owner.flush();
+      expect(owner.takeErrors().single.exception, isStateError);
     });
   });
 
@@ -510,14 +506,13 @@ void main() {
           ],
         ),
       );
+      owner.flush();
       expect(
-        owner.flush,
-        throwsA(
-          isA<StateError>().having(
-            (e) => e.message,
-            'message',
-            contains('must override forgetChild()'),
-          ),
+        owner.takeErrors().single.exception,
+        isA<StateError>().having(
+          (e) => e.message,
+          'message',
+          contains('must override forgetChild()'),
         ),
       );
     });

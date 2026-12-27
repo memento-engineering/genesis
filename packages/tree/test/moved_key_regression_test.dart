@@ -18,6 +18,7 @@ class _Gate extends StatefulComponent {
 
 class _GateState extends State<_Gate> {
   bool fails = false;
+  void fail() => setState(() => fails = true);
   void repair() => setState(() => fails = false);
   @override
   Component build(BuildContext context) =>
@@ -45,16 +46,31 @@ class _LifeState extends State<_Life> {
   }
 }
 
-Matcher _throwsNaming(Key key) => throwsA(
-  isA<StateError>().having(
-    (e) => e.message,
-    'message',
-    contains('Duplicate GlobalKey $key'),
-  ),
-);
+/// Throws `StateError('bomb')` from `initState`, so no element between it and
+/// the one above holds the error.
+class _InitBomb extends StatefulComponent {
+  const _InitBomb();
+  @override
+  State<_InitBomb> createState() => _InitBombState();
+}
 
-Matcher _throwsMessage(String message) =>
-    throwsA(isA<StateError>().having((e) => e.message, 'message', message));
+class _InitBombState extends State<_InitBomb> {
+  @override
+  void initState() => throw StateError('bomb');
+  @override
+  Component build(BuildContext context) => const Leaf('never');
+}
+
+/// Flushes [owner] and returns the messages of the errors reported in it.
+List<String> _reportedByFlush(RecordingBuildOwner owner) {
+  owner.flush();
+  return [
+    for (final report in owner.takeErrors())
+      (report.exception as StateError).message,
+  ];
+}
+
+Matcher _naming(Key key) => contains('Duplicate GlobalKey $key');
 
 NodeElement _node(Element root, String name) =>
     elementsWhere(root, (e) => e is NodeElement && e._name == name).single
@@ -71,8 +87,8 @@ void main() {
     Component shown(GlobalKey k) =>
         sameType ? Leaf('x', key: k) : Node('T2', key: k);
 
-    test('a move whose old place sits under a build that failed before the '
-        'move does not throw on the retry ($type)', () {
+    test('a move whose old place sits beside a build that failed before the '
+        'move is no duplicate ($type)', () {
       final k = GlobalKey();
       late HostState f;
       late HostState b;
@@ -84,7 +100,7 @@ void main() {
           Node('A', children: inA),
         ],
       );
-      final owner = BuildOwner();
+      final owner = RecordingBuildOwner();
       final root = owner.mountRoot(
         Node(
           'r',
@@ -98,18 +114,21 @@ void main() {
       b.show(shown(k));
       gate.fails = true;
       f.show(tree(const []));
-      expect(owner.flush, _throwsMessage('gate'));
-      expect(owner.flush, returnsNormally);
+      expect(_reportedByFlush(owner), ['gate']);
+      expect(_reportedByFlush(owner), isEmpty);
 
-      gate.fails = false;
-      f.show(tree(const []));
-      owner.flush();
-      expect(_node(root, 'A').children, isEmpty);
-      expect(elementsWhere(root, (e) => e.key == k), hasLength(1));
+      for (final fails in [true, false]) {
+        expect(_node(root, 'A').children, isEmpty);
+        expect(elementsWhere(root, (e) => e.key == k), hasLength(1));
+        if (!fails) break;
+        gate.fails = false;
+        f.show(tree(const []));
+        expect(_reportedByFlush(owner), isEmpty);
+      }
     });
 
-    test('a key at two places throws once the element whose failed build hid '
-        'it repairs itself ($type)', () {
+    test('a key at two places is reported beside the build that failed '
+        'before the second place was reached ($type)', () {
       final k = GlobalKey();
       late HostState f;
       late HostState b;
@@ -121,7 +140,7 @@ void main() {
           Node('A', children: [Leaf('x', key: k)]),
         ],
       );
-      final owner = BuildOwner();
+      final owner = RecordingBuildOwner();
       owner.mountRoot(
         Node(
           'r',
@@ -135,12 +154,11 @@ void main() {
       b.show(shown(k));
       gate.fails = true;
       f.show(tree());
-      expect(owner.flush, _throwsMessage('gate'));
-      gate.repair();
-      expect(owner.flush, _throwsNaming(k));
+      expect(_reportedByFlush(owner), ['gate', _naming(k)]);
+      expect(_reportedByFlush(owner), isEmpty);
     });
 
-    test('a key at two places is thrown by the flush whose dispose throws '
+    test('a key at two places is reported by the flush whose dispose throws '
         'too ($type)', () {
       final k = GlobalKey();
       late HostState b;
@@ -162,13 +180,8 @@ void main() {
 
       b.show(shown(k));
       c.show(const Leaf('c'));
-      expect(owner.flush, _throwsNaming(k));
-      expect(
-        owner.takeErrors().single.exception,
-        isA<StateError>().having((e) => e.message, 'message', 'dispose'),
-      );
-      expect(owner.flush, returnsNormally);
-      expect(owner.errors, isEmpty);
+      expect(_reportedByFlush(owner), unorderedEquals(['dispose', _naming(k)]));
+      expect(_reportedByFlush(owner), isEmpty);
     });
 
     test('a key that leaves a reported second place for a third in one flush '
@@ -176,7 +189,7 @@ void main() {
       final k = GlobalKey();
       late HostState b;
       late HostState c;
-      final owner = BuildOwner();
+      final owner = RecordingBuildOwner();
       owner.mountRoot(
         Node(
           'r',
@@ -189,18 +202,17 @@ void main() {
       );
 
       b.show(shown(k));
-      expect(owner.flush, _throwsNaming(k));
-      expect(owner.flush, returnsNormally);
+      expect(_reportedByFlush(owner), [_naming(k)]);
+      expect(_reportedByFlush(owner), isEmpty);
       b.show(const Leaf('b'));
       c.show(shown(k));
-      expect(owner.flush, _throwsNaming(k));
+      expect(_reportedByFlush(owner), [_naming(k)]);
     });
   }
 
-  test('a parent gets its child back after the element whose failed build hid '
-      'the loss repaired itself', () {
+  test('a parent beside a build that fails gets its child back in the flush '
+      'in which the second place lets it go', () {
     final k = GlobalKey();
-    late HostState f;
     late HostState b;
     late _GateState gate;
     Component tree() => Node(
@@ -210,35 +222,28 @@ void main() {
         Node('A', children: [Leaf('x', key: k)]),
       ],
     );
-    final owner = BuildOwner();
+    final owner = RecordingBuildOwner();
     final root = owner.mountRoot(
-      Node(
-        'r',
-        children: [
-          Host(const Leaf('b'), (s) => b = s),
-          Host(tree(), (s) => f = s),
-        ],
-      ),
+      Node('r', children: [Host(const Leaf('b'), (s) => b = s), tree()]),
     );
+    final child = _node(root, 'A').children.single;
 
     b.show(Leaf('x', key: k));
-    gate.fails = true;
-    f.show(tree());
-    expect(owner.flush, _throwsMessage('gate'));
+    gate.fail();
+    expect(_reportedByFlush(owner), unorderedEquals(['gate', _naming(k)]));
+    expect(_node(root, 'A').children, isEmpty);
     gate.repair();
     b.show(const Leaf('b'));
-    for (var i = 0; i < 3; i++) {
-      owner.flush();
-    }
-    expect(_node(root, 'A').children, hasLength(1));
+    expect(_reportedByFlush(owner), isEmpty);
+    expect(_node(root, 'A').children, [same(child)]);
   });
 
-  test('every parent that lost its child gets one back when onNeedsFlush '
-      'throws while they are marked', () {
+  test('every parent that lost its child gets it back in the flush that drops '
+      'the second places, and no other flush is asked for', () {
     final k = GlobalKey();
     final k2 = GlobalKey();
     late HostState b;
-    final owner = BuildOwner();
+    final owner = RecordingBuildOwner();
     final root = owner.mountRoot(
       Node(
         'r',
@@ -259,33 +264,23 @@ void main() {
         ],
       ),
     );
-    // Both keys are at two places now; let every report out.
-    for (var i = 0; i < 3; i++) {
-      try {
-        owner.flush();
-      } on StateError catch (_) {}
-    }
+    expect(_reportedByFlush(owner), [allOf(_naming(k), contains('$k2'))]);
     b.show(const Leaf('b'));
-    var armed = true;
-    owner.onNeedsFlush = () {
-      if (!armed) return;
-      armed = false;
-      throw StateError('driver');
-    };
-    expect(owner.flush, _throwsMessage('driver'));
-    owner.flush();
-    owner.flush();
+    var announced = 0;
+    owner.onNeedsFlush = () => announced++;
+    expect(_reportedByFlush(owner), isEmpty);
+    expect(announced, 0);
     expect(_node(root, 'A').children, hasLength(1));
     expect(_node(root, 'A2').children, hasLength(1));
   });
 
-  test('a key at two places is reported by a later flush when onNeedsFlush '
-      'threw in the flush that found it', () {
+  test('a flush that gives one parent its child back reports the key that it '
+      'finds at two places', () {
     final k = GlobalKey();
     final k2 = GlobalKey();
     late HostState b;
-    final owner = BuildOwner();
-    owner.mountRoot(
+    final owner = RecordingBuildOwner();
+    final root = owner.mountRoot(
       Node(
         'r',
         children: [
@@ -297,16 +292,11 @@ void main() {
     );
 
     b.show(Leaf('x', key: k));
-    expect(owner.flush, _throwsNaming(k));
+    expect(_reportedByFlush(owner), [_naming(k)]);
     b.show(Leaf('y', key: k2));
-    var armed = true;
-    owner.onNeedsFlush = () {
-      if (!armed) return;
-      armed = false;
-      throw StateError('driver');
-    };
-    expect(owner.flush, _throwsMessage('driver'));
-    expect(owner.flush, _throwsNaming(k2));
+    expect(_reportedByFlush(owner), [_naming(k2)]);
+    expect(_node(root, 'A').children, hasLength(1));
+    expect(_reportedByFlush(owner), isEmpty);
   });
 
   for (final failed in [true, false]) {
@@ -319,7 +309,7 @@ void main() {
         late HostState a;
         late HostState b;
         late HostState c;
-        final owner = BuildOwner();
+        final owner = RecordingBuildOwner();
         owner.mountRoot(
           Node(
             'r',
@@ -336,16 +326,16 @@ void main() {
             'B',
             children: [
               Node('T2', key: k),
-              if (failed) const Bomb(),
+              if (failed) const _InitBomb(),
             ],
           ),
         );
-        expect(owner.flush, failed ? _throwsMessage('bomb') : _throwsNaming(k));
+        expect(_reportedByFlush(owner), [failed ? 'bomb' : _naming(k)]);
 
         b.show(const Leaf('b'));
         c.show(_Life(log: log, key: k));
         a.show(const Leaf('a'));
-        owner.flush();
+        expect(_reportedByFlush(owner), isEmpty);
         expect(log, ['init']);
       },
     );

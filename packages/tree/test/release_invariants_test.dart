@@ -100,30 +100,31 @@ class _RetainedContextState extends State<_RetainedContextComponent> {
 }
 
 void main() {
-  test('setState during build throws StateError from flush and the drain '
-      'terminates', () {
-    final owner = BuildOwner();
+  test('setState during build is a StateError that the element holds, and the '
+      'drain terminates', () {
+    final owner = RecordingBuildOwner();
     addTearDown(owner.dispose);
     final root = owner.mountRoot(const _SetStateDuringBuild());
 
+    expect(owner.flush(), [same(root)]);
     expect(
-      owner.flush,
-      throwsA(
-        isA<StateError>().having(
-          (e) => e.message,
-          'message',
-          allOf(
-            contains('element ${root.elementId}'),
-            contains('setState during build'),
-          ),
+      owner.takeErrors().single.exception,
+      isA<StateError>().having(
+        (e) => e.message,
+        'message',
+        allOf(
+          contains('element ${root.elementId}'),
+          contains('setState during build'),
         ),
       ),
     );
+    expect((root as BuildableElement).child!.component, isA<ErrorComponent>());
     expect(owner.flush(), isEmpty);
+    expect(owner.errors, isEmpty);
   });
 
   test('sibling dirty during build is rejected only under assertions', () {
-    final owner = BuildOwner();
+    final owner = RecordingBuildOwner();
     addTearDown(owner.dispose);
     final root =
         owner.mountRoot(
@@ -139,23 +140,23 @@ void main() {
     source.markNeedsRebuild();
 
     if (_assertionsEnabled) {
+      owner.flush();
       expect(
-        owner.flush,
-        throwsA(
-          isA<AssertionError>().having(
-            (error) => error.message,
-            'message',
-            allOf(
-              contains('element ${target.elementId}'),
-              contains('element ${source.elementId}'),
-              contains('descendant'),
-            ),
+        owner.takeErrors().single.exception,
+        isA<AssertionError>().having(
+          (error) => error.message,
+          'message',
+          allOf(
+            contains('element ${target.elementId}'),
+            contains('element ${source.elementId}'),
+            contains('descendant'),
           ),
         ),
       );
       expect(target.buildCount, 0);
     } else {
       expect(owner.flush(), orderedEquals([source, target]));
+      expect(owner.errors, isEmpty);
       expect(target.buildCount, 1);
     }
   });
@@ -254,7 +255,22 @@ void main() {
     },
   );
 
-  test('one GlobalKey at two places throws StateError naming the key', () {
+  // The one report that [owner] was given is of the key called [name].
+  void expectDuplicate(RecordingBuildOwner owner, String name) {
+    expect(
+      owner.takeErrors().single.exception,
+      isA<StateError>().having(
+        (error) => error.message,
+        'message',
+        allOf(contains('Duplicate GlobalKey'), contains("'$name'")),
+      ),
+    );
+    owner.flush();
+    expect(owner.errors, isEmpty);
+  }
+
+  test('one GlobalKey at two places throws StateError naming the key when no '
+      'element above holds it', () {
     const key = GlobalValueKey('twice');
     final owner = BuildOwner();
     expect(
@@ -277,11 +293,11 @@ void main() {
     );
   });
 
-  test('a GlobalKey taken from a place that still declares it throws '
-      'StateError when the tree is finalized', () {
+  test('a GlobalKey taken from a place that still declares it is reported '
+      'when the tree is finalized', () {
     const key = GlobalValueKey('held');
     const kept = Node('kept', children: [Leaf('a', key: key)]);
-    final owner = BuildOwner();
+    final owner = RecordingBuildOwner();
     final root =
         owner.mountRoot(const Node('root', children: [kept, Node('other')]))
             as NodeElement;
@@ -297,20 +313,11 @@ void main() {
         ],
       ),
     );
-    expect(
-      owner.finalizeTree,
-      throwsA(
-        isA<StateError>().having(
-          (error) => error.message,
-          'message',
-          allOf(contains('Duplicate GlobalKey'), contains("'held'")),
-        ),
-      ),
-    );
+    owner.finalizeTree();
+    expectDuplicate(owner, 'held');
   });
 
-  test('one GlobalKey placed by a second parent in a flush throws '
-      'StateError', () {
+  test('one GlobalKey placed by a second parent in a flush is reported', () {
     const key = GlobalValueKey('second');
     late HostState host;
     Component tree(List<Component> right) => Node(
@@ -320,20 +327,12 @@ void main() {
         Node('right', children: right),
       ],
     );
-    final owner = BuildOwner()
+    final owner = RecordingBuildOwner()
       ..mountRoot(Host(tree(const []), (state) => host = state));
 
     host.show(tree(const [Leaf('a', key: key)]));
-    expect(
-      owner.flush,
-      throwsA(
-        isA<StateError>().having(
-          (error) => error.message,
-          'message',
-          allOf(contains('Duplicate GlobalKey'), contains("'second'")),
-        ),
-      ),
-    );
+    owner.flush();
+    expectDuplicate(owner, 'second');
   });
 
   // A provider above, so that a lookup that was allowed would find a value.
