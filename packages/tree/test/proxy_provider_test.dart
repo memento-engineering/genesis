@@ -2,6 +2,7 @@ import 'package:genesis_tree/genesis_tree.dart';
 import 'package:test/test.dart';
 
 import 'src/fixtures.dart';
+import 'src/recording_build_owner.dart';
 
 final class _Source1 {
   const _Source1(this.value);
@@ -309,9 +310,13 @@ final class _ServiceKeeperState extends State<_ServiceKeeper> {
       component.log.add('dispose state, $_kept live: ${_kept?.live}');
 }
 
-BuildOwner _owner() {
-  final owner = BuildOwner();
-  addTearDown(owner.dispose);
+/// An owner that keeps its reports. A test fails for one it did not take.
+RecordingBuildOwner _owner() {
+  final owner = RecordingBuildOwner();
+  addTearDown(() {
+    owner.dispose();
+    expect(owner.errors, isEmpty, reason: 'reports that no test took');
+  });
   return owner;
 }
 
@@ -322,6 +327,26 @@ Component _under(_Config? config, Component child) =>
 /// The only proxy beneath [root] that provides a [_Service].
 Element _proxyElement(Element root) =>
     elementsWhere(root, (e) => e is InheritedProviderElement<_Service>).single;
+
+/// Flushes [owner], and expects one report that matches [error] and one
+/// stand-in, as the child of the proxy that provides an [R] beneath [root].
+/// Returns that proxy.
+Element _flushHolding<R>(
+  RecordingBuildOwner owner,
+  Element root,
+  Matcher error,
+) {
+  owner.flush();
+  expect(owner.takeErrors().single.exception, error);
+  final proxy = elementsWhere(
+    root,
+    (e) => e is InheritedProviderElement<R>,
+  ).single;
+  Element? child;
+  proxy.visitChildren((element) => child = element);
+  expect(child!.component, isA<ErrorComponent>());
+  return proxy;
+}
 
 _Derived _update1(BuildContext _, _Source1 v1, _Derived? _) =>
     _Derived([v1.value]);
@@ -1227,7 +1252,7 @@ void main() {
 
       fails = true;
       host.show(_under(const _Config('b'), proxy));
-      expect(owner.flush, throwsA(isA<_Boom>()));
+      expect(_flushHolding<_Service>(owner, root, isA<_Boom>()), same(element));
       expect(previous, [null, _Service('a')]);
 
       fails = false;
@@ -1299,7 +1324,8 @@ void main() {
     late List<_Service?> previous;
     late List<_Service?> seen;
     late HostState host;
-    late BuildOwner owner;
+    late RecordingBuildOwner owner;
+    late Element root;
 
     setUp(() {
       created = [];
@@ -1332,8 +1358,9 @@ void main() {
       }),
     );
 
-    void mount(_Config? config, Component child) =>
-        owner.mountRoot(Host(_under(config, child), (state) => host = state));
+    void mount(_Config? config, Component child) => root = owner.mountRoot(
+      Host(_under(config, child), (state) => host = state),
+    );
 
     void show(_Config? config, Component child) {
       host.show(_under(config, child));
@@ -1420,7 +1447,8 @@ void main() {
 
     // Shows [config] in a flush in which the driver throws once: at the first
     // announcement made while [when] holds.
-    void showWithFailingDriver(
+    // The proxy holds that error. Returns its element.
+    Element showWithFailingDriver(
       _Config? config,
       Component child, {
       required bool Function() when,
@@ -1432,7 +1460,7 @@ void main() {
         throw const _Boom();
       };
       host.show(_under(config, child));
-      expect(owner.flush, throwsA(isA<_Boom>()));
+      return _flushHolding<_Service?>(owner, root, isA<_Boom>());
     }
 
     test('is made again also when telling of the loss threw', () {
@@ -1469,13 +1497,14 @@ void main() {
       final link = proxy((config, _) => _Service(config.name));
       mount(null, link);
 
-      showWithFailingDriver(
+      final element = showWithFailingDriver(
         const _Config('a'),
         link,
         when: () => previous.isNotEmpty,
       );
       expect(created.single.disposals, 1);
 
+      element.markNeedsRebuild();
       owner.flush();
       expect(seen.last, _Service('a'));
       expect(created.single.disposals, 1);
@@ -1486,9 +1515,12 @@ void main() {
         (_, last) => last,
         create: (context) => _Service(context.watch<_Config?>()!.name),
       );
+      mount(const _Config('a'), link);
+      // A hook of the proxy threw, so the provider above it holds the error.
+      expect(owner.takeErrors().single.exception, isA<AssertionError>());
       expect(
-        () => mount(const _Config('a'), link),
-        throwsA(isA<AssertionError>()),
+        elementsWhere(root, (e) => e is InheritedProviderElement<_Service?>),
+        isEmpty,
       );
       expect(previous, isEmpty);
     });
@@ -1508,7 +1540,7 @@ void main() {
 
       watches = true;
       host.show(_under(const _Config('b'), link));
-      expect(owner.flush, throwsA(isA<AssertionError>()));
+      _flushHolding<_Service?>(owner, root, isA<AssertionError>());
       expect(created, hasLength(1));
       expect(previous, hasLength(1));
 
@@ -1538,7 +1570,7 @@ void main() {
       mount(const _Config('a'), link);
       show(null, link);
       host.show(_under(const _Config('b', enabled: false), link));
-      expect(owner.flush, throwsA(isA<_Boom>()));
+      _flushHolding<_Service?>(owner, root, isA<_Boom>());
       expect(created, hasLength(2));
       expect(previous.last, same(created.last));
       return link;

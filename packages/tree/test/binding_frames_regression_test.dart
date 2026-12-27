@@ -281,7 +281,7 @@ void main() {
     });
 
     test('a renderer whose mount threw is not painted', () {
-      final binding = TreeBinding();
+      final binding = TreeBinding(owner: RecordingBuildOwner());
       addTearDown(binding.dispose);
       late _ProbeState state;
       var show = false;
@@ -292,7 +292,7 @@ void main() {
           onBuild: (_) => show
               ? _Render(
                   renderOwner: PaintingRenderOwner((_) => paints++),
-                  child: _Probe(onBuild: (_) => throw StateError('build')),
+                  child: _Probe(onInit: (_) => throw StateError('init')),
                 )
               : const _Leaf(),
         ),
@@ -300,7 +300,7 @@ void main() {
 
       show = true;
       state.mark();
-      expect(binding.pump, throwsStateError);
+      expect(reportedBy(binding, binding.pump), [isStateError]);
 
       expect(paints, 0);
     });
@@ -346,7 +346,7 @@ void main() {
     });
 
     test('a build that keeps throwing does not keep frames running', () async {
-      final binding = TreeBinding();
+      final binding = TreeBinding(owner: RecordingBuildOwner());
       addTearDown(binding.dispose);
       late _ProbeState state;
       var builds = 0;
@@ -363,7 +363,7 @@ void main() {
       );
       fail = true;
       state.mark();
-      expect(binding.pump, throwsStateError);
+      expect(reportedBy(binding, binding.pump), [isStateError]);
       await pumpEventQueue();
       expect(builds, 2);
 

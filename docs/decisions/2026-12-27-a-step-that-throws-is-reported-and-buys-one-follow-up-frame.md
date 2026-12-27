@@ -25,7 +25,8 @@ register:
     - "typesetting-is-a-renderer-on-the-shared-render-tree"
     - "consumers-of-the-tree-follow-the-element-lifecycle"
   obsoleted-by: null
-  updated-by: []
+  updated-by:
+    - a-build-that-throws-is-held-at-its-element
   bead: "genesis-3jo"
   legacy-id: null
 ---

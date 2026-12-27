@@ -154,14 +154,15 @@ void main() {
     expect(stage.grid.frontToString(), contains('n7'));
   });
 
-  test('a direct update that threw part way through a legitimate key move '
-      'reports only its own error', () async {
+  test('a direct update in which a build throws part way through a legitimate '
+      'key move reports only that error', () async {
     final sink = RecordingSink();
+    final owner = RecordingBuildOwner();
     const g = GlobalValueKey<Object>('g');
     Stage scene(List<Component> children) =>
         Stage(width: 20, height: 8, sink: sink, children: children);
     final errors = await _collect(() async {
-      final binding = TreeBinding();
+      final binding = TreeBinding(owner: owner);
       addTearDown(binding.dispose);
       binding.attachRoot(
         scene(const [
@@ -175,22 +176,24 @@ void main() {
       );
       final stage = binding.rootElement! as StageElement;
       await pumpEventQueue();
-      expect(
-        () => stage.update(
-          scene(const [
-            Box(
-              title: 't',
-              key: ValueKey('b'),
-              children: [Text('cargo', key: g)],
-            ),
-            _Bomb(key: ValueKey('z')),
-            Box(title: 't', key: ValueKey('a'), children: []),
-          ]),
-        ),
-        throwsA(isA<StateError>().having((e) => e.message, 'message', 'bomb')),
+      stage.update(
+        scene(const [
+          Box(
+            title: 't',
+            key: ValueKey('b'),
+            children: [Text('cargo', key: g)],
+          ),
+          _Bomb(key: ValueKey('z')),
+          Box(title: 't', key: ValueKey('a'), children: []),
+        ]),
       );
       await pumpEventQueue();
+      expect(stage.grid.frontToString(), contains('cargo'));
+      expect(stage.region.regions, hasLength(2));
     });
     expect(errors, isEmpty);
+    expect(owner.errors.map((report) => report.exception), [
+      isA<StateError>().having((e) => e.message, 'message', 'bomb'),
+    ]);
   });
 }

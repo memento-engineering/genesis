@@ -4,6 +4,7 @@ import 'package:genesis_tree/genesis_tree.dart';
 import 'package:test/test.dart';
 
 import 'src/fixtures.dart';
+import 'src/recording_build_owner.dart';
 
 const _g = GlobalValueKey<String>('g');
 
@@ -31,6 +32,21 @@ class _ProbeState extends State<_Probe> {
   void dispose() => component.onDispose?.call();
   @override
   Component build(BuildContext context) => const Leaf('probe');
+}
+
+/// Throws `StateError('bomb')` from `initState`, so no element between it and
+/// the one above holds the error.
+class _InitBomb extends StatefulComponent {
+  const _InitBomb();
+  @override
+  State<_InitBomb> createState() => _InitBombState();
+}
+
+class _InitBombState extends State<_InitBomb> {
+  @override
+  void initState() => throw StateError('bomb');
+  @override
+  Component build(BuildContext context) => const Leaf('never');
 }
 
 class _Fn extends StatelessComponent {
@@ -137,7 +153,6 @@ void main() {
     void expectOnlyCurrentAlive(BuildOwner owner) {
       expect(previous, [null, null]);
       expect(made, hasLength(2));
-      expect(firstLive, everyElement(isTrue));
       expect(made.first.dead, isTrue);
       expect(watched, same(made.last));
       expect(made.where((v) => !v.dead), [same(watched)]);
@@ -145,17 +160,20 @@ void main() {
       expect([for (final v in made) v.kills], [1, 1]);
     }
 
-    test('across a flush that threw makes a new value, and the first is '
-        'disposed when a flush has finished', () {
+    test('across a flush in which a build failed makes a new value, and the '
+        'first is disposed when that flush has ended', () {
       late HostState host;
-      final owner = BuildOwner()
+      final owner = RecordingBuildOwner()
         ..mountRoot(Host(tree(under: true), (s) => host = s));
       host.show(tree(under: false, extra: const Bomb()));
-      expect(owner.flush, throwsStateError);
+      owner.flush();
+      expect(owner.takeErrors().single.exception, isStateError);
       expect(watched, isNull);
-      expect(made.single.dead, isFalse);
+      expect(made.single.kills, 1);
+      expect(firstLive, [true, true], reason: 'live until the flush ended');
       host.show(tree(under: true));
       owner.flush();
+      expect(owner.errors, isEmpty);
       expectOnlyCurrentAlive(owner);
     });
 
@@ -168,6 +186,7 @@ void main() {
       root.update(tree(under: true));
       expect(made, hasLength(2));
       expect(made.first.dead, isFalse);
+      expect(firstLive, everyElement(isTrue));
       // The watcher is dirty, so finalizeTree() would wait for this flush.
       owner.flush();
       expectOnlyCurrentAlive(owner);
@@ -193,7 +212,7 @@ void main() {
     // The first update provides [seed], the created value, which is then lost
     // and, by the call returned, made again before its disposal has run.
     // [second] is the second update.
-    (BuildOwner, void Function() find) loseCreated(
+    (RecordingBuildOwner, void Function() find) loseCreated(
       _V seed,
       _V Function() second,
     ) {
@@ -202,7 +221,7 @@ void main() {
         create: () => seed,
         make: () => previous.length == 1 ? seed : second(),
       );
-      final owner = BuildOwner();
+      final owner = RecordingBuildOwner();
       final root = owner.mountRoot(place(under: true));
       expect(watched, same(seed));
       root.update(place(under: false));
@@ -215,6 +234,7 @@ void main() {
       final seed = _V('seed');
       final (owner, find) = loseCreated(seed, makeNew);
       find();
+      expect(owner.errors, isEmpty);
       expect(previous, [same(seed), same(seed)]);
       expect(seed.kills, 0, reason: 'a state may keep it until the flush ends');
       owner.flush();
@@ -228,9 +248,12 @@ void main() {
         'no update takes it before the unmount', () {
       final seed = _V('seed');
       final (owner, find) = loseCreated(seed, () => throw StateError('update'));
-      expect(find, throwsStateError);
+      // The proxy holds the error, and the next call to the owner reports it.
+      find();
+      expect(previous, [same(seed), same(seed)]);
       expect(seed.kills, 0);
       owner.unmountRoot();
+      expect(owner.takeErrors().single.exception, isStateError);
       expect(seed.kills, 1);
     });
   });
@@ -370,14 +393,20 @@ void main() {
     final disposed = <String>[];
     expect(
       () => BuildOwner().mountRoot(
-        Provider<int>.value(
-          value: 1,
-          child: ProxyProvider<int, _V>(
-            create: (_) => _V('seed'),
-            update: (_, value, _) => _V('v$value'),
-            dispose: (v) => disposed.add(v.name),
-            child: const Bomb(),
-          ),
+        Node(
+          'root',
+          children: [
+            Provider<int>.value(
+              value: 1,
+              child: ProxyProvider<int, _V>(
+                create: (_) => _V('seed'),
+                update: (_, value, _) => _V('v$value'),
+                dispose: (v) => disposed.add(v.name),
+                child: const Leaf('l'),
+              ),
+            ),
+            const _InitBomb(),
+          ],
         ),
       ),
       throwsA(isA<StateError>().having((e) => e.message, 'message', 'bomb')),
@@ -419,9 +448,15 @@ void main() {
     final owner = BuildOwner();
     expect(
       () => owner.mountRoot(
-        StateNotifierProvider<_Located, int>(
-          create: (_) => _Located(log),
-          child: Node('n', children: [_Logged('s', log), const Bomb()]),
+        Node(
+          'root',
+          children: [
+            StateNotifierProvider<_Located, int>(
+              create: (_) => _Located(log),
+              child: Node('n', children: [_Logged('s', log)]),
+            ),
+            const _InitBomb(),
+          ],
         ),
       ),
       throwsA(isA<StateError>().having((e) => e.message, 'message', 'bomb')),

@@ -51,7 +51,9 @@ import 'single_child.dart';
 ///
 /// The kind of a provider is fixed while it is mounted: updating a created
 /// provider to a [StateNotifierProvider.value] one, or back, throws a
-/// [StateError]. Change the type or the key to remount instead.
+/// [StateError], which the element above holds: the provider is dropped, a
+/// notifier it created is disposed, and the next rebuild of that element
+/// mounts it fresh. Change the type or the key to remount instead.
 ///
 /// **A notifier that needs other values.** A notifier reaches what is provided
 /// above it by mixing in [LocatorMixin]:

@@ -177,6 +177,27 @@ final class _Building extends StatelessComponent {
   Component build(BuildContext context) => onBuild(context);
 }
 
+/// Throws from `initState` while [fails] says so. No element between it and
+/// the one above holds that error.
+final class _Entering extends StatefulComponent {
+  const _Entering(this.fails);
+
+  final bool Function() fails;
+
+  @override
+  State<_Entering> createState() => _EnteringState();
+}
+
+final class _EnteringState extends State<_Entering> {
+  @override
+  void initState() {
+    if (component.fails()) throw const _Boom('child');
+  }
+
+  @override
+  Component build(BuildContext context) => const Leaf('entered');
+}
+
 /// Shows [child] in place of a component of any other type.
 final class _Frame extends StatelessComponent {
   const _Frame(this.child);
@@ -193,6 +214,20 @@ final class _ReportingOwner extends BuildOwner {
 
   @override
   void reportError(TreeErrorDetails details) => reports.add(details);
+}
+
+/// A new [_ReportingOwner], disposed with the test.
+_ReportingOwner _reportingOwner() {
+  final owner = _ReportingOwner();
+  addTearDown(owner.dispose);
+  return owner;
+}
+
+/// The error of the one report that [owner] was given, which is taken.
+Object _reported(_ReportingOwner owner) {
+  final error = owner.reports.single.exception;
+  owner.reports.clear();
+  return error;
 }
 
 Future<void> _microtasks() => Future<void>.delayed(Duration.zero);
@@ -393,12 +428,37 @@ void main() {
       expect(script.log, ['dispose', 'disposeValue 1']);
     });
 
-    test('a hook that threw runs again on the retry, with the configuration '
-        'the state saw last', () {
+    test('a hook that threw in a direct update runs again in the next, with '
+        'the configuration the state saw last', () {
+      final script = _Script();
+      final owner = _owner();
+      final root = owner.mountRoot(_Recording(script, child: const Leaf('x')));
+      script
+        ..log.clear()
+        ..onUpdate = (_, _) => throw const _Boom('update');
+
+      expect(
+        () => root.update(
+          _Recording(script, config: 'b', child: const Leaf('x')),
+        ),
+        throwsA(isA<_Boom>()),
+      );
+      expect(script.log, ['didUpdateComponent a>b']);
+
+      script
+        ..log.clear()
+        ..onUpdate = null;
+      root.update(_Recording(script, config: 'c', child: const Leaf('x')));
+      owner.flush();
+      expect(script.log, ['didUpdateComponent a>c', 'buildWithChild']);
+    });
+
+    test('a hook that throws beneath a holder costs the provider, which is '
+        'made fresh by the next good build', () {
       final script = _Script();
       late HostState host;
-      final owner = _owner();
-      owner.mountRoot(
+      final owner = _reportingOwner();
+      final root = owner.mountRoot(
         Host(
           _Recording(script, child: const Leaf('x')),
           (state) => host = state,
@@ -409,23 +469,31 @@ void main() {
         ..onUpdate = (_, _) => throw const _Boom('update');
 
       host.show(_Recording(script, config: 'b', child: const Leaf('x')));
-      expect(owner.flush, throwsA(isA<_Boom>()));
-      expect(script.log, ['didUpdateComponent a>b']);
+      owner.flush();
+      expect(_reported(owner), isA<_Boom>());
+      expect(script.log.take(2), ['didUpdateComponent a>b', 'dispose']);
+      expect(
+        (root as BuildableElement).child!.component,
+        isA<ErrorComponent>(),
+      );
 
-      script
-        ..log.clear()
-        ..onUpdate = null;
+      script.log.clear();
       host.show(_Recording(script, config: 'c', child: const Leaf('x')));
       owner.flush();
-      expect(script.log, ['didUpdateComponent a>c', 'buildWithChild']);
+      expect(owner.reports, isEmpty);
+      expect(script.log, [
+        'initState',
+        'didChangeDependencies',
+        'buildWithChild',
+      ]);
     });
 
-    test('a retry with the same configuration, after a build beneath failed, '
-        'is no change of configuration', () {
+    test('a rebuild with the same configuration, after a child failed to '
+        'mount, is no change of configuration', () {
       final script = _Script();
       late HostState host;
-      final owner = _owner();
-      owner.mountRoot(
+      final owner = _reportingOwner();
+      final root = owner.mountRoot(
         Host(
           _Recording(script, child: const Leaf('x')),
           (state) => host = state,
@@ -433,30 +501,33 @@ void main() {
       );
       script.log.clear();
       var fails = true;
-      final next = _Recording(
-        script,
-        config: 'b',
-        child: _Building(
-          (_) => fails ? throw const _Boom('child') : const Leaf('y'),
-        ),
-      );
 
-      host.show(next);
-      expect(owner.flush, throwsA(isA<_Boom>()));
+      host.show(_Recording(script, config: 'b', child: _Entering(() => fails)));
+      owner.flush();
+      expect(_reported(owner), isA<_Boom>());
       expect(script.log, ['didUpdateComponent a>b', 'buildWithChild']);
+      expect(
+        elementsWhere(root, (e) => e.component is ErrorComponent),
+        hasLength(1),
+      );
 
       script.log.clear();
       fails = false;
-      host.show(next);
+      script.state.context.markNeedsRebuild();
       owner.flush();
       expect(script.log, ['buildWithChild']);
+      expect(owner.reports, isEmpty);
+      expect(
+        elementsWhere(root, (e) => e.component is ErrorComponent),
+        isEmpty,
+      );
     });
 
     test('a didChangeDependencies that threw is owed again', () {
       final script = _Script()
         ..onDependencies = (state) => state.context.watch<String>();
       late HostState host;
-      final owner = _owner();
+      final owner = _reportingOwner();
       final recording = _Recording(script, child: const Leaf('x'));
       Component beneath(String value) =>
           Provider<String>.value(value: value, child: recording);
@@ -466,7 +537,10 @@ void main() {
         ..onDependencies = (_) => throw const _Boom('dependencies');
 
       host.show(beneath('2'));
-      expect(owner.flush, throwsA(isA<_Boom>()));
+      owner.flush();
+      expect(owner.reports.single.context, 'while rebuilding dirty elements');
+      expect(_reported(owner), isA<_Boom>());
+      expect(script.log, ['didChangeDependencies']);
       script
         ..log.clear()
         ..onDependencies = null;
@@ -476,15 +550,19 @@ void main() {
     });
 
     test('a provider with no child from either source says so', () {
+      final owner = _reportingOwner();
+      final root = owner.mountRoot(_Recording(_Script()));
       expect(
-        () => _owner().mountRoot(_Recording(_Script())),
-        throwsA(
-          isA<StateError>().having(
-            (error) => error.message,
-            'message',
-            contains('_Recording has no child to wrap'),
-          ),
+        _reported(owner),
+        isA<StateError>().having(
+          (error) => error.message,
+          'message',
+          contains('_Recording has no child to wrap'),
         ),
+      );
+      expect(
+        elementsWhere(root, (e) => e.component is ErrorComponent),
+        hasLength(1),
       );
     });
   });
@@ -826,14 +904,15 @@ void main() {
     test('stays as it was when updateShouldNotify throws', () {
       final script = _Script()..onInit = (state) => state.set(_Foo('1'));
       final seen = <String?>[];
-      final owner = _owner()
+      final owner = _reportingOwner()
         ..mountRoot(_Recording(script, child: _Watcher(seen)));
       script.notify = (_, _) => throw const _Boom('notify');
 
       script.state
         ..set(_Foo('2'))
         ..context.markNeedsRebuild();
-      expect(owner.flush, throwsA(isA<_Boom>()));
+      owner.flush();
+      expect(_reported(owner), isA<_Boom>());
       expect(script.state.value, _Foo('1'));
 
       script.notify = null;
@@ -958,11 +1037,10 @@ void main() {
       ]);
     });
 
-    test('a flush that throws disposes nothing, and the next one that '
-        'finishes does', () {
+    test('a flush in which a build fails disposes the replaced one, once', () {
       final script = _Script()..onInit = (state) => state.set(_Foo('1'));
       late HostState host;
-      final owner = _owner();
+      final owner = _reportingOwner();
       owner.mountRoot(
         Host(
           _Recording(script, child: const Leaf('x')),
@@ -972,8 +1050,9 @@ void main() {
       script.onUpdate = (state, _) => state.set(_Foo('2'));
 
       host.show(_Recording(script, config: 'b', child: const Bomb()));
-      expect(owner.flush, throwsStateError);
-      expect(script.disposals, isEmpty);
+      owner.flush();
+      expect(_reported(owner), isStateError);
+      expect(script.disposals, ['disposeValue 1']);
 
       script.onUpdate = null;
       host.show(_Recording(script, config: 'c', child: const Leaf('x')));
@@ -1005,12 +1084,12 @@ void main() {
       expect(script.state.value, _Foo('3'));
     });
 
-    test('one held at unmount that a flush which threw still owes a disposal '
-        'goes once', () {
+    test('one let go and taken again in a flush in which a build failed goes '
+        'once, at unmount', () {
       final value = _Foo('1');
       final script = _Script()..onInit = (state) => state.set(value);
       late HostState host;
-      final owner = _owner();
+      final owner = _reportingOwner();
       owner.mountRoot(
         Host(
           _Recording(script, child: const Leaf('x')),
@@ -1022,7 +1101,8 @@ void main() {
         ..set(value);
 
       host.show(_Recording(script, config: 'b', child: const Bomb()));
-      expect(owner.flush, throwsStateError);
+      owner.flush();
+      expect(_reported(owner), isStateError);
       expect(script.disposals, isEmpty);
 
       owner.unmountRoot();
@@ -1195,14 +1275,11 @@ void main() {
       final first = <String?>[];
       final second = <String?>[];
       final child = Node('n', children: [_Watcher(first), _Watcher(second)]);
-      late HostState host;
-      final owner = _owner();
-      owner.mountRoot(
-        Host(_Recording(script, child: child), (state) => host = state),
-      );
-      final next = _Foo('2');
-      script.onUpdate = (state, _) => state.set(next);
-      host.show(_Recording(script, config: 'b', child: child));
+      final owner = _reportingOwner()
+        ..mountRoot(_Recording(script, child: child));
+      script.state
+        ..set(_Foo('2'))
+        ..context.markNeedsRebuild();
 
       var throws = true;
       owner.onNeedsFlush = () {
@@ -1210,11 +1287,9 @@ void main() {
         throws = false;
         throw const _Boom('driver');
       };
-      expect(owner.flush, throwsA(isA<_Boom>()));
-      expect(throws, isFalse);
-      expect(script.disposals, isEmpty);
-
       owner.flush();
+      expect(_reported(owner), isA<_Boom>());
+      expect(throws, isFalse);
       expect(first, ['1', '2']);
       expect(second, ['1', '2']);
       expect(script.disposals, ['disposeValue 1']);

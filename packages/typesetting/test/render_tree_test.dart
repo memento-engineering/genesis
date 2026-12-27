@@ -128,7 +128,7 @@ void main() {
     expect(count, 4, reason: 'the stage, the box and the two texts');
   });
 
-  group('a reconcile that throws part way', () {
+  group('a reconcile in which a build throws', () {
     tearDown(() => _Late.fails = false);
 
     Stage stage(List<Component> children) =>
@@ -142,54 +142,60 @@ void main() {
       ('stage', stage),
       ('box', (children) => stage([Box(title: 'b', children: children)])),
     ]) {
-      // The failed child holds no place, so the next reconcile matches the
-      // unkeyed sibling one place off, as beneath any element with a list of
-      // children.
-      test('beneath a $name costs the unkeyed sibling of the failed child '
-          'its state', () {
+      // The failed child keeps its place, with a stand-in beneath it, so the
+      // next reconcile matches the unkeyed sibling where it stands.
+      test('beneath a $name, the unkeyed sibling of a failed child keeps its '
+          'state', () {
         final states = <_CounterState>[];
         final counter = _Counter(states.add);
-        final binding = TreeBinding()
+        final binding = TreeBinding(owner: RecordingBuildOwner())
           ..attachRoot(wrap([const Text('x'), counter]));
         addTearDown(binding.dispose);
         final root = binding.rootElement! as StageElement;
+        final sibling = states.single.context;
         states.single.count();
         binding.pump();
         expect(shown(root.region), ['x', 'n1']);
 
         _Late.fails = true;
-        expect(
-          () => root.update(wrap([const _Late(), counter])),
-          throwsStateError,
-        );
-        binding.pump();
-        expect(shown(root.region), ['n1']);
-
-        _Late.fails = false;
         root.update(wrap([const _Late(), counter]));
+        expect(reportedBy(binding, binding.pump), [
+          isA<StateError>().having((e) => e.message, 'message', 'late'),
+        ]);
+        expect(shown(root.region), ['n1']);
+        expect(states.single.context, same(sibling));
+
+        // The identical instance would not be built again.
+        _Late.fails = false;
+        // ignore: prefer_const_constructors
+        root.update(wrap([_Late(), counter]));
         binding.pump();
-        expect(shown(root.region), ['late', 'n0']);
-        expect(states, hasLength(2));
+        expect(shown(root.region), ['late', 'n1']);
+        expect(states.single.context, same(sibling));
       });
     }
 
-    test('shows none of the children it had made, until one succeeds', () {
-      final binding = TreeBinding()
+    test('shows the children it made, and an empty box where one failed', () {
+      final binding = TreeBinding(owner: RecordingBuildOwner())
         ..attachRoot(stage(const [Box(title: 'x'), Text('y')]));
       addTearDown(binding.dispose);
       final root = binding.rootElement! as StageElement;
-      const next = [
-        Text('added'),
+      Stage next() => stage([
+        const Text('added'),
+        // The identical instance would not be built again.
+        // ignore: prefer_const_constructors
         Box(title: 'b', children: [_Late()]),
-      ];
+      ]);
 
       _Late.fails = true;
-      expect(() => root.update(stage(next)), throwsStateError);
-      binding.pump();
-      expect(root.region.regions, isEmpty);
+      root.update(next());
+      expect(reportedBy(binding, binding.pump), [isA<StateError>()]);
+      expect(root.region.regions, [isA<RenderText>(), isA<RenderBox>()]);
+      expect(shown(root.region), ['added']);
+      expect(root.grid.frontToString(), contains('b'));
 
       _Late.fails = false;
-      root.update(stage(next));
+      root.update(next());
       binding.pump();
       expect(shown(root.region), ['added', 'late']);
     });

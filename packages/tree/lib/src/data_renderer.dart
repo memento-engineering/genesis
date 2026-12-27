@@ -325,9 +325,9 @@ DiagnosticsProperty _valueProperty(Object? value) {
 /// A painter is not told when its document mounts or unmounts. It keeps what
 /// it was last given.
 ///
-/// A build that throws costs every document on the binding its paint in that
-/// frame. A painter then still holds the last document that was painted, and
-/// nothing marks it as old.
+/// A build that throws costs no document its paint. The element that failed
+/// shows an `ErrorComponent`, which has no data, so a document with a failed
+/// part is painted without the data of that part.
 abstract class DataPainter {
   /// Creates a painter.
   const DataPainter();
@@ -354,9 +354,13 @@ abstract class DataPainter {
   /// nothing that [previous] was given.
   ///
   /// It is not called for the same object, which changes nothing, nor for a
-  /// painter of another type, which always paints the whole document. An
-  /// error it throws is an error of the build that made the update, and
-  /// leaves [previous] in place.
+  /// painter of another type, which always paints the whole document.
+  ///
+  /// An error it throws is an error of the build that made the update. An
+  /// element above that holds it drops the document with both painters, and
+  /// the next good build mounts a fresh document that is painted whole. Only a
+  /// direct update with no such element above the document throws the error,
+  /// and that leaves [previous] in place.
   @protected
   bool shouldRepaint(covariant DataPainter previous);
 }
@@ -505,8 +509,7 @@ final class DocumentOwner extends RenderOwner {
   // The objects that said they changed or whose list did, and those that are
   // new in a list. What stands beneath one that joined is found by the paint.
   // A paint empties them, and so does an update that gives the document a
-  // painter that is painted whole. While every build throws and neither
-  // happens, they grow.
+  // painter that is painted whole. A frame in which a build fails paints too.
   Set<RenderData> _changed = Set.identity();
   Set<RenderData> _joined = Set.identity();
 
@@ -686,8 +689,8 @@ final class _DocumentElement extends RenderElement {
   @override
   void performRebuild() {
     super.performRebuild();
-    // Before the children: a build that throws beneath does not cost the
-    // document its new painter.
+    // Before the children: an error that a hook throws beneath does not cost
+    // the document its new painter.
     _owner._updatePainter(_document.painter);
     _reconcile();
   }

@@ -83,8 +83,8 @@ final class DialogueSurface {
   /// It changes when the tree has taken a message, which is before [apply]
   /// unmounts what that message removed. A caller that keeps its own record
   /// of the applied message reads this when [apply] throws: an error thrown
-  /// once the tree has the message, such as that of a [GlobalKey] left at two
-  /// places, leaves the tree on the new message.
+  /// once the tree has the message, such as one that an override of
+  /// [BuildOwner.reportError] throws, leaves the tree on the new message.
   UpdateComponents? get appliedMessage => _appliedMessage;
   UpdateComponents? _appliedMessage;
 
@@ -93,6 +93,12 @@ final class DialogueSurface {
   /// roots it on the owner, and returns the mounted root [Element]. With a
   /// [binding], the first frame has run when this returns; if that frame
   /// throws, the surface is mounted and the error propagates.
+  ///
+  /// A component whose build throws does not fail the mount: an
+  /// [ErrorComponent] stands in place of what it builds, this returns with
+  /// [message] applied, and the caller's owner has the report, through
+  /// [BuildOwner.reportError]. An error that reaches the root with no
+  /// component on the way to hold it is thrown, and nothing stays mounted.
   ///
   /// Throws if already mounted (call [apply] for subsequent messages).
   /// Deserialization faults (dangling child id, duplicate id, cycle, unknown
@@ -150,9 +156,16 @@ final class DialogueSurface {
   /// inserted ids are mounted fresh. When the update leaves an element
   /// dirty, the removed ids are unmounted by the flush that builds it.
   ///
-  /// When the update throws part way, what it had already removed is
-  /// unmounted before the error propagates, and [appliedMessage] keeps the
-  /// earlier message.
+  /// A component whose build throws does not fail the update: an
+  /// [ErrorComponent] stands in place of what it built before, this returns
+  /// with [message] applied, and the caller's owner has the report, through
+  /// [BuildOwner.reportError].
+  ///
+  /// An error that reaches the root with no component on the way to hold it,
+  /// such as that of a `State.initState` directly beneath the data components
+  /// of a message, is thrown. What the update had already removed is unmounted
+  /// before the error propagates, and [appliedMessage] keeps the earlier
+  /// message.
   ///
   /// When the disposal of a removed component throws, this returns with
   /// [appliedMessage] on the new message, and the caller's owner has the report,

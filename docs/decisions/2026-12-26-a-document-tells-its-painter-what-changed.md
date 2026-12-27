@@ -19,6 +19,7 @@ register:
     - "render-tree-and-binding-build-calls-made-without-the-owner"
   obsoleted-by: null
   updated-by:
+    - a-build-that-throws-is-held-at-its-element
     - a-step-that-throws-is-reported-and-buys-one-follow-up-frame
   bead: "genesis-26p"
   legacy-id: null

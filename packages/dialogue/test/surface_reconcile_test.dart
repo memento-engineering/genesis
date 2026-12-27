@@ -126,11 +126,28 @@ class _RecordingBuildOwner extends BuildOwner {
   void reportError(TreeErrorDetails details) => errors.add(details);
 }
 
+/// Throws from its build.
 class _Bomb extends StatelessComponent {
   const _Bomb({super.key});
 
   @override
   Component build(BuildContext context) => throw StateError('bomb');
+}
+
+/// Throws when it mounts, which it does not hold itself.
+class _InitBomb extends StatefulComponent {
+  const _InitBomb({super.key});
+
+  @override
+  State<_InitBomb> createState() => _InitBombState();
+}
+
+class _InitBombState extends State<_InitBomb> {
+  @override
+  void initState() => throw StateError('bomb');
+
+  @override
+  Component build(BuildContext context) => const Field('never', 'never');
 }
 
 /// A root node over [children], each an id and its component.
@@ -300,25 +317,9 @@ void main() {
 
   test('an apply that throws part way has disposed what it removed', () {
     var disposed = 0;
-    final surface = DialogueSurface(
-      registry: ComponentRegistry(
-        catalogName: componentRegistry.catalogName,
-        catalogVersion: componentRegistry.catalogVersion,
-        entries: {
-          ...componentRegistry.entries,
-          'live': RegistryEntry(
-            container: false,
-            knownProps: const {},
-            build: (props, children, key) =>
-                _Disposable(() => disposed++, key: key),
-          ),
-          'bomb': RegistryEntry(
-            container: false,
-            knownProps: const {},
-            build: (props, children, key) => _Bomb(key: key),
-          ),
-        },
-      ),
+    final surface = _surfaceWithBomb(
+      onDispose: () => disposed++,
+      bomb: (key) => _InitBomb(key: key),
     );
     surface.mount(
       _form({
@@ -336,4 +337,68 @@ void main() {
     );
     expect(disposed, 1);
   });
+
+  test('an apply with a component whose build throws returns, is reported and '
+      'shows the rest', () {
+    var disposed = 0;
+    final owner = _RecordingBuildOwner();
+    final surface = _surfaceWithBomb(
+      owner: owner,
+      onDispose: () => disposed++,
+      bomb: (key) => _Bomb(key: key),
+    );
+    final root = surface.mount(
+      _form({
+        'a': {'component': 'live'},
+      }),
+    );
+    final message = _form({
+      'a': {'component': 'field', 'name': 'A', 'value': 'a'},
+      'z': {'component': 'bomb'},
+      'b': {'component': 'field', 'name': 'B', 'value': 'b'},
+    });
+
+    surface.apply(message);
+
+    expect(surface.appliedMessage, same(message));
+    final report = owner.errors.single;
+    expect(
+      report.exception,
+      isA<StateError>().having((e) => e.message, 'message', 'bomb'),
+    );
+    expect(report.context, startsWith('building _Bomb'));
+    expect(disposed, 1);
+    expect(elementById(root, 'a').component, isA<Field>());
+    expect(elementById(root, 'b').component, isA<Field>());
+    final shown = <Component>[];
+    elementById(root, 'z').visitChildren((child) => shown.add(child.component));
+    expect(shown, [isA<ErrorComponent>()]);
+  });
 }
+
+/// A surface whose registry also has `live`, which calls [onDispose] when it
+/// is disposed, and `bomb`, which [bomb] makes.
+DialogueSurface _surfaceWithBomb({
+  required void Function() onDispose,
+  required Component Function(Key? key) bomb,
+  BuildOwner? owner,
+}) => DialogueSurface(
+  owner: owner,
+  registry: ComponentRegistry(
+    catalogName: componentRegistry.catalogName,
+    catalogVersion: componentRegistry.catalogVersion,
+    entries: {
+      ...componentRegistry.entries,
+      'live': RegistryEntry(
+        container: false,
+        knownProps: const {},
+        build: (props, children, key) => _Disposable(onDispose, key: key),
+      ),
+      'bomb': RegistryEntry(
+        container: false,
+        knownProps: const {},
+        build: (props, children, key) => bomb(key),
+      ),
+    },
+  ),
+);

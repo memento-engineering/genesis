@@ -8,6 +8,7 @@ import 'package:genesis_tree/genesis_tree.dart';
 import 'package:test/test.dart';
 
 import 'src/fixtures.dart';
+import 'src/recording_build_owner.dart';
 
 /// A value with two parts, equal only to itself.
 final class _Foo {
@@ -22,9 +23,10 @@ final class _Boom implements Exception {
 
 /// Runs [onBuild] in its build, and counts the builds.
 final class _Selecting extends StatelessComponent {
-  _Selecting(this.onBuild, {super.key});
+  _Selecting(this.onBuild, {this.child = const Leaf('selecting'), super.key});
 
   final void Function(BuildContext context) onBuild;
+  final Component child;
   final _Record record = _Record();
 
   @override
@@ -33,7 +35,7 @@ final class _Selecting extends StatelessComponent {
       ..builds += 1
       ..context = context;
     onBuild(context);
-    return const Leaf('selecting');
+    return child;
   }
 }
 
@@ -121,12 +123,11 @@ final class _SelectingProviderState
 /// One mounted [subtree] beneath a provider whose value a test replaces.
 final class _Tree {
   _Tree(this.subtree, _Foo? value) {
-    addTearDown(owner.dispose);
     root = owner.mountRoot(Host(_provide(value), (state) => _host = state));
   }
 
   final Component subtree;
-  final BuildOwner owner = BuildOwner();
+  final RecordingBuildOwner owner = _owner();
   late final Element root;
   late final HostState _host;
 
@@ -136,6 +137,20 @@ final class _Tree {
   /// Asks for [value] to be provided from the next flush on.
   void provide(_Foo? value) => _host.show(_provide(value));
 
+  /// Flushes, and expects one report that matches [error] and a stand-in as
+  /// the child of the element of [failing].
+  void flushHolding(Component failing, Matcher error) {
+    owner.flush();
+    expect(owner.takeErrors().single.exception, error);
+    final element = elementsWhere(
+      root,
+      (e) => identical(e.component, failing),
+    ).single;
+    Element? child;
+    element.visitChildren((e) => child = e);
+    expect(child!.component, isA<ErrorComponent>());
+  }
+
   /// Provides [value] and flushes.
   void show(_Foo? value) {
     provide(value);
@@ -143,10 +158,21 @@ final class _Tree {
   }
 }
 
-BuildOwner _owner() {
-  final owner = BuildOwner();
-  addTearDown(owner.dispose);
+/// An owner that keeps its reports. A test fails for one it did not take.
+RecordingBuildOwner _owner() {
+  final owner = RecordingBuildOwner();
+  addTearDown(() {
+    owner.dispose();
+    expect(owner.errors, isEmpty, reason: 'reports that no test took');
+  });
   return owner;
+}
+
+/// Mounts [root], and throws the one error that was reported meanwhile, if
+/// there was one: an element beneath the root holds it.
+void _mountReported(Component root) {
+  final owner = _owner();
+  throwReported(owner, () => owner.mountRoot(root));
 }
 
 final Matcher _refused = throwsA(
@@ -388,9 +414,9 @@ void main() {
         'holds none', () {
       Component selecting() =>
           _Selecting((context) => context.select<_Foo, int>((foo) => foo.a));
-      expect(() => _owner().mountRoot(selecting()), _foundNone);
+      expect(() => _mountReported(selecting()), _foundNone);
       expect(
-        () => _owner().mountRoot(
+        () => _mountReported(
           Provider<_Foo?>.value(value: null, child: selecting()),
         ),
         _foundNone,
@@ -448,7 +474,7 @@ void main() {
       final tree = _Tree(_Frame(selecting), _Foo(1, 1));
       fails = true;
       selecting.record.context.markNeedsRebuild();
-      expect(tree.owner.flush, throwsA(isA<_Boom>()));
+      tree.flushHolding(selecting, isA<_Boom>());
       fails = false;
       tree.owner.flush();
       expect(selecting.record.builds, 2, reason: 'nothing retries it');
@@ -471,7 +497,7 @@ void main() {
       final tree = _Tree(_Frame(selecting), _Foo(1, 1));
       fails = true;
       selecting.record.context.markNeedsRebuild();
-      expect(tree.owner.flush, throwsA(isA<_Boom>()));
+      tree.flushHolding(selecting, isA<_Boom>());
       fails = false;
 
       tree.show(_Foo(1, 2));
@@ -499,7 +525,7 @@ void main() {
 
       selects = true;
       element.markNeedsRebuild();
-      expect(tree.owner.flush, throwsA(isA<_Boom>()));
+      tree.flushHolding(selecting, isA<_Boom>());
       expect(element.dependencies, [same(provider)]);
       fails = false;
 
@@ -507,8 +533,8 @@ void main() {
       expect(selecting.record.builds, 3);
     });
 
-    test('a selector that throws at a notification rebuilds the element, and '
-        'the flush throws its error', () {
+    test('a selector that throws at a notification rebuilds the element, '
+        'which holds its error', () {
       final error = StateError('two');
       final selecting = _Selecting(
         (context) => context.select<_Foo, int>(
@@ -516,8 +542,52 @@ void main() {
         ),
       );
       final tree = _Tree(_Frame(selecting), _Foo(1, 1))..provide(_Foo(2, 1));
-      expect(tree.owner.flush, throwsA(same(error)));
+      tree.flushHolding(selecting, same(error));
       expect(selecting.record.builds, 2);
+    });
+
+    test('one that returned, with an error held from beneath it, is rebuilt '
+        'for the selected part only', () {
+      final selecting = _Selecting(
+        (context) => context.select<_Foo, int>((foo) => foo.a),
+        child: _Stateful(onInit: (_) => throw const _Boom()),
+      );
+      final tree = _Tree(selecting, _Foo(1, 1));
+      expect(tree.owner.takeErrors().single.exception, isA<_Boom>());
+
+      tree.show(_Foo(1, 2));
+      expect(selecting.record.builds, 1);
+      tree.provide(_Foo(2, 2));
+      tree.flushHolding(selecting, isA<_Boom>());
+      expect(selecting.record.builds, 2);
+    });
+
+    test('one that a hook kept from running is rebuilt at the next '
+        'change', () {
+      var fails = false;
+      var builds = 0;
+      final tree = _Tree(
+        _Frame(
+          _Stateful(
+            onDependencies: (_) {
+              if (fails) throw const _Boom();
+            },
+            onBuild: (context) {
+              builds++;
+              context.select<_Foo, int>((foo) => foo.a);
+            },
+          ),
+        ),
+        _Foo(1, 1),
+      );
+      fails = true;
+      tree.show(_Foo(2, 1));
+      expect(tree.owner.takeErrors().single.exception, isA<_Boom>());
+      expect(builds, 1);
+      fails = false;
+
+      tree.show(_Foo(2, 2));
+      expect(builds, 2);
     });
 
     test('a build that caught the error of its selector is rebuilt at the '
@@ -545,9 +615,9 @@ void main() {
 
   group('where select may be called', () {
     /// Mounts [child] beneath a provider of a value whose `a` is 1.
-    Element mount(Component child) => _owner().mountRoot(
-      Provider<_Foo>.value(value: _Foo(1, 1), child: child),
-    );
+    /// Throws what is reported meanwhile.
+    void mount(Component child) =>
+        _mountReported(Provider<_Foo>.value(value: _Foo(1, 1), child: child));
 
     int select(BuildContext context) =>
         context.select<_Foo, int>((foo) => foo.a);
@@ -614,7 +684,7 @@ void main() {
 
     test('not over a plain InheritedComponent', () {
       expect(
-        () => _owner().mountRoot(
+        () => _mountReported(
           InheritedComponent<_Foo?>(
             value: _Foo(1, 1),
             child: _Selecting(select),

@@ -137,16 +137,22 @@ publishing under the `memento.engineering` verified publisher, then tag
   render, paint), so a renderer's root never claims `BuildOwner.onNeedsFlush`.
   A step or a held mark that throws is reported, and a frame that reported
   schedules at most one more, for what was marked during it. A build that
-  throws still leaves the frame and schedules nothing. Never add a retry, and
-  a renderer reports work it still owes through `RenderOwner.needsPaint`
+  throws is held at its element, an `ErrorComponent` stands in the place of
+  its child, and the frame renders and paints. An error that no element holds
+  is reported by the flush. Never add a retry, and a renderer reports work it
+  still owes through `RenderOwner.needsPaint`
   (`genesis#typesetting-split-build-calls-made-without-the-owner`,
-  `genesis#a-step-that-throws-is-reported-and-buys-one-follow-up-frame`).
+  `genesis#a-step-that-throws-is-reported-and-buys-one-follow-up-frame`,
+  `genesis#a-build-that-throws-is-held-at-its-element`).
 - **Element lifecycle (`genesis#element-takes-flutters-inactive-lifecycle`):**
   reconcile deactivates what it drops and the end of the flush unmounts it. An
   element that owns children drops one with `deactivateChild`, overrides
-  `forgetChild`, and never unmounts its children in `unmount`. A test that
-  drives an element by hand calls `owner.finalizeTree()` before it asserts a
-  disposal.
+  `forgetChild`, and never unmounts its children in `unmount`. A new element
+  with exactly one child and no render object holds errors through the shared
+  `HoldingElementMixin`, and never with a try of its own. A hook gets no try:
+  its error rises to the element above
+  (`genesis#a-build-that-throws-is-held-at-its-element`). A test that drives
+  an element by hand calls `owner.finalizeTree()` before it asserts a disposal.
 - **Kept handles
   (`genesis#a-kept-handle-is-watched-and-nothing-is-looked-up-at-disposal`):**
   a `State` that keeps something from its context takes it with `watch` in

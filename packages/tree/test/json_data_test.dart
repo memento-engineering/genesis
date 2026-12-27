@@ -116,27 +116,34 @@ class HostState extends State<Host> {
   Component build(BuildContext context) => component.builder();
 }
 
-/// A mounted document that shows `JsonData('v', value)`.
+/// A mounted document that shows `JsonData('v', value)`. An error that is
+/// reported in its mount or in a frame leaves the call that ran it.
 class Mounted {
   Mounted(this.value) {
     addTearDown(binding.dispose);
-    binding.attachRoot(
-      Document(
-        painter: RecordingPainter((context) {
-          root = context.root;
-          _out.clear();
-          // ignore: invalid_use_of_protected_member
-          JsonPainter(_out).paint(context);
-        }),
-        child: Host(() => JsonData('v', value), _states),
+    throwReported(
+      _owner,
+      () => binding.attachRoot(
+        Document(
+          painter: RecordingPainter((context) {
+            paints++;
+            root = context.root;
+            _out.clear();
+            // ignore: invalid_use_of_protected_member
+            JsonPainter(_out).paint(context);
+          }),
+          child: Host(() => JsonData('v', value), _states),
+        ),
       ),
     );
   }
 
-  final TreeBinding binding = TreeBinding();
+  final RecordingBuildOwner _owner = RecordingBuildOwner();
+  late final TreeBinding binding = TreeBinding(owner: _owner);
   final List<HostState> _states = [];
   final StringBuffer _out = StringBuffer();
   Object? value;
+  int paints = 0;
 
   /// The root of the last paint.
   RenderData? root;
@@ -144,7 +151,7 @@ class Mounted {
   /// Builds a new [JsonData] for [value] and runs the frame.
   void rebuild() {
     _states.single.rebuild();
-    binding.pump();
+    throwReported(_owner, binding.pump);
   }
 
   void show(Object? value) {
@@ -596,12 +603,20 @@ void main() {
       );
     });
 
-    test('makes the frame throw when an update brings it', () {
+    test('is reported when an update brings it, and shows nothing', () {
       final mounted = Mounted({'a': 1});
+      expect(mounted.paints, 1);
       final list = <Object?>[];
       list.add(list);
 
+      // The one report of the frame.
       expect(() => mounted.show(list), refusesCycle('item'));
+      expect(mounted.paints, 2);
+      expect(mounted.text, '{}');
+
+      mounted.show({'a': 2});
+      expect(mounted.paints, 3);
+      expect(mounted.text, '{"v":{"a":2}}');
     });
 
     test('is not one value at two places', () {

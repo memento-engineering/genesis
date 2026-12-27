@@ -129,11 +129,15 @@ is in `lastFrame` until the next frame is recorded.
 An error thrown by a layout, a painter, the sink or `onFrame` is reported once
 to `BuildOwner.reportError`, and `pump()` returns. The frame schedules at most
 one follow-up frame, for what was marked while it ran, and a follow-up that
-reports an error too schedules none. A build that throws still leaves
-`pump()`, or reaches the zone for a scheduled frame, and schedules no further
-frame. Nothing is retried by itself. The regions a frame did not reach stay
-dirty and are painted by the next frame that runs: the next change asks for
-one, and so does `binding.scheduleFrame()`.
+reports an error too schedules none. Nothing is retried by itself. The regions
+a frame did not reach stay dirty and are painted by the next frame that runs:
+the next change asks for one, and so does `binding.scheduleFrame()`.
+
+A component whose build throws shows an `ErrorComponent`, which draws nothing,
+in place of what it built before. The error is reported to
+`BuildOwner.reportError`, `pump()` returns, and the rest of the stage is drawn
+in that frame. Its next build that returns shows the component
+again.
 
 The stage is write-only. Screen setup and teardown (clearing, parking the
 cursor) belong to the embedder.

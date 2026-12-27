@@ -5,6 +5,7 @@ import 'package:meta/meta.dart';
 
 import 'element.dart';
 import 'component.dart';
+import 'holding_element.dart';
 
 /// Provides an ambient value of type [T] to all descendants in the tree —
 /// the InheritedWidget analogue.
@@ -51,12 +52,18 @@ class InheritedComponent<T> extends Component {
 /// Mounted element for [InheritedComponent]. Owns the dependent set, reconciles the
 /// single child via the rebuild hook, and invalidates dependents through
 /// [Element.dependencyChanged] when the value changes.
-class InheritedElement<T> extends InheritedElementBase {
+///
+/// It holds an error that rises from beneath it, as every element with one
+/// child does that shows nothing itself: an `ErrorComponent` takes the place
+/// of its child, and the error is reported. An error of
+/// [InheritedComponent.updateShouldNotify] leaves this element, for the one
+/// above it.
+class InheritedElement<T> extends InheritedElementBase
+    with HoldingElementMixin {
   /// Creates the element for [component].
   InheritedElement(InheritedComponent<T> super.component);
 
   final Set<Element> _dependents = {};
-  Element? _child;
 
   InheritedComponent<T> get _typed => component as InheritedComponent<T>;
 
@@ -98,7 +105,7 @@ class InheritedElement<T> extends InheritedElementBase {
 
   /// The mounted child element. Exposed for testing.
   /// Do not use in production code.
-  Element? get childElement => _child;
+  Element? get childElement => heldChild;
 
   /// Legacy spelling for [childElement].
   @Deprecated('Use childElement instead.')
@@ -115,9 +122,7 @@ class InheritedElement<T> extends InheritedElementBase {
   /// The rebuild hook of an inherited element: reconcile the single child
   /// against the current component's child config.
   @override
-  void performRebuild() {
-    _child = updateChild(_child, _typed.child, 0);
-  }
+  void performRebuild() => rebuildChild(() => _typed.child);
 
   @override
   void update(Component newComponent) {
@@ -151,18 +156,6 @@ class InheritedElement<T> extends InheritedElementBase {
     for (final dep in List.of(_dependents)) {
       dep.dependencyChanged();
     }
-  }
-
-  @override
-  void visitChildren(void Function(Element child) visitor) {
-    final child = _child;
-    if (child != null) visitor(child);
-  }
-
-  @override
-  void forgetChild(Element child) {
-    if (identical(_child, child)) _child = null;
-    super.forgetChild(child);
   }
 
   @override

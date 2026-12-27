@@ -3,6 +3,7 @@ import 'package:genesis_tree/genesis_tree.dart';
 import 'package:test/test.dart';
 
 import 'src/fixtures.dart';
+import 'src/recording_build_owner.dart';
 
 const _k = GlobalValueKey('K');
 const _k2 = GlobalValueKey('K2');
@@ -146,17 +147,24 @@ final class _LoggedState extends State<_Logged> {
 
 /// A component of a second type, to swap types under one key.
 final class _Wrapper extends StatelessComponent {
-  const _Wrapper({this.child = const Leaf('wrapped'), super.key});
-  final Component child;
+  const _Wrapper({super.key});
   @override
-  Component build(BuildContext context) => child;
+  Component build(BuildContext context) => const Leaf('wrapped');
 }
 
-/// A component whose own build throws, and that can carry a key.
-final class _KeyedBomb extends StatelessComponent {
-  const _KeyedBomb({super.key});
+/// Throws `StateError('bomb')` from `initState`, so no element between it and
+/// the one above holds the error.
+final class _InitBomb extends StatefulComponent {
+  const _InitBomb({super.key});
   @override
-  Component build(BuildContext context) => throw StateError('bomb');
+  State<_InitBomb> createState() => _InitBombState();
+}
+
+final class _InitBombState extends State<_InitBomb> {
+  @override
+  void initState() => throw StateError('bomb');
+  @override
+  Component build(BuildContext context) => const Leaf('never');
 }
 
 /// A stateful [Nest] link.
@@ -178,8 +186,21 @@ final class _LinkState extends SingleChildState<_Link> {
 }
 
 void main() {
-  late BuildOwner owner;
-  setUp(() => owner = BuildOwner());
+  late RecordingBuildOwner owner;
+  setUp(() => owner = RecordingBuildOwner());
+  // Every report is taken by the test that expects it.
+  tearDown(() => expect(owner.errors, isEmpty));
+
+  // Flushes, and returns the messages of the errors reported in it.
+  List<String> reportedByFlush() {
+    owner.flush();
+    return [
+      for (final report in owner.takeErrors())
+        (report.exception as StateError).message,
+    ];
+  }
+
+  final duplicate = contains('Duplicate GlobalKey');
 
   group('a Nest link that carries a GlobalKey mounts', () {
     test('a stateless link', () {
@@ -210,37 +231,52 @@ void main() {
   group('an element taken by key when the taking parent\'s reconcile then '
       'throws', () {
     for (final moved in [false, true]) {
-      test(
-        moved
-            ? 'leaves the tree and is disposed once'
-            : 'stays where it is when it was not moved',
-        () {
-          final log = <String>[];
-          late HostState host;
-          final t = _T(log, key: _k);
-          final root = owner.mountRoot(
-            Host(moved ? _lr([t], []) : _lr([], [t]), (s) => host = s),
-          );
-          host.show(_lr([], [_T(log, key: _k), const Bomb()]));
-          expect(owner.flush, _throwsBomb);
-          owner.flush();
+      final how = moved ? 'when it was moved' : 'when it was not moved';
+      test('leaves the tree and is disposed once in that flush, $how', () {
+        final log = <String>[];
+        late HostState host;
+        final t = _T(log, key: _k);
+        final root = owner.mountRoot(
+          Host(moved ? _lr([t], []) : _lr([], [t]), (s) => host = s),
+        );
+        host.show(_lr([], [_T(log, key: _k), const _InitBomb()]));
+        expect(reportedByFlush(), ['bomb']);
 
-          expect(_tracked(root), hasLength(moved ? 0 : 1));
-          expect(log.where((l) => l == 'dispose'), hasLength(moved ? 1 : 0));
+        expect(_tracked(root), isEmpty);
+        expect(log.where((l) => l == 'dispose'), hasLength(1));
 
-          owner.unmountRoot();
-          expect(log.where((l) => l == 'dispose'), hasLength(1));
-          expect(log.where((l) => l == 'init'), hasLength(1));
-        },
-      );
+        owner.unmountRoot();
+        expect(log.where((l) => l == 'dispose'), hasLength(1));
+        expect(log.where((l) => l == 'init'), hasLength(1));
+      });
+
+      test('stays with its state beside a failure that its sibling holds, '
+          '$how', () {
+        final log = <String>[];
+        late HostState host;
+        final t = _T(log, key: _k);
+        final root = owner.mountRoot(
+          Host(moved ? _lr([t], []) : _lr([], [t]), (s) => host = s),
+        );
+        host.show(_lr([], [_T(log, key: _k), const Bomb()]));
+        expect(reportedByFlush(), ['bomb']);
+
+        expect(_tracked(_named(root, 'r')), hasLength(1));
+        expect(_tracked(root), hasLength(1));
+        expect(log, isNot(contains('dispose')));
+
+        owner.unmountRoot();
+        expect(log.where((l) => l == 'dispose'), hasLength(1));
+        expect(log.where((l) => l == 'init'), hasLength(1));
+      });
     }
 
     test('does not pass its state to a later root', () {
       final log = <String>[];
       late HostState host;
       owner.mountRoot(Host(_lr([_T(log, key: _k)], const []), (s) => host = s));
-      host.show(_lr(const [], [_T(log, key: _k), const Bomb()]));
-      expect(owner.flush, _throwsBomb);
+      host.show(_lr(const [], [_T(log, key: _k), const _InitBomb()]));
+      expect(reportedByFlush(), ['bomb']);
       owner.unmountRoot();
       expect(log.where((l) => l == 'dispose'), hasLength(1));
 
@@ -250,8 +286,8 @@ void main() {
     });
   });
 
-  group('a keyed element left inactive by a pass that threw is held by one '
-      'parent once another takes it', () {
+  group('a keyed element let go by a place that then shows a failed build is '
+      'held by the parent that takes it in the same flush', () {
     for (final takerFirst in [false, true]) {
       test(takerFirst ? 'the taker built first' : 'the taker built second', () {
         final log = <String>[];
@@ -269,9 +305,8 @@ void main() {
         ).single;
 
         a.show(const Bomb());
-        expect(owner.flush, _throwsBomb);
         b.show(_T(log, key: _k));
-        owner.flush();
+        expect(reportedByFlush(), ['bomb']);
         expect(_tracked(root), [same(original)]);
         expect(_tracked(taker), [same(original)]);
 
@@ -283,6 +318,31 @@ void main() {
         expect(log, isNot(contains('dispose')));
       });
     }
+  });
+
+  test('a keyed element whose place shows a failed build is unmounted in that '
+      'flush, and its key makes a fresh one later', () {
+    final log = <String>[];
+    late HostState a;
+    late HostState b;
+    final root = owner.mountRoot(
+      Node(
+        'root',
+        children: [
+          Host(_T(log, key: _k), (s) => a = s),
+          Host(const Leaf('empty'), (s) => b = s),
+        ],
+      ),
+    );
+    a.show(const Bomb());
+    expect(reportedByFlush(), ['bomb']);
+    expect(log.where((l) => l == 'dispose'), hasLength(1));
+
+    b.show(_T(log, key: _k));
+    expect(reportedByFlush(), isEmpty);
+    expect(_tracked(root).map((e) => e.active), [true]);
+    expect(log.where((l) => l == 'init'), hasLength(2));
+    expect(log.where((l) => l == 'dispose'), hasLength(1));
   });
 
   test('a key taken out of a subtree that then comes back unchanged is a '
@@ -304,7 +364,8 @@ void main() {
     late HostState host;
     owner.mountRoot(Host(tree([s], [], []), (h) => host = h));
     host.show(tree([], [_T(log, key: _k)], [s]));
-    expect(owner.flush, _throwsDuplicate);
+    expect(reportedByFlush(), [duplicate]);
+    expect(reportedByFlush(), isEmpty);
   });
 
   group('a keyed component moves without a duplicate error', () {
@@ -433,12 +494,17 @@ void main() {
       );
     });
 
-    test('throws from mountRoot, which leaves nothing mounted', () {
+    test('is reported by mountRoot, which keeps its root and one element', () {
       final log = <String>[];
+      final root = owner.mountRoot(_Two(_T(log, key: _k), _T(log, key: _k)));
       expect(
-        () => owner.mountRoot(_Two(_T(log, key: _k), _T(log, key: _k))),
-        _throwsDuplicate,
+        (owner.takeErrors().single.exception as StateError).message,
+        duplicate,
       );
+      expect(owner.hasRoot, isTrue);
+      expect(_tracked(root).map((e) => e.active), [true]);
+      expect(reportedByFlush(), isEmpty);
+      owner.unmountRoot();
       expect(log.where((l) => l == 'init'), hasLength(1));
       expect(log.where((l) => l == 'dispose'), hasLength(1));
     });
@@ -453,10 +519,11 @@ void main() {
       log = [];
       root = owner.mountRoot(Host(const Node('p'), (s) => host = s));
       host.show(Node('p', children: [_T(log, key: _k, failInit: true)]));
-      expect(owner.flush, _throwsBomb);
+      expect(reportedByFlush(), ['bomb']);
+      expect(_keyed(root, _k), isEmpty);
     });
 
-    test('is mounted afresh by a retry', () {
+    test('is mounted afresh by the next good build', () {
       host.show(Node('p', children: [_T(log, key: _k)]));
       owner.flush();
 
@@ -478,7 +545,7 @@ void main() {
     });
   });
 
-  test('a key used once is not a duplicate after a flush that threw', () {
+  test('a key used once is not a duplicate after a build that failed', () {
     Component box(String name) => Node(
       name,
       key: ValueKey(name),
@@ -492,11 +559,11 @@ void main() {
       Node(
         'root',
         children: [
-          Node('wrap', children: [box('new'), const Bomb()]),
+          Node('wrap', children: [box('new'), const _InitBomb()]),
         ],
       ),
     );
-    expect(owner.flush, _throwsBomb);
+    expect(reportedByFlush(), ['bomb']);
     host.show(Node('root', children: [box('old')]));
     owner.flush();
 
@@ -524,8 +591,8 @@ void main() {
           ],
         ),
       );
-      a.show(_KeyedBomb(key: g));
-      expect(owner.flush, _throwsBomb);
+      a.show(_InitBomb(key: g));
+      expect(reportedByFlush(), ['bomb']);
       a.show(const Leaf('a'));
       owner.flush();
       log.clear();
@@ -540,14 +607,9 @@ void main() {
 
     test('leaves a later duplicate of the key detected', () {
       a.show(_Logged('X', log, key: g));
-      Object? error;
-      try {
-        owner.flush();
-      } catch (e) {
-        error = e;
-      }
+      final reported = reportedByFlush();
       final holders = _keyed(root, g).length;
-      expect(error, isA<StateError>(), reason: '$holders active holders');
+      expect(reported, [duplicate], reason: '$holders active holders');
     });
   });
 
@@ -569,13 +631,15 @@ void main() {
     q.show(
       Node(
         'q',
-        children: [_Wrapper(key: g, child: const Bomb())],
+        children: [
+          Node('swapped', key: g, children: const [_InitBomb()]),
+        ],
       ),
     );
-    expect(owner.flush, _throwsBomb);
-    expect(_keyed(root, g), hasLength(1));
+    expect(reportedByFlush(), ['bomb']);
+    expect(_keyed(root, g).single.component, isA<_Logged>());
     q.show(Node('q', children: [_Logged('s', log, key: g)]));
-    expect(owner.flush, _throwsDuplicate);
+    expect(reportedByFlush(), [duplicate]);
   });
 
   test('a flush after a direct update that threw past a GlobalKey take '
@@ -597,7 +661,11 @@ void main() {
         Node(
           'root',
           children: [
-            Node('p2', key: const Key('p2'), children: [x(), const Bomb()]),
+            Node(
+              'p2',
+              key: const Key('p2'),
+              children: [x(), const _InitBomb()],
+            ),
             const Node('p1', key: Key('p1')),
           ],
         ),
@@ -607,8 +675,8 @@ void main() {
     expect(owner.flush, returnsNormally, reason: '$log');
   });
 
-  test('a parent that lost its keyed child in a flush that threw is reported '
-      'by the flush that succeeds', () {
+  test('a parent that lost its keyed child in a flush in which a build failed '
+      'is reported by that flush, once', () {
     final log = <String>[];
     final g = GlobalKey();
     late HostState q;
@@ -625,9 +693,9 @@ void main() {
     );
     q.show(Node('q', children: [_Logged('s', log, key: g)]));
     z.show(const Bomb());
-    expect(owner.flush, _throwsBomb);
+    expect(reportedByFlush(), unorderedEquals(['bomb', duplicate]));
     z.show(const Leaf('z'));
-    expect(owner.flush, _throwsDuplicate);
+    expect(reportedByFlush(), isEmpty);
   });
 
   group('a type swap under a GlobalKey undone before the finalize', () {
@@ -660,13 +728,9 @@ void main() {
 
     test('leaves the key with its holder, so a later duplicate is '
         'reported', () {
-      try {
-        owner.flush();
-      } on StateError catch (_) {}
-      expect(() {
-        q.update(Node('q', children: [_Logged('s', log, key: g)]));
-        owner.flush();
-      }, _throwsDuplicate);
+      owner.flush();
+      q.update(Node('q', children: [_Logged('s', log, key: g)]));
+      expect(reportedByFlush(), [duplicate]);
     });
   });
 
