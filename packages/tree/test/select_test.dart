@@ -684,6 +684,12 @@ void main() {
       expect(() => select(selecting.record.context), _refused);
     });
 
+    test('not on a context that was kept from a build that threw', () {
+      final selecting = _Selecting((_) => throw const _Boom());
+      expect(() => mount(selecting), throwsA(isA<_Boom>()));
+      expect(() => select(selecting.record.context), _refused);
+    });
+
     test('not in the update of a proxy', () {
       expect(
         () => mount(
