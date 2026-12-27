@@ -406,6 +406,11 @@ Component? errorComponentFromAbove(Element element, TreeErrorDetails details) =>
       element,
     )?._renderObject?._owner?.buildErrorComponent(details);
 
+/// Package-internal: the element of the root of the render tree that [owner]
+/// holds, or null before that element has mounted and after it has unmounted.
+@internal
+RenderElement? rootElementOf(RenderOwner owner) => owner._rootElement;
+
 /// Holds one render tree and what in it is out of date, and paints it.
 ///
 /// The root of a render tree creates its owner and registers it with the
