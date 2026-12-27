@@ -2,13 +2,12 @@
 /// second consumer adopts it.
 library;
 
-import 'dart:async';
-
 import 'package:state_notifier/state_notifier.dart';
 
 import 'binding.dart';
 import 'build_context.dart';
 import 'component.dart';
+import 'inherited_provider.dart';
 import 'provider.dart';
 import 'single_child.dart';
 
@@ -39,36 +38,52 @@ import 'single_child.dart';
 /// ```
 ///
 /// Like [Provider], it wraps its own `child` or takes its place as a link of a
-/// [Nest].
+/// [Nest]. It is two elements in the tree: one provides the notifier, and one
+/// directly beneath it provides the notifier's state.
+///
+/// **A state that may be null.** A null state is no value. Beneath a provider
+/// whose [Value] is `int?` and whose state is null, `watch<int?>()` returns
+/// null and `watch<int>()` throws a [StateError].
 ///
 /// **Ownership.** The tree disposes a notifier that `create` returned, after
 /// the whole subtree is unmounted. It never disposes a notifier given to
 /// [StateNotifierProvider.value]; it only stops listening to it.
 ///
-/// **Delivery.** A change of state is delivered to the tree later, never
-/// inside the change itself, so a notifier may change while the tree is
-/// building. In a tree mounted by a [TreeBinding], a change made during the
-/// build step of a frame is delivered when that step is over, and watchers
-/// build in the next frame. Any other change is delivered from a microtask,
-/// and watchers see the new state in the owner's next flush after it.
-/// Several changes made before the delivery arrive as one, with the last
-/// state. A new state equal to the last delivered one rebuilds no watcher.
+/// The kind of a provider is fixed while it is mounted: updating a created
+/// provider to a [StateNotifierProvider.value] one, or back, throws a
+/// [StateError]. Change the type or the key to remount instead.
+///
+/// **Delivery.** A change of state waits, and nothing happens in the tree
+/// inside the call that makes it, so a notifier may change while the tree is
+/// building. The change is delivered shortly after. In a tree mounted by a
+/// [TreeBinding], one made during the build step of a frame is delivered when
+/// that step is over. Any other change is delivered from a microtask. Watchers
+/// see the new state in the next flush after the delivery. A rebuild of the
+/// provider that comes first takes the waiting change, so watchers may then
+/// see it earlier, and inside a running flush. Several changes made before
+/// that arrive as one, with the last state. A state equal to the last
+/// delivered one rebuilds no watcher.
 final class StateNotifierProvider<
   Controller extends StateNotifier<Value>,
-  Value extends Object
+  Value
 >
-    extends SingleChildStatelessComponent {
+    extends InheritedProvider<Controller> {
   /// Provides a notifier the tree creates and owns.
   ///
   /// [create] runs once per mount, and not again when the provider is updated.
   /// Lookups in it must not bind: use `context.read`. The notifier is disposed
-  /// when the provider unmounts. Never pass a notifier that something else owns
-  /// through [create]; use [StateNotifierProvider.value] for it.
+  /// when the provider unmounts.
+  ///
+  /// [create] must return a notifier that nothing listens to. One that already
+  /// has a listener is provided by something else and would be disposed twice,
+  /// so it throws a [StateError], and the notifier is not disposed. Use
+  /// [StateNotifierProvider.value] for a notifier that something else owns.
   const StateNotifierProvider({
     required Controller Function(BuildContext context) create,
     super.child,
     super.key,
-  }) : _create = create,
+  }) : _adopts = false,
+       _create = create,
        _value = null;
 
   /// Provides [value], a notifier that something else owns.
@@ -79,105 +94,124 @@ final class StateNotifierProvider<
     required Controller value,
     super.child,
     super.key,
-  }) : _value = value,
-       _create = null;
+  }) : _adopts = true,
+       _create = null,
+       _value = value;
 
+  // The kind of the provider, which is fixed while it is mounted.
+  final bool _adopts;
   final Controller Function(BuildContext context)? _create;
   final Controller? _value;
 
   @override
-  Component buildWithChild(BuildContext context, Component child) {
-    final projection = _StateProjection<Controller, Value>(child: child);
-    final create = _create;
-    if (create == null) {
-      return Provider<Controller>.value(value: _value!, child: projection);
-    }
-    return Provider<Controller>(
-      create: create,
-      dispose: (controller) => controller.dispose(),
-      child: projection,
-    );
-  }
+  InheritedProviderState<Controller, StateNotifierProvider<Controller, Value>>
+  createState() => _StateNotifierProviderState<Controller, Value>();
 }
 
-/// Listens to the [Controller] provided above it and provides its state.
-final class _StateProjection<
+final class _StateNotifierProviderState<
   Controller extends StateNotifier<Value>,
-  Value extends Object
+  Value
 >
-    extends SingleChildStatefulComponent {
-  const _StateProjection({super.child});
+    extends
+        InheritedProviderState<
+          Controller,
+          StateNotifierProvider<Controller, Value>
+        > {
+  // Whether the tree disposes the notifier. Taken from the configuration the
+  // provider was mounted with: an update to the other kind is refused after
+  // the new configuration is in place, so the current one cannot be asked.
+  bool _owns = false;
 
   @override
-  SingleChildState<_StateProjection<Controller, Value>> createState() =>
-      _StateProjectionState<Controller, Value>();
-}
-
-final class _StateProjectionState<
-  Controller extends StateNotifier<Value>,
-  Value extends Object
->
-    extends SingleChildState<_StateProjection<Controller, Value>> {
-  Controller? _controller;
-  RemoveListener? _removeListener;
-
-  /// The last delivered state, which is what the subtree reads.
-  late Value _current;
-
-  /// The last state [_controller] announced that is not delivered yet.
-  Value? _pending;
-  bool _deliveryScheduled = false;
-
-  // The binding of this tree, or null on a bare owner.
-  TreeBinding? _binding;
-
-  @override
-  void didChangeDependencies() {
-    _binding = TreeBinding.maybeOf(context);
-    final controller = context.watch<Controller>();
-    if (identical(controller, _controller)) return;
-    _removeListener?.call();
-    // A pending state belongs to the controller that announced it.
-    _pending = null;
-    _controller = controller;
-    var subscribing = true;
-    _removeListener = controller.addListener((state) {
-      if (subscribing) {
-        _current = state;
-      } else {
-        _deferDelivery(state);
-      }
-    }, fireImmediately: true);
-    subscribing = false;
-  }
-
-  /// Keeps [state] and schedules one delivery. Marking the element dirty here
-  /// would break the flush when the change is made during another element's
-  /// build.
-  void _deferDelivery(Value state) {
-    _pending = state;
-    if (_deliveryScheduled) return;
-    _deliveryScheduled = true;
-    final binding = _binding;
-    if (binding != null) {
-      binding.deferMark(_deliver);
-    } else {
-      scheduleMicrotask(_deliver);
+  void initState() {
+    if (component._adopts) {
+      setValue(component._value!);
+      return;
     }
+    final created = component._create!(context);
+    if (created.hasListeners) {
+      throw StateError(
+        'StateNotifierProvider<$Controller, $Value>: create returned a '
+        'notifier that already has a listener, so something else provides '
+        'it, and it would be disposed twice. Return a new notifier, or '
+        'provide this one with StateNotifierProvider.value.',
+      );
+    }
+    _owns = true;
+    setValue(created);
   }
 
-  void _deliver() {
-    _deliveryScheduled = false;
-    final pending = _pending;
-    _pending = null;
-    if (pending == null || !context.mounted) return;
-    setState(() => _current = pending);
+  @override
+  void didUpdateComponent(
+    StateNotifierProvider<Controller, Value> oldComponent,
+  ) {
+    final adopts = component._adopts;
+    if (adopts != oldComponent._adopts) {
+      final (from, into) = adopts
+          ? ('create:', '.value')
+          : ('.value', 'create:');
+      throw StateError(
+        'StateNotifierProvider<$Controller, $Value> reconciled from $from '
+        'into $into: the provider kind is fixed for the life of a mounted '
+        'element. Change the type or key to remount instead.',
+      );
+    }
+    if (adopts) setValue(component._value!);
   }
 
+  // A new component each time: an identical one would be skipped, and the
+  // provider beneath would not rebuild.
   @override
   Component buildWithChild(BuildContext context, Component child) =>
-      Provider<Value>.value(value: _current, child: child);
+      _NotifierStateProvider<Value>(notifier: value, child: child);
 
   @override
-  void dispose() => _removeListener?.call();
+  void disposeValue(Controller value) {
+    if (_owns) value.dispose();
+  }
+}
+
+/// Listens to [notifier] and provides its state.
+final class _NotifierStateProvider<Value> extends InheritedProvider<Value> {
+  const _NotifierStateProvider({required this.notifier, super.child});
+
+  final StateNotifier<Value> notifier;
+
+  @override
+  InheritedProviderState<Value, _NotifierStateProvider<Value>> createState() =>
+      _NotifierStateProviderState<Value>();
+}
+
+final class _NotifierStateProviderState<Value>
+    extends InheritedProviderState<Value, _NotifierStateProvider<Value>> {
+  // The notifier listened to, or null while there is none.
+  StateNotifier<Value>? _listened;
+  RemoveListener? _removeListener;
+
+  @override
+  void initState() => _listen();
+
+  @override
+  void didUpdateComponent(_NotifierStateProvider<Value> oldComponent) {
+    if (identical(component.notifier, _listened)) return;
+    _stopListening();
+    _listen();
+  }
+
+  // Takes the current state at once, because this runs in a hook. A later
+  // state is heard outside the hooks and waits for its delivery.
+  void _listen() {
+    final notifier = component.notifier;
+    _removeListener = notifier.addListener(setValue, fireImmediately: true);
+    _listened = notifier;
+  }
+
+  void _stopListening() {
+    _removeListener?.call();
+    _removeListener = null;
+    _listened = null;
+  }
+
+  @override
+  void dispose() => _stopListening();
 }

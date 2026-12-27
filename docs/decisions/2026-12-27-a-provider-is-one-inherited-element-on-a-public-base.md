@@ -16,7 +16,8 @@ register:
     - "a-kept-handle-is-watched-and-nothing-is-looked-up-at-disposal"
     - "state-notifier-is-the-reactive-primitive-of-genesis"
   obsoleted-by: null
-  updated-by: []
+  updated-by:
+    - a-state-notifier-provider-is-two-providers-on-the-public-base
   bead: "genesis-4ib"
   legacy-id: null
 ---
