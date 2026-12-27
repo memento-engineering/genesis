@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.0-dev.3
+
+- Require `genesis_tree ^0.7.0-dev.2`, `genesis_dialogue ^0.2.0-dev.3` and `genesis_taxonomy ^0.2.0-dev.3`.
+
 ## 0.2.0-dev.2
 
 - Fix: `ConsentRouter.apply` records a message that the tree took even when a `State.dispose` of a removed component then throws. The router used to keep routing on the message before it. The error still propagates.
