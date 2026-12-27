@@ -531,6 +531,10 @@ abstract class _ProxyState<R, P extends InheritedProvider<R>>
   /// provided. A created value and a provided one are never held together.
   R? _created;
 
+  /// The values that were provided and are not disposed yet: the one held, and
+  /// those whose disposal waits for the end of the flush.
+  final Set<R> _provided = Set.identity();
+
   /// Whether a held value was lost with an input, so that `create` runs again
   /// before the next `update`.
   bool _createOwed = false;
@@ -581,12 +585,24 @@ abstract class _ProxyState<R, P extends InheritedProvider<R>>
     final next = _runUpdate(created ?? (hasValue ? value : null));
     _updateOwed = false;
     _created = null;
+    if (next != null) _provided.add(next);
     try {
       setValue(next);
     } finally {
-      // Nobody has read the created value, so it does not wait for the flush.
-      if (created != null && !identical(created, next)) disposeValue(created);
+      if (created != null && !identical(created, next)) {
+        _disposeCreated(created);
+      }
     }
+  }
+
+  /// Disposes [created], which no `update` returned. Nobody has read it, so it
+  /// does not wait for the flush.
+  ///
+  /// A `create` that ran again may have returned a value that was provided
+  /// before and is not disposed yet. That one is left to the disposal that
+  /// waits for it: a state may have kept it.
+  void _disposeCreated(R created) {
+    if (!_provided.contains(created)) disposeValue(created);
   }
 
   /// Always true: the previous value is about to be disposed, so everyone who
@@ -595,12 +611,15 @@ abstract class _ProxyState<R, P extends InheritedProvider<R>>
   bool updateShouldNotify(R previous, R current) => true;
 
   @override
-  void disposeValue(R value) => _dispose?.call(value);
+  void disposeValue(R value) {
+    _provided.remove(value);
+    _dispose?.call(value);
+  }
 
   @override
   void dispose() {
     final created = _created;
     _created = null;
-    if (created != null) disposeValue(created);
+    if (created != null) _disposeCreated(created);
   }
 }

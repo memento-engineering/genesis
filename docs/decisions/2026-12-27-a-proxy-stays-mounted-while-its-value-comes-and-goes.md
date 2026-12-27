@@ -96,6 +96,10 @@ The specification of this change added calls that the design does not name:
   the one of the configuration it was mounted with.
 * A second created value whose update threw is kept for the retry. The
   creation does not run a third time for it.
+* A second creation may return the very value that was lost, before that value
+  is disposed. Then D3 goes before D7: when the update returns something else,
+  the value is disposed once, when the flush ends, because a state may have
+  kept it.
 
 ### What it amends
 

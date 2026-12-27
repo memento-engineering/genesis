@@ -99,9 +99,11 @@ void main() {
       required bool under,
       Component? extra,
       _V Function()? make,
+      _V Function()? create,
     }) {
       final proxy = ProxyProvider<String, _V>(
         key: _g,
+        create: create == null ? null : (_) => create(),
         update: (_, _, last) {
           previous.add(last);
           return (make ?? makeNew)();
@@ -182,6 +184,50 @@ void main() {
       expect(only.kills, 0);
       owner.unmountRoot();
       expect(only.kills, 1);
+    });
+
+    // The first update provides [seed], the created value, which is then lost
+    // and, by the call returned, made again before its disposal has run.
+    // [second] is the second update.
+    (BuildOwner, void Function() find) loseCreated(
+      _V seed,
+      _V Function() second,
+    ) {
+      Component place({required bool under}) => tree(
+        under: under,
+        create: () => seed,
+        make: () => previous.length == 1 ? seed : second(),
+      );
+      final owner = BuildOwner();
+      final root = owner.mountRoot(place(under: true));
+      expect(watched, same(seed));
+      root.update(place(under: false));
+      expect(watched, isNull);
+      return (owner, () => root.update(place(under: true)));
+    }
+
+    test('and whose create returns the lost value again disposes it once, '
+        'when the flush has ended', () {
+      final seed = _V('seed');
+      final (owner, find) = loseCreated(seed, makeNew);
+      find();
+      expect(previous, [same(seed), same(seed)]);
+      expect(seed.kills, 0, reason: 'a state may keep it until the flush ends');
+      owner.flush();
+      expect(seed.kills, 1);
+      expect(watched, same(made.single));
+      owner.unmountRoot();
+      expect([seed.kills, made.single.kills], [1, 1]);
+    });
+
+    test('and whose create returns the lost value again disposes it once when '
+        'no update takes it before the unmount', () {
+      final seed = _V('seed');
+      final (owner, find) = loseCreated(seed, () => throw StateError('update'));
+      expect(find, throwsStateError);
+      expect(seed.kills, 0);
+      owner.unmountRoot();
+      expect(seed.kills, 1);
     });
   });
 
