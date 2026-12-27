@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:genesis_tree/genesis_tree.dart';
 import 'package:test/test.dart';
 
@@ -144,36 +142,6 @@ final class _SourcesState extends State<_Sources> {
   );
 }
 
-final class _Host extends StatefulComponent {
-  const _Host({required this.onCreate, required this.describe});
-
-  final void Function(_HostState state) onCreate;
-  final Component Function() describe;
-
-  @override
-  State<_Host> createState() {
-    final state = _HostState();
-    onCreate(state);
-    return state;
-  }
-}
-
-final class _HostState extends State<_Host> {
-  Component Function()? _override;
-
-  void swap(Component Function() describe) =>
-      setState(() => _override = describe);
-
-  @override
-  Component build(BuildContext context) => (_override ?? component.describe)();
-}
-
-final class _Slots extends MultiChildComponent {
-  _Slots(List<Component> children) : super(children: children);
-}
-
-Future<void> _pump() => Future<void>.delayed(Duration.zero);
-
 final class _DerivedTeardownRead extends StatefulComponent {
   const _DerivedTeardownRead(this.events);
 
@@ -276,9 +244,7 @@ void main() {
     addTearDown(owner.dispose);
 
     owner.mountRoot(
-      ProviderScope(
-        child: _Sources(onCreate: (state) => sources = state, child: proxy),
-      ),
+      _Sources(onCreate: (state) => sources = state, child: proxy),
     );
     expect(calls.single.values, [1]);
     expect(calls.single.previous, isNull);
@@ -308,9 +274,7 @@ void main() {
     addTearDown(owner.dispose);
 
     owner.mountRoot(
-      ProviderScope(
-        child: _Sources(onCreate: (state) => sources = state, child: proxy),
-      ),
+      _Sources(onCreate: (state) => sources = state, child: proxy),
     );
     expect(calls.single.values, [1, 2]);
     expect(calls.single.previous, isNull);
@@ -337,9 +301,7 @@ void main() {
     addTearDown(owner.dispose);
 
     owner.mountRoot(
-      ProviderScope(
-        child: _Sources(onCreate: (state) => sources = state, child: proxy),
-      ),
+      _Sources(onCreate: (state) => sources = state, child: proxy),
     );
     expect(calls.single.values, [1, 2, 3]);
     expect(calls.single.previous, isNull);
@@ -370,9 +332,7 @@ void main() {
     addTearDown(owner.dispose);
 
     owner.mountRoot(
-      ProviderScope(
-        child: _Sources(onCreate: (state) => sources = state, child: proxy),
-      ),
+      _Sources(onCreate: (state) => sources = state, child: proxy),
     );
     expect(calls.single.values, [1, 2, 3, 4]);
     expect(calls.single.previous, isNull);
@@ -413,9 +373,7 @@ void main() {
     addTearDown(owner.dispose);
 
     owner.mountRoot(
-      ProviderScope(
-        child: _Sources(onCreate: (state) => sources = state, child: proxy),
-      ),
+      _Sources(onCreate: (state) => sources = state, child: proxy),
     );
     expect(calls.single.values, [1, 2, 3, 4, 5]);
     expect(calls.single.previous, isNull);
@@ -459,9 +417,7 @@ void main() {
     addTearDown(owner.dispose);
 
     owner.mountRoot(
-      ProviderScope(
-        child: _Sources(onCreate: (state) => sources = state, child: proxy),
-      ),
+      _Sources(onCreate: (state) => sources = state, child: proxy),
     );
     expect(calls.single.values, [1, 2, 3, 4, 5, 6]);
     expect(calls.single.previous, isNull);
@@ -488,9 +444,7 @@ void main() {
     addTearDown(owner.dispose);
 
     owner.mountRoot(
-      ProviderScope(
-        child: _Sources(onCreate: (state) => sources = state, child: proxy),
-      ),
+      _Sources(onCreate: (state) => sources = state, child: proxy),
     );
     final expected = [1, 2, 3];
     for (var source = 1; source <= 3; source++) {
@@ -533,9 +487,7 @@ void main() {
     addTearDown(owner.dispose);
 
     owner.mountRoot(
-      ProviderScope(
-        child: _Sources(onCreate: (state) => sources = state, child: proxy),
-      ),
+      _Sources(onCreate: (state) => sources = state, child: proxy),
     );
     final expected = [1, 2, 3, 4, 5, 6];
     for (var source = 1; source <= 6; source++) {
@@ -652,113 +604,34 @@ void main() {
     expect(adopted.every((source) => !source.disposed), isTrue);
   });
 
-  test(
-    'proxy mount drains a pending R registration through ProviderScope',
-    () async {
-      final observations = <List<int>?>[];
-      late _HostState slot;
-      final owner = BuildOwner();
-      addTearDown(owner.dispose);
-
-      owner.mountRoot(
-        ProviderScope(
-          child: _Slots([
-            _DerivedWatch(observations),
-            _Host(
-              onCreate: (state) => slot = state,
-              describe: () => const _Leaf(),
-            ),
-          ]),
-        ),
-      );
-      expect(observations, [null]);
-      final registry = slot.context.read<AvailabilityRegistry>();
-      expect(registry.debugPendingOf<_Derived>(), hasLength(1));
-
-      slot.swap(
-        () => Nest(
-          children: [
-            Provider<_Source1>.value(const _Source1(9)),
-            ProxyProvider<_Source1, _Derived>(
-              update: (_, value, previous) => _Derived([value.value]),
-            ),
-          ],
-          child: const _Leaf(),
-        ),
-      );
-      owner.flush();
-      expect(registry.debugPendingOf<_Derived>(), isEmpty);
-      expect(registry.debugNotifying, hasLength(1));
-      expect(observations, [null]);
-
-      await _pump();
-      owner.flush();
-      expect(observations, [null, null]);
-      expect(registry.debugPendingOf<_Derived>(), hasLength(1));
-    },
-  );
-
-  test('missing dependencies watch every type and withhold R', () {
+  test('missing dependencies withhold R', () {
     final observations = <List<int>?>[];
     final disposed = <_Derived>[];
     var updates = 0;
-    late _HostState host;
     final owner = BuildOwner();
 
     owner.mountRoot(
-      ProviderScope(
-        child: _Host(
-          onCreate: (state) => host = state,
-          describe: () =>
-              ProxyProvider6<
-                _Source1,
-                _Source2,
-                _Source3,
-                _Source4,
-                _Source5,
-                _Source6,
-                _Derived
-              >(
-                create: (_) => _Derived(const [0]),
-                update:
-                    (
-                      _,
-                      value1,
-                      value2,
-                      value3,
-                      value4,
-                      value5,
-                      value6,
-                      previous,
-                    ) {
-                      updates++;
-                      return _Derived(const []);
-                    },
-                dispose: disposed.add,
-                child: _DerivedWatch(observations),
-              ),
-        ),
+      ProxyProvider6<
+        _Source1,
+        _Source2,
+        _Source3,
+        _Source4,
+        _Source5,
+        _Source6,
+        _Derived
+      >(
+        create: (_) => _Derived(const [0]),
+        update: (_, value1, value2, value3, value4, value5, value6, previous) {
+          updates++;
+          return _Derived(const []);
+        },
+        dispose: disposed.add,
+        child: _DerivedWatch(observations),
       ),
     );
 
-    final registry = host.context.read<AvailabilityRegistry>();
-    final pending = [
-      registry.debugPendingOf<_Source1>(),
-      registry.debugPendingOf<_Source2>(),
-      registry.debugPendingOf<_Source3>(),
-      registry.debugPendingOf<_Source4>(),
-      registry.debugPendingOf<_Source5>(),
-      registry.debugPendingOf<_Source6>(),
-    ];
-    expect(pending.every((bucket) => bucket.length == 1), isTrue);
-    final proxyElement = pending.first.single;
-    expect(
-      pending.every((bucket) => identical(bucket.single, proxyElement)),
-      isTrue,
-    );
     expect(updates, 0);
     expect(observations, [null]);
-    expect(registry.debugPendingOf<_Derived>(), hasLength(1));
 
     owner.dispose();
     expect(disposed, hasLength(1));

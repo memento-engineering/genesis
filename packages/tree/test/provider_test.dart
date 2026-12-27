@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:genesis_tree/genesis_tree.dart';
 import 'package:test/test.dart';
 
@@ -63,9 +61,7 @@ final class _SpyWatch extends StatelessComponent {
   }
 }
 
-/// Drains the event queue (and with it the microtask queue): the availability
-/// registry delivers its notifications from a microtask scheduled during the
-/// announcing flush, so tests pump, then flush again to observe the rebuild.
+/// Lets every microtask run, so a test can show that nothing arrives late.
 Future<void> _pump() => Future<void>.delayed(Duration.zero);
 
 final class _Watch extends StatelessComponent {
@@ -93,8 +89,7 @@ final class _WatchBoth extends StatelessComponent {
 }
 
 /// Depends with an aspect and records the substrate's rejection instead of
-/// propagating it, so the mount completes and the provider element's
-/// bookkeeping stays observable.
+/// propagating it, so the mount completes.
 final class _AspectWatch extends StatelessComponent {
   const _AspectWatch(this.errors);
   final List<ArgumentError> errors;
@@ -110,19 +105,17 @@ final class _AspectWatch extends StatelessComponent {
   }
 }
 
-/// The registry-element counterpart of [_AspectWatch]: an aspect-scoped depend
-/// on the scope's own provided value.
-final class _RegistryAspectWatch extends StatelessComponent {
-  const _RegistryAspectWatch(this.errors);
-  final List<ArgumentError> errors;
+/// Watches the non-nullable `_Value` and records the [StateError] of a miss
+/// instead of propagating it, so the mount completes.
+final class _RequiredWatch extends StatelessComponent {
+  const _RequiredWatch(this.errors);
+  final List<StateError> errors;
 
   @override
   Component build(BuildContext context) {
     try {
-      context.dependOnInheritedValueOfExactType<AvailabilityRegistry?>(
-        aspect: 'name',
-      );
-    } on ArgumentError catch (error) {
+      context.watch<_Value>();
+    } on StateError catch (error) {
       errors.add(error);
     }
     return const _Leaf();
@@ -195,69 +188,6 @@ final class _PokableWatchState extends State<_PokableWatch> {
   Component build(BuildContext context) {
     component.values.add(context.watch<_Value?>()?.name);
     return const _Leaf();
-  }
-}
-
-/// A watcher whose interest set CHANGES across rebuilds: it watches both
-/// types until [retarget], only `_Other` after — the shape that leaves a
-/// stale parked registration behind unless the release semantics consume it.
-final class _RetargetingWatch extends StatefulComponent {
-  const _RetargetingWatch({required this.onCreate, required this.values});
-
-  final void Function(_RetargetingWatchState state) onCreate;
-  final List<Object?> values;
-
-  @override
-  State<_RetargetingWatch> createState() {
-    final state = _RetargetingWatchState();
-    onCreate(state);
-    return state;
-  }
-}
-
-final class _RetargetingWatchState extends State<_RetargetingWatch> {
-  bool _watchValue = true;
-
-  void retarget() => setState(() => _watchValue = false);
-
-  @override
-  Component build(BuildContext context) {
-    if (_watchValue) component.values.add(context.watch<_Value?>()?.name);
-    component.values.add(context.watch<_Other?>()?.name);
-    return const _Leaf();
-  }
-}
-
-/// A bare mounted-looking [Element] fake for driving [AvailabilityRegistry]
-/// directly: records [dependencyChanged] instead of scheduling, and reports
-/// whatever mountedness the test sets (a Fake, not a mock — house rules).
-final class _RecordingDependent extends Element {
-  _RecordingDependent() : super(const _Leaf());
-
-  bool isMounted = true;
-  int pings = 0;
-
-  @override
-  bool get mounted => isMounted;
-
-  @override
-  void dependencyChanged() => pings++;
-}
-
-/// A Fake dependent whose [dependencyChanged] THROWS — the batch-poisoning
-/// shape for the delivery isolation tests.
-final class _ThrowingDependent extends Element {
-  _ThrowingDependent() : super(const _Leaf());
-
-  int pings = 0;
-
-  @override
-  bool get mounted => true;
-
-  @override
-  void dependencyChanged() {
-    pings++;
-    throw const _Boom();
   }
 }
 
@@ -582,8 +512,7 @@ void main() {
       // reconcile (updateChild propagates before the child-slot assignment,
       // so unmount — the disposal site — never runs). The provider unwind
       // must dispose each already-created owned value as the error passes
-      // its mount frame: innermost link first, the old ProviderScope
-      // reverse-order contract.
+      // its mount frame: innermost link first, in reverse creation order.
       final events = <String>[];
       final owner = BuildOwner();
       addTearDown(owner.dispose); // The root never mounted; dispose is a no-op.
@@ -772,34 +701,27 @@ void main() {
     });
   });
 
-  group('scope-less composition', () {
-    test('a watch miss with no ProviderScope ancestor asserts, naming '
-        'ProviderScope; read stays a silent null', () {
+  group('no provider above', () {
+    test('a watch that finds no provider returns null for a nullable type and '
+        'throws a StateError for a non-nullable one', () {
       final values = <String?>[];
-      final owner = BuildOwner();
-      addTearDown(owner.dispose);
-      // The debug guard (watch<T> miss, no availability registry to park
-      // with) fails LOUD in development; deleting the assert would leave a
-      // mis-composed tree returning null forever with no signal.
-      expect(
-        () => owner.mountRoot(_Watch(values)),
-        throwsA(
-          isA<AssertionError>().having(
-            (error) => '${error.message}',
-            'message',
-            contains('ProviderScope'),
-          ),
-        ),
-      );
-
-      // The effect verb stays silent on the same scope-less shape: a
-      // one-shot snapshot has nothing to park and nothing to assert.
+      final errors = <StateError>[];
       final builds = <int>[];
       late _ReadProbeState reader;
-      final readOwner = BuildOwner();
-      addTearDown(readOwner.dispose);
-      readOwner.mountRoot(
-        _ReadProbe(onCreate: (state) => reader = state, builds: builds),
+      final owner = BuildOwner();
+      addTearDown(owner.dispose);
+
+      owner.mountRoot(
+        _Slots([
+          _Watch(values),
+          _RequiredWatch(errors),
+          _ReadProbe(onCreate: (state) => reader = state, builds: builds),
+        ]),
+      );
+      expect(values, [null]);
+      expect(
+        errors.single.message,
+        contains('watch<_Value>() found no provider'),
       );
       expect(reader.readValue(), isNull);
     });
@@ -862,457 +784,45 @@ void main() {
 
       final absent = <String?>[];
       final absentOwner = BuildOwner();
-      absentOwner.mountRoot(ProviderScope(child: _Watch(absent)));
+      absentOwner.mountRoot(_Watch(absent));
       expect(absent, [null]);
       absentOwner.dispose();
     });
 
-    test('a watch miss parks a pending registration the scope notifies on '
-        'every later provider mount', () async {
-      final values = <String?>[];
-      late _HostState slot;
-      final owner = BuildOwner();
-      addTearDown(owner.dispose);
-
-      owner.mountRoot(
-        ProviderScope(
-          child: _Slots([
-            // The dependent: a stable subtree nothing below ever re-describes.
-            _Watch(values),
-            _Host(
-              onCreate: (state) => slot = state,
-              describe: () => const _Leaf(),
-            ),
-          ]),
-        ),
-      );
-      expect(values, [null]);
-
-      // A Provider<_Value> mounts in the SIBLING slot. The scope's pending
-      // registration is the ONLY edge that can reach the parked watcher —
-      // nothing in its own ancestry changed. Notification is DEFERRED past
-      // the announcing flush (the mount runs mid-flush; re-dirtying a element
-      // that pass already built would trip the substrate invariant), so the
-      // rebuild lands in the NEXT flush after the microtask delivers. It
-      // rebuilds; resolution stays ancestral (nearest provider), so the
-      // sibling value is out of reach and the posture remains null.
-      slot.swap(
-        () => Provider<_Value>.value(
-          const _Value('sibling'),
-          child: const _Leaf(),
-        ),
-      );
-      owner.flush();
-      expect(values, [null], reason: 'delivery is deferred past the flush');
-      await _pump();
-      owner.flush();
-      expect(values, [null, null]);
-
-      // Unmount the sibling provider: the watcher holds no live edge to it,
-      // so nothing pings the watcher.
-      slot.swap(() => const _Leaf());
-      owner.flush();
-      await _pump();
-      owner.flush();
-      expect(values, [null, null]);
-
-      // The miss re-registered on the previous rebuild: a SECOND mount pings
-      // the same parked watcher again.
-      slot.swap(
-        () =>
-            Provider<_Value>.value(const _Value('again'), child: const _Leaf()),
-      );
-      owner.flush();
-      await _pump();
-      owner.flush();
-      expect(values, [null, null, null]);
-    });
-
-    test('the pending drain is TYPE-SCOPED: a provider mount of a different '
-        'type leaves a parked watcher untouched', () async {
-      final values = <String?>[];
-      late _HostState slot;
-      final owner = BuildOwner();
-      addTearDown(owner.dispose);
-
-      owner.mountRoot(
-        ProviderScope(
-          child: _Slots([
-            _Watch(values),
-            _Host(
-              onCreate: (state) => slot = state,
-              describe: () => const _Leaf(),
-            ),
-          ]),
-        ),
-      );
-      expect(values, [null]);
-      final registry = slot.context.read<AvailabilityRegistry>();
-      expect(registry.debugPendingOf<_Value>(), hasLength(1));
-
-      // A Provider<_Other> mounts in the sibling slot. The watcher is parked
-      // under _Value; the mount drains only the pending set keyed by ITS type,
-      // so no ping reaches the watcher — no rebuild, and the registration
-      // stays parked under the missed type.
-      slot.swap(
-        () => Provider<_Other>.value(
-          const _Other('unrelated'),
-          child: const _Leaf(),
-        ),
-      );
-      owner.flush();
-      await _pump();
-      owner.flush();
-      expect(values, [null], reason: 'no cross-type ping, no rebuild');
-      expect(
-        registry.debugPendingOf<_Value>(),
-        hasLength(1),
-        reason: 'the registration stays parked under its own type',
-      );
-    });
-
-    test('a provider mount later in the SAME flush that already rebuilt a '
-        'parked watcher defers the ping instead of re-dirtying it', () async {
-      // Regression for the substrate flush invariant
-      // (BuildOwner.scheduleRebuildFor: a element must not be re-dirtied after
-      // it was built in the in-progress pass). The watcher's own setState and
-      // the provider-mounting swap land in ONE flush; depth/elementId order
-      // drains the watcher first, so a synchronous pending-notify from the
-      // provider's mount would re-dirty an already-built element and crash
-      // every asserts-enabled run.
-      final values = <String?>[];
-      late _PokableWatchState watcher;
-      late _HostState slot;
-      final owner = BuildOwner();
-      addTearDown(owner.dispose);
-
-      owner.mountRoot(
-        ProviderScope(
-          child: _Slots([
-            _PokableWatch(onCreate: (state) => watcher = state, values: values),
-            _Host(
-              onCreate: (state) => slot = state,
-              describe: () => const _Leaf(),
-            ),
-          ]),
-        ),
-      );
-      expect(values, [null]);
-
-      watcher.poke();
-      slot.swap(
-        () => Provider<_Value>.value(
-          const _Value('same-flush'),
-          child: const _Leaf(),
-        ),
-      );
-      owner.flush(); // Must not throw: the ping is deferred, not synchronous.
-      expect(values, [null, null]);
-
-      // The deferred notification delivers after the pass; the watcher
-      // rebuilds in the next flush and, resolution being ancestral, the
-      // sibling value stays out of reach.
-      await _pump();
-      owner.flush();
-      expect(values, [null, null, null]);
-    });
-
-    test(
-      'remount across a provider boundary moves the watcher null-to-value '
-      'and back — the unmount/remount path, not registry notification',
-      () async {
-        // Honest scope note: swapping the child between `watcher` and
-        // `Provider(child: watcher)` changes the runtimeType at the slot, so
-        // the substrate unmounts the old _Watch element and mounts a FRESH one
-        // each time (canUpdate false). Every transition below is an initial
-        // build of a new element; on this no-reparent substrate a watcher can
-        // never keep its element across its provider's (un)mount, so this IS the
-        // path a null-to-value or value-to-null transition actually rides. The
-        // registry's genuine notification mechanism is pinned by the pending-
-        // registration tests above and the direct-seam tests below.
-        final values = <String?>[];
-        late _HostState host;
-        final owner = BuildOwner();
-        addTearDown(owner.dispose);
-
-        final watcher = _Watch(values);
-        owner.mountRoot(
-          ProviderScope(
-            child: _Host(
-              onCreate: (state) => host = state,
-              describe: () => watcher,
-            ),
-          ),
-        );
-        expect(values, [null]);
-
-        host.swap(
-          () => Provider<_Value>.value(const _Value('armed'), child: watcher),
-        );
-        owner.flush();
-        expect(values, [null, 'armed']);
-
-        host.swap(() => watcher);
-        owner.flush();
-        expect(values, [null, 'armed', null]);
-
-        // No stray deferred pings land afterwards: the unmount announcement's
-        // recipients went down with the provider subtree and are skipped by the
-        // delivery's mounted guard.
-        await _pump();
-        owner.flush();
-        expect(values, [null, 'armed', null]);
-      },
-    );
-
-    test('an unmounting provider ANNOUNCES its collected live dependents to '
-        'the registry — the transmit side of the bidirectional '
-        'contract', () async {
-      final left = <String?>[];
-      final right = <String?>[];
-      late _HostState host;
-      final owner = BuildOwner();
-      addTearDown(owner.dispose);
-
-      owner.mountRoot(
-        ProviderScope(
-          child: _Host(
-            onCreate: (state) => host = state,
-            describe: () => Provider<_Value>.value(
-              const _Value('held'),
-              child: _Slots([_Watch(left), _Watch(right)]),
-            ),
-          ),
-        ),
-      );
-      expect(left, ['held']);
-      expect(right, ['held']);
-      final registry = host.context.read<AvailabilityRegistry>();
-      expect(registry.debugNotifying, isEmpty);
-
-      // Swap the provider subtree out. The provider element must hand the
-      // registry the live dependents it mirrored through addDependent: both
-      // watcher elements land in the deferred delivery queue, observable
-      // between the announcing flush and the delivery microtask.
-      host.swap(() => const _Leaf());
-      owner.flush();
-      expect(
-        registry.debugNotifying,
-        hasLength(2),
-        reason: 'both live dependents were announced',
-      );
-      expect(
-        registry.debugNotifying.any((element) => element.mounted),
-        isFalse,
-        reason:
-            'recipients went down with the subtree (no-reparent '
-            'substrate); delivery will skip them on the mounted guard',
-      );
-
-      await _pump();
-      expect(registry.debugNotifying, isEmpty, reason: 'the queue drains');
-      expect(left, ['held'], reason: 'a dead recipient is never pinged');
-      expect(right, ['held']);
-    });
-
-    test('the registry never retains a watcher that unmounted with its '
-        'provider subtree', () async {
-      // Leak regression: the old unmount announcement re-parked live
-      // dependents into the pending map directly; a dependent that then
-      // unmounted with the subtree released its PROVIDER edge, not a registry
-      // edge, so the dead element (and everything its State captured) stayed
-      // in the scope-lifetime pending map forever.
+    test('remount across a provider boundary moves the watcher null-to-value '
+        'and back', () async {
+      // Swapping the child between `watcher` and `Provider(child: watcher)`
+      // changes the runtimeType at the slot, so the old _Watch element is
+      // dropped and a FRESH one is mounted each time (canUpdate false).
+      // Every transition below is the first build of a new element.
       final values = <String?>[];
       late _HostState host;
       final owner = BuildOwner();
       addTearDown(owner.dispose);
 
+      final watcher = _Watch(values);
       owner.mountRoot(
-        ProviderScope(
-          child: _Host(
-            onCreate: (state) => host = state,
-            describe: () => Provider<_Value>.value(
-              const _Value('held'),
-              child: _Watch(values),
-            ),
-          ),
-        ),
-      );
-      expect(values, ['held']);
-      final registry = host.context.read<AvailabilityRegistry>();
-      expect(registry.debugPendingOf<_Value>(), isEmpty);
-
-      // The watcher holds a LIVE edge on the provider element and unmounts
-      // with it when the subtree swaps out.
-      host.swap(() => const _Leaf());
-      owner.flush();
-      await _pump();
-      owner.flush();
-      expect(
-        registry.debugPendingOf<_Value>(),
-        isEmpty,
-        reason: 'a dead dependent must not be parked on its way down',
-      );
-    });
-
-    test('a parked watcher that unmounts is released from the pending map — '
-        'the registry-element dependency release', () {
-      // The release path rides the substrate's own unmount bookkeeping: the
-      // watch miss registered a dependency on the registry element, so the
-      // watcher's unmount reaches _RegistryElement.removeDependent, which
-      // drops the element from every bucket (release semantics rule 3).
-      final values = <String?>[];
-      late _HostState slot;
-      late _HostState watcherSlot;
-      final owner = BuildOwner();
-      addTearDown(owner.dispose);
-
-      owner.mountRoot(
-        ProviderScope(
-          child: _Slots([
-            _Host(
-              onCreate: (state) => watcherSlot = state,
-              describe: () => _Watch(values),
-            ),
-            _Host(
-              onCreate: (state) => slot = state,
-              describe: () => const _Leaf(),
-            ),
-          ]),
-        ),
+        _Host(onCreate: (state) => host = state, describe: () => watcher),
       );
       expect(values, [null]);
-      final registry = slot.context.read<AvailabilityRegistry>();
-      expect(registry.debugPendingOf<_Value>(), hasLength(1));
 
-      // Unmount ONLY the watcher (the scope stays up): the parked
-      // registration must not survive the element it belongs to.
-      watcherSlot.swap(() => const _Leaf());
-      owner.flush();
-      expect(
-        registry.debugPendingOf<_Value>(),
-        isEmpty,
-        reason: 'unmount releases the parked registration',
-      );
-    });
-
-    test('a delivered ping consumes ALL of the recipient\'s parked '
-        'registrations; its rebuild re-files only current interests', () async {
-      // Release semantics rule 2, pinning the under-specified case: a element
-      // that rebuilt WITHOUT re-issuing watch<_Value> must not linger in the
-      // _Value bucket past its next notification.
-      final values = <Object?>[];
-      late _RetargetingWatchState watcher;
-      late _HostState slot;
-      final owner = BuildOwner();
-      addTearDown(owner.dispose);
-
-      owner.mountRoot(
-        ProviderScope(
-          child: _Slots([
-            _RetargetingWatch(
-              onCreate: (state) => watcher = state,
-              values: values,
-            ),
-            _Host(
-              onCreate: (state) => slot = state,
-              describe: () => const _Leaf(),
-            ),
-          ]),
-        ),
-      );
-      expect(values, [null, null]);
-      final registry = slot.context.read<AvailabilityRegistry>();
-      expect(registry.debugPendingOf<_Value>(), hasLength(1));
-      expect(registry.debugPendingOf<_Other>(), hasLength(1));
-
-      // The watcher rebuilds and stops watching _Value. No substrate hook
-      // fires on the hook-free non-watch, so the stale _Value registration
-      // survives THIS rebuild (the documented bounded posture)...
-      watcher.retarget();
-      owner.flush();
-      expect(values, [null, null, null]);
-      expect(registry.debugPendingOf<_Value>(), hasLength(1));
-
-      // ...but the next delivered ping consumes it: a Provider<_Other> mount
-      // in the sibling slot pings the watcher (parked under _Other), delivery
-      // drops the element from EVERY bucket, and the triggered rebuild
-      // re-files only what the build still watches.
-      slot.swap(
-        () => Provider<_Other>.value(
-          const _Other('sibling'),
-          child: const _Leaf(),
-        ),
+      host.swap(
+        () => Provider<_Value>.value(const _Value('armed'), child: watcher),
       );
       owner.flush();
+      expect(values, [null, 'armed']);
+
+      host.swap(() => watcher);
+      owner.flush();
+      expect(values, [null, 'armed', null]);
+
+      // Nothing arrives later.
       await _pump();
       owner.flush();
-      expect(values, [null, null, null, null]);
-      expect(
-        registry.debugPendingOf<_Value>(),
-        isEmpty,
-        reason: 'the stale interest must not outlive the next notification',
-      );
-      expect(
-        registry.debugPendingOf<_Other>(),
-        hasLength(1),
-        reason: 'the current interest re-filed through the rebuild\'s miss',
-      );
+      expect(values, [null, 'armed', null]);
     });
 
-    test('the mount-side drain removes the bucket AT the announcement, before '
-        'delivery re-files anything', () async {
-      // Pins providerMounted's remove-the-bucket semantics on its own: the
-      // probe between the announcing flush and the delivery microtask sees an
-      // EMPTY bucket (a drain that pinged without removing would show the old
-      // registration still parked), and only the delivered rebuild's re-miss
-      // re-files it.
-      final values = <String?>[];
-      late _HostState slot;
-      final owner = BuildOwner();
-      addTearDown(owner.dispose);
-
-      owner.mountRoot(
-        ProviderScope(
-          child: _Slots([
-            _Watch(values),
-            _Host(
-              onCreate: (state) => slot = state,
-              describe: () => const _Leaf(),
-            ),
-          ]),
-        ),
-      );
-      expect(values, [null]);
-      final registry = slot.context.read<AvailabilityRegistry>();
-      expect(registry.debugPendingOf<_Value>(), hasLength(1));
-
-      slot.swap(
-        () => Provider<_Value>.value(
-          const _Value('sibling'),
-          child: const _Leaf(),
-        ),
-      );
-      owner.flush();
-      expect(
-        registry.debugPendingOf<_Value>(),
-        isEmpty,
-        reason: 'the drain consumed the bucket synchronously at the announce',
-      );
-      expect(registry.debugNotifying, hasLength(1));
-
-      await _pump();
-      owner.flush();
-      expect(values, [null, null]);
-      expect(
-        registry.debugPendingOf<_Value>(),
-        hasLength(1),
-        reason: 'the rebuild\'s re-miss re-filed the registration',
-      );
-    });
-
-    test('read is the snapshot verb: no live edge, no pending '
-        'registration', () async {
+    test('read is the snapshot verb: it makes no dependency', () async {
       final builds = <int>[];
       late _ReadProbeState reader;
       late _HostState slot;
@@ -1320,22 +830,19 @@ void main() {
       addTearDown(owner.dispose);
 
       owner.mountRoot(
-        ProviderScope(
-          child: _Slots([
-            _ReadProbe(onCreate: (state) => reader = state, builds: builds),
-            _Host(
-              onCreate: (state) => slot = state,
-              describe: () => const _Leaf(),
-            ),
-          ]),
-        ),
+        _Slots([
+          _ReadProbe(onCreate: (state) => reader = state, builds: builds),
+          _Host(
+            onCreate: (state) => slot = state,
+            describe: () => const _Leaf(),
+          ),
+        ]),
       );
       expect(builds, [1]);
       expect(reader.readValue(), isNull);
 
-      // A provider of the missed type mounts: a WATCH miss would have parked a
-      // pending registration and this mount would rebuild the reader. read<T>
-      // registered NOTHING — the reader stays untouched.
+      // A provider of the missed type mounts beside the reader. read<T> made
+      // no dependency, so the reader stays untouched.
       slot.swap(
         () =>
             Provider<_Value>.value(const _Value('late'), child: const _Leaf()),
@@ -1343,8 +850,7 @@ void main() {
       owner.flush();
       expect(builds, [1]);
 
-      // Nor does the deferred delivery window reach it: read<T> queued
-      // nothing, so pumping the microtask and flushing again is still silent.
+      // Nor does anything arrive later.
       await _pump();
       owner.flush();
       expect(builds, [1]);
@@ -1377,6 +883,43 @@ void main() {
     });
   });
 
+  group('a provider that comes to stand above a mounted element', () {
+    test('a provider that mounts in a sibling subtree rebuilds no watcher that '
+        'read null', () async {
+      final values = <String?>[];
+      late _PokableWatchState watcher;
+      late _HostState slot;
+      final owner = BuildOwner();
+      addTearDown(owner.dispose);
+
+      owner.mountRoot(
+        _Slots([
+          _PokableWatch(onCreate: (state) => watcher = state, values: values),
+          _Host(
+            onCreate: (state) => slot = state,
+            describe: () => const _Leaf(),
+          ),
+        ]),
+      );
+      expect(values, [null]);
+
+      slot.swap(
+        () => Provider<_Value>.value(
+          const _Value('sibling'),
+          child: const _Leaf(),
+        ),
+      );
+      owner.flush();
+      await _pump();
+      owner.flush();
+      expect(values, [null], reason: 'the watcher is not rebuilt');
+
+      watcher.poke();
+      owner.flush();
+      expect(values, [null, null], reason: 'a sibling is not an ancestor');
+    });
+  });
+
   group('composition', () {
     test('two providers under one Nest both resolve for the child', () {
       final values = <Object?>[];
@@ -1396,147 +939,21 @@ void main() {
     });
   });
 
-  group('availability registry (direct seam)', () {
-    // The unmount-side announcement has no observable end-to-end effect on
-    // this no-reparent substrate (a live dependent is always a descendant of
-    // its provider and unmounts with it before delivery), so its contract
-    // behavior is pinned HERE, against the registry itself, with a Fake
-    // dependent.
-    test('providerUnmounted pings surviving dependents — deferred, guarded '
-        'on mounted, and never re-parked', () async {
-      final registry = AvailabilityRegistry();
-      final survivor = _RecordingDependent();
-      final doomed = _RecordingDependent();
-
-      registry.providerUnmounted(_Value, [survivor, doomed]);
-      // Deferred: nothing is delivered inside the announcing pass.
-      expect(survivor.pings, 0);
-      expect(doomed.pings, 0);
-
-      // The doomed dependent unmounts with the provider subtree before the
-      // microtask runs — exactly what happens to every real dependent today.
-      doomed.isMounted = false;
-
-      await _pump();
-      expect(survivor.pings, 1, reason: 'a survivor is notified');
-      expect(doomed.pings, 0, reason: 'delivery guards on mounted');
-
-      // Leak fix pinned at the unit level: the announcement re-parks NOTHING.
-      // A genuine survivor re-registers pending through its own rebuild's
-      // watch miss, which rides the registry-element dependency path that IS
-      // released at unmount.
-      expect(registry.debugPendingOf<_Value>(), isEmpty);
-    });
-
-    test('one throwing dependent neither swallows the rest of the batch nor '
-        'wedges the delivery guard', () async {
-      final registry = AvailabilityRegistry();
-      final thrower = _ThrowingDependent();
-      final healthy = _RecordingDependent();
-      final errors = <Object>[];
-
-      // The delivery microtask is scheduled inside the guarded zone, so the
-      // batch's rethrown failure lands in the zone handler — isolated from
-      // the test's own zone, but NOT silenced.
-      await runZonedGuarded(() async {
-        registry.providerUnmounted(_Value, [thrower, healthy]);
-        await _pump();
-      }, (Object error, StackTrace stackTrace) => errors.add(error))!;
-
-      expect(thrower.pings, 1);
-      expect(
-        healthy.pings,
-        1,
-        reason: 'the throw must not swallow the remaining notifications',
-      );
-      expect(errors, [
-        isA<_Boom>(),
-      ], reason: 'the failure is rethrown, not eaten');
-
-      // Fail-closed flush guard: the throw did not wedge _deliveryScheduled —
-      // a later announcement schedules and delivers a fresh batch.
-      registry.providerUnmounted(_Other, [healthy]);
-      await _pump();
-      expect(healthy.pings, 2);
-    });
-
-    test('a second announcement in the same pass rides one delivery '
-        'microtask', () async {
-      final registry = AvailabilityRegistry();
-      final dependent = _RecordingDependent();
-
-      registry.providerUnmounted(_Value, [dependent]);
-      registry.providerUnmounted(_Other, [dependent]);
-      expect(dependent.pings, 0);
-
-      await _pump();
-      // The queue is a set and both announcements landed in one batch: the
-      // dependent rebuilds once, not once per announcement.
-      expect(dependent.pings, 1);
-    });
-  });
-
   group('aspect forwarding (genesis_tree 0.3.0)', () {
-    test('a Provider REJECTS an aspect — the override reached super', () {
+    test('a Provider REJECTS an aspect', () {
       final errors = <ArgumentError>[];
       final owner = BuildOwner();
       addTearDown(owner.dispose);
 
       owner.mountRoot(
-        ProviderScope(
-          child: Provider<_Value>.value(
-            const _Value('held'),
-            child: _AspectWatch(errors),
-          ),
+        Provider<_Value>.value(
+          const _Value('held'),
+          child: _AspectWatch(errors),
         ),
       );
 
       expect(errors, hasLength(1));
       expect(errors.single.name, 'aspect');
-    });
-
-    test('the REGISTRY element rejects an aspect too', () {
-      final errors = <ArgumentError>[];
-      final owner = BuildOwner();
-      addTearDown(owner.dispose);
-
-      owner.mountRoot(ProviderScope(child: _RegistryAspectWatch(errors)));
-
-      expect(errors, hasLength(1));
-      expect(errors.single.name, 'aspect');
-    });
-
-    test('a rejected aspect leaves NO phantom live dependent', () {
-      final errors = <ArgumentError>[];
-      final values = <String?>[];
-      late _HostState host;
-      final owner = BuildOwner();
-      addTearDown(owner.dispose);
-
-      owner.mountRoot(
-        ProviderScope(
-          child: _Host(
-            onCreate: (state) => host = state,
-            describe: () => Provider<_Value>.value(
-              const _Value('held'),
-              child: _Slots([_Watch(values), _AspectWatch(errors)]),
-            ),
-          ),
-        ),
-      );
-      expect(values, ['held'], reason: 'the aspect-free watcher resolved');
-      expect(errors, hasLength(1), reason: 'the aspect-scoped one was refused');
-      final registry = host.context.read<AvailabilityRegistry>();
-
-      host.swap(() => const _Leaf());
-      owner.flush();
-      expect(
-        registry.debugNotifying,
-        hasLength(1),
-        reason:
-            'only the aspect-free watcher became a dependent; the refused '
-            'element must never have entered _live',
-      );
     });
   });
 }
