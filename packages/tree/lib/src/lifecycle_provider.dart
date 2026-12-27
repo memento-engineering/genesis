@@ -83,26 +83,26 @@ final class _LifecycleProviderState<T extends TreeLifecycleParticipant>
   }
 
   @override
-  Component buildWithChild(BuildContext context, Component child) {
-    final created = _created;
-    if ((component._create != null) != created) {
+  Component buildWithChild(BuildContext context, Component child) =>
+      Provider<T>.value(value: _participant, child: child);
+
+  // Throws when this state cannot take [next]: a provider of the other kind,
+  // or one that adopts another participant.
+  void _checkAccepts(LifecycleProvider<T> next) {
+    if ((next._create != null) != _created) {
       throw StateError(
         'LifecycleProvider<$T> changed between create: and .value while '
         'reconciling in place. The provider kind is fixed for a mounted '
         'element; change the type or key to remount instead.',
       );
     }
-
-    final participant = _participant;
-    if (!created && !identical(component._value, participant)) {
+    if (!_created && !identical(next._value, _participant)) {
       throw StateError(
         'LifecycleProvider<$T>.value replaced its participant while '
         'reconciling in place. Participant identity is fixed for a mounted '
         'element; change the type or key to remount instead.',
       );
     }
-
-    return Provider<T>.value(value: participant, child: child);
   }
 
   @override
@@ -128,6 +128,19 @@ final class _LifecycleProviderElement<T extends TreeLifecycleParticipant>
     (state as _LifecycleProviderState<T>)._guard = () =>
         owner!.lifecyclePhaseGuard;
   }
+
+  // Refused before the element takes the component, so the error is one of
+  // the update and not of this element's own build.
+  @override
+  void update(Component newComponent) {
+    if (Component.canUpdate(component, newComponent)) {
+      (state as _LifecycleProviderState<T>)._checkAccepts(
+        newComponent as LifecycleProvider<T>,
+      );
+    }
+    super.update(newComponent);
+  }
+
   // A mount that fails beneath this element needs nothing here: the tree
   // lets the half-mounted element go and unmounts it children first, so the
   // participant is disposed once, after the states beneath it.

@@ -458,6 +458,7 @@ void main() {
           child: const _Leaf(),
         ),
       );
+      final before = element.component;
 
       expect(
         () => element.update(
@@ -469,6 +470,7 @@ void main() {
         ),
         throwsStateError,
       );
+      expect(element.component, same(before));
       expect(original.disposeCount, 0);
       expect(replacement.disposeCount, 0);
 
@@ -489,6 +491,7 @@ void main() {
           child: const _Leaf(),
         ),
       );
+      final before = element.component;
 
       expect(
         () => element.update(
@@ -503,6 +506,7 @@ void main() {
         ),
         throwsStateError,
       );
+      expect(element.component, same(before));
       expect(createCount, 0);
 
       owner.dispose();
@@ -521,6 +525,7 @@ void main() {
           child: const _Leaf(),
         ),
       );
+      final before = element.component;
 
       expect(
         () => element.update(
@@ -532,6 +537,7 @@ void main() {
         ),
         throwsStateError,
       );
+      expect(element.component, same(before));
 
       owner.dispose();
       expect(original.disposeCount, 0);
