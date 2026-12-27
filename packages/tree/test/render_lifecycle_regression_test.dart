@@ -232,7 +232,14 @@ void main() {
       host.show(tree([], [emptied, const _Bomb()]));
       expect(reportedBy(binding, binding.pump), [isStateError]);
       expect(painted, hasLength(2));
-      expect(painted.last, '{"root":{"a":{},"b":{"n":{}}}}');
+      expect(
+        painted.last,
+        matches(
+          r'^\{"root":\{"a":\{\},"b":\{"n":\{\},"error-1":'
+          r'\{"message":"Bad state: bomb","context":"building _Bomb#\d+"\}'
+          r'\}\}\}$',
+        ),
+      );
 
       // This one costs the whole document, and the node with it.
       host.show(tree([], [emptied, const _InitBomb()]));

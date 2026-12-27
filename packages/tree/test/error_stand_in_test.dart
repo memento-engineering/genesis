@@ -1,13 +1,18 @@
 // What stands in place of a subtree whose build threw: what the renderer
 // above it says, or an ErrorComponent.
+import 'dart:convert';
+
 import 'package:genesis_tree/data.dart';
 import 'package:genesis_tree/genesis_tree.dart';
 import 'package:genesis_tree/rendering.dart';
+import 'package:genesis_tree/src/data_renderer.dart' show DocumentOwner;
 import 'package:test/test.dart';
 
+import 'src/document_scene.dart' show Group;
 import 'src/fixtures.dart' show Leaf, elementsWhere;
 import 'src/painting_render_owner.dart';
 import 'src/recording_build_owner.dart';
+import 'src/recording_painter.dart';
 
 /// Builds what [describe] returns.
 class _Part extends StatelessComponent {
@@ -119,6 +124,14 @@ Matcher _stateError(String message) =>
 
 Matcher _errorComponentOf(TreeErrorDetails report) => isA<ErrorComponent>()
     .having((component) => component.details, 'details', same(report));
+
+/// Thrown for its text.
+class _Says implements Exception {
+  const _Says(this.text);
+  final String text;
+  @override
+  String toString() => text;
+}
 
 Never _throw(String message) => throw StateError(message);
 
@@ -335,6 +348,341 @@ void main() {
         _childOf(elementOf<_StandInPart>()).component,
         isA<ErrorComponent>(),
       );
+    });
+  });
+
+  group('a document', () {
+    test('shows a failed part as an error node between its siblings', () {
+      final out = StringBuffer();
+      binding.attachRoot(
+        Document(
+          painter: JsonPainter(out),
+          child: Node(
+            'root',
+            children: [
+              const Field('before', 1),
+              _Part(() => _throw('first line\nsecond line')),
+              const Field('after', 2),
+            ],
+          ),
+        ),
+      );
+      final report = owner.takeErrors().single;
+      expect(jsonDecode('$out'), {
+        'root': {
+          'before': 1,
+          'error-1': {
+            'message': 'Bad state: first line',
+            'context': report.context,
+          },
+          'after': 2,
+        },
+      });
+      expect(report.context, startsWith('building _Part#'));
+    });
+
+    group('with two failed parts under one node is painted without another '
+        'report by', () {
+      void show(DataPainter painter) {
+        binding.attachRoot(
+          Document(
+            painter: painter,
+            child: Node(
+              'root',
+              children: [
+                _Part(() => _throw('one')),
+                const Field('good', 1),
+                _Part(() => _throw('two')),
+              ],
+            ),
+          ),
+        );
+        expect(takeExceptions(), [_stateError('one'), _stateError('two')]);
+      }
+
+      final inOrder = stringContainsInOrder([
+        'error-1',
+        'Bad state: one',
+        'good',
+        'error-2',
+        'Bad state: two',
+      ]);
+
+      test('JsonPainter', () {
+        final out = StringBuffer();
+        show(JsonPainter(out));
+        expect('$out', inOrder);
+        final root = (jsonDecode('$out') as Map)['root'] as Map;
+        expect(root.keys, ['error-1', 'good', 'error-2']);
+      });
+
+      test('XmlPainter', () {
+        final out = StringBuffer();
+        show(XmlPainter(out));
+        expect('$out', inOrder);
+      });
+
+      test('MarkdownPainter', () {
+        final out = StringBuffer();
+        show(MarkdownPainter(out));
+        // It writes the fields of a node before its groups.
+        expect(
+          '$out',
+          stringContainsInOrder([
+            '- good: 1',
+            '## error-1',
+            '- message: Bad state: one',
+            '## error-2',
+            '- message: Bad state: two',
+          ]),
+        );
+      });
+
+      test('ChangePainter', () {
+        final painter = ChangePainter();
+        show(painter);
+        final root = painter.current! as NodeSnapshot;
+        expect(root.children.map((child) => child.name), [
+          'error-1',
+          'good',
+          'error-2',
+        ]);
+      });
+    });
+
+    test('shows an ANSI escape in a message as U+FFFD, which XmlPainter '
+        'writes', () {
+      final out = StringBuffer();
+      binding.attachRoot(
+        Document(
+          painter: XmlPainter(out),
+          child: Node(
+            'root',
+            children: [
+              _Part(() => throw const FormatException('\u001B[31mred')),
+            ],
+          ),
+        ),
+      );
+      expect(takeExceptions(), [isFormatException]);
+      expect('$out', contains('\uFFFD[31mred'));
+      expect('$out', isNot(contains('\u001B')));
+    });
+
+    group('when a failed part builds again removes the error node and inserts '
+        'the data of the part', () {
+      void repairTo(Component repaired, Matcher inserted) {
+        var fails = true;
+        final painter = ChangePainter();
+        binding.attachRoot(
+          Document(
+            painter: painter,
+            child: Node(
+              'root',
+              children: [
+                const Field('good', 1),
+                _Part(() => fails ? _throw('build') : repaired),
+              ],
+            ),
+          ),
+        );
+        expect(takeExceptions(), [_stateError('build')]);
+        painter.take();
+
+        fails = false;
+        elementOf<_Part>().markNeedsRebuild();
+        binding.pump();
+        expect(
+          painter.take().entries,
+          unorderedEquals([
+            isA<DataRemoved>().having(
+              (entry) => entry.datum.name,
+              'name',
+              'error-1',
+            ),
+            isA<DataInserted>().having(
+              (entry) => entry.datum,
+              'datum',
+              inserted,
+            ),
+          ]),
+        );
+        final root = painter.current! as NodeSnapshot;
+        expect(root.children.map((child) => child.name), ['good', 'part']);
+      }
+
+      test('when that is a field', () {
+        repairTo(
+          const Field('part', 2),
+          isA<FieldSnapshot>().having((datum) => datum.value, 'value', 2),
+        );
+      });
+
+      test('when that is an unkeyed node, as the stand-in is', () {
+        repairTo(
+          const Node('part', children: [Field('x', 2)]),
+          isA<NodeSnapshot>().having(
+            (datum) => datum.children.single.name,
+            'child',
+            'x',
+          ),
+        );
+      });
+    });
+
+    group('that is dropped by an error above it is replaced by', () {
+      /// A document of its own whose child fails in `initState` once [fails].
+      Component inner(DataPainter painter, bool Function() fails) => _Part(
+        () => Document(
+          painter: painter,
+          child: fails()
+              ? _Life(_LifeLog(), onInit: () => _throw('init'))
+              : const Field('value', 1),
+        ),
+      );
+
+      test('the error node of the document above, and its painter is not '
+          'told', () {
+        var fails = false;
+        var paints = 0;
+        final out = StringBuffer();
+        binding.attachRoot(
+          Document(
+            painter: JsonPainter(out),
+            child: Node(
+              'root',
+              children: [inner(RecordingPainter((_) => paints++), () => fails)],
+            ),
+          ),
+        );
+        expect(paints, 1);
+        out.clear();
+
+        fails = true;
+        elementOf<_Part>().markNeedsRebuild();
+        binding.pump();
+        final report = owner.takeErrors().single;
+        expect(report.exception, _stateError('init'));
+        expect(paints, 1);
+        expect(jsonDecode('$out'), {
+          'root': {
+            'error-1': {
+              'message': 'Bad state: init',
+              'context': report.context,
+            },
+          },
+        });
+      });
+
+      test('an ErrorComponent with no renderer above', () {
+        var fails = false;
+        var paints = 0;
+        binding.attachRoot(
+          inner(RecordingPainter((_) => paints++), () => fails),
+        );
+        final part = elementOf<_Part>();
+        fails = true;
+        part.markNeedsRebuild();
+        binding.pump();
+        final report = owner.takeErrors().single;
+        expect(report.exception, _stateError('init'));
+        expect(_childOf(part).component, _errorComponentOf(report));
+        expect(paints, 1);
+      });
+    });
+
+    test('with a failed part beside its top datum is not painted until that '
+        'part builds and shows no data', () {
+      var fails = true;
+      final roots = <String?>[];
+      final painter = RecordingPainter(
+        (context) => roots.add(context.root?.name),
+      );
+      binding.attachRoot(
+        Document(
+          painter: painter,
+          child: Group([
+            const Field('top', 1),
+            _Part(() => fails ? _throw('build') : const Group([])),
+          ]),
+        ),
+      );
+      expect(takeExceptions(), [
+        _stateError('build'),
+        isStateError.having(
+          (error) => error.message,
+          'message',
+          contains('[top, error-1]'),
+        ),
+      ]);
+      expect(roots, isEmpty);
+
+      fails = false;
+      elementOf<_Part>().markNeedsRebuild();
+      binding.pump();
+      expect(roots, ['top']);
+    });
+  });
+
+  group('the text of an error node', () {
+    (Object?, Object?) textOf(TreeErrorDetails details) {
+      final document = DocumentOwner(RecordingPainter((_) {}));
+      // The holding element is its only caller.
+      // ignore: invalid_use_of_protected_member
+      final node = document.buildErrorComponent(details) as Node;
+      expect(node.key, isNull);
+      expect(node.name, 'error-1');
+      final [message, context] = node.children.cast<Field>();
+      expect((message.name, context.name), ('message', 'context'));
+      return (message.value, context.value);
+    }
+
+    final cases = <String, (String, String)>{
+      'U+0000': ('a\u0000b', 'a\uFFFDb'),
+      'a tab': ('a\tb', 'a\uFFFDb'),
+      'U+001F': ('a\u001Fb', 'a\uFFFDb'),
+      'a space, which stays': ('a b', 'a b'),
+      'U+007E, which stays': ('a~b', 'a~b'),
+      'U+007F': ('a\u007Fb', 'a\uFFFDb'),
+      'U+009F': ('a\u009Fb', 'a\uFFFDb'),
+      'U+00A0, which stays': ('a\u00A0b', 'a\u00A0b'),
+      'a high surrogate alone': ('a\uD83Db', 'a\uFFFDb'),
+      'a low surrogate alone': ('a\uDE00b', 'a\uFFFDb'),
+      'a surrogate pair, which stays': ('a\u{1F600}b', 'a\u{1F600}b'),
+      'U+FFFD, which stays': ('a\uFFFDb', 'a\uFFFDb'),
+      'U+FFFE': ('a\uFFFEb', 'a\uFFFDb'),
+      'U+FFFF': ('a\uFFFFb', 'a\uFFFDb'),
+      'two in a row, one for each': ('\u0001\u0002', '\uFFFD\uFFFD'),
+    };
+    for (final MapEntry(key: what, value: (given, shown)) in cases.entries) {
+      test('is written for $what', () {
+        expect(textOf(TreeErrorDetails(exception: _Says(given))), (shown, ''));
+        expect(
+          textOf(TreeErrorDetails(exception: const _Says(''), context: given)),
+          ('', shown),
+        );
+      });
+    }
+
+    test('is the first line of the message only', () {
+      for (final end in ['\n', '\r\n', '\r']) {
+        expect(textOf(TreeErrorDetails(exception: _Says('one${end}two$end'))), (
+          'one',
+          '',
+        ));
+      }
+    });
+
+    test('is not how a field of the author is written', () {
+      const value = 'a\u001B\uFFFFb';
+      RenderData? root;
+      binding.attachRoot(
+        Document(
+          painter: RecordingPainter((context) => root = context.root),
+          child: const Field('own', value),
+        ),
+      );
+      expect((root! as RenderField).value, value);
     });
   });
 }

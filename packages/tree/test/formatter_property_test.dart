@@ -630,8 +630,8 @@ void main() {
       expect((object!.name, object!.value), ('new', 2));
     });
 
-    test('refused beneath a holder leaves the document empty, and a new '
-        'object shows the next good one', () {
+    test('refused beneath a holder shows as an error node, and a new object '
+        'shows the next good one', () {
       final handle = Handle();
       var field = const Field('old', 1);
       final roots = <RenderData?>[];
@@ -645,7 +645,10 @@ void main() {
       );
       handle.change(() => field = const Field('new', [1]));
       expect(reportedBy(binding, binding.pump), [isArgumentError]);
-      expect(roots, [isA<RenderField>(), isNull]);
+      expect(roots, [
+        isA<RenderField>(),
+        isA<RenderNode>().having((node) => node.name, 'name', 'error-1'),
+      ]);
 
       handle.change(() => field = const Field('new', 2));
       binding.pump();

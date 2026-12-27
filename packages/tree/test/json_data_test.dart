@@ -603,7 +603,8 @@ void main() {
       );
     });
 
-    test('is reported when an update brings it, and shows nothing', () {
+    test('is reported when an update brings it, and shows as an error '
+        'node', () {
       final mounted = Mounted({'a': 1});
       expect(mounted.paints, 1);
       final list = <Object?>[];
@@ -612,7 +613,14 @@ void main() {
       // The one report of the frame.
       expect(() => mounted.show(list), refusesCycle('item'));
       expect(mounted.paints, 2);
-      expect(mounted.text, '{}');
+      expect(
+        mounted.text,
+        allOf(
+          startsWith('{"error-1":{"message":"Invalid argument'),
+          contains('contains itself'),
+          matches(r'"context":"building JsonData#\d+"\}\}$'),
+        ),
+      );
 
       mounted.show({'a': 2});
       expect(mounted.paints, 3);

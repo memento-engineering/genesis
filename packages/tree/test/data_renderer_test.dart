@@ -412,12 +412,18 @@ void main() {
         );
         expect(paints.last, 'n{a=1}');
 
-        // The host holds the refusal, so its whole child is gone.
+        // The host holds the refusal, so a stand-in is in place of its child.
         value = bad;
         signal.rebuild();
         expect(reportedBy(binding, binding.pump), [isArgumentError]);
         expect(paints.count, 2);
-        expect(paints.contexts.last.root, isNull);
+        expect(
+          describe(paints.contexts.last.root!),
+          allOf(
+            startsWith('error-1{message=Invalid argument'),
+            matches(r'context=building Host#\d+\}$'),
+          ),
+        );
 
         value = 2;
         signal.rebuild();
