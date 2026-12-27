@@ -291,6 +291,57 @@ void main() {
     });
   });
 
+  test('a frame makes every list again after finalizeTree gave a robbed parent '
+      'its render child back', () {
+    final surface = _SurfaceOwner((_) {});
+    final key = GlobalKey();
+    final shown = <String>[];
+    final painter = RecordingPainter(
+      (context) => shown.add(describeRendered(context.root)),
+    );
+    Component moved() => Field('moved', 1, key: key);
+    binding.attachRoot(
+      Group([
+        _Surface(owner: surface, child: const Group([])),
+        Document(
+          painter: painter,
+          child: Node(
+            'root',
+            children: [Host(moved(), (_) {}), Host(const Group([]), (_) {})],
+          ),
+        ),
+      ]),
+    );
+    expect(shown, ['"root"{"moved"=1}']);
+    final [robbed, taker] = elementsWhere(
+      binding.rootElement!,
+      (e) => e.component is Host,
+    );
+    final child = elementsWhere(robbed, (e) => e.key == key).single;
+    binding.pump();
+    expect(surface.remade, 0);
+
+    // Outside a flush: the taker takes the child, fails and is dropped.
+    taker.update(
+      Host(
+        Group([moved(), _FailsAtMount(() => true, const Group([]))]),
+        (_) {},
+      ),
+    );
+    expect(elementsWhere(robbed, (e) => e.key == key), isEmpty);
+    owner.finalizeTree();
+    expect(elementsWhere(robbed, (e) => e.key == key), [same(child)]);
+    expect(surface.remade, 0);
+
+    binding.pump();
+    expect(owner.takeErrors(), hasLength(1));
+    expect(surface.remade, 1);
+    expect(shown.last, '"root"{"moved"=1}');
+
+    binding.pump();
+    expect(surface.remade, 1);
+  });
+
   group('the frame in which a build fails', () {
     late HostState failing;
     late HostState marked;

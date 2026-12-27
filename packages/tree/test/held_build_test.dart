@@ -169,6 +169,36 @@ void main() {
       log.clear();
     });
 
+    test('is held outside a flush when the callback that is told of the drop '
+        'throws too, and both errors are reported', () {
+      final old = _childOf(part);
+      fails = true;
+      var announced = 0;
+      owner.onNeedsFlush = () {
+        announced++;
+        throw StateError('driver');
+      };
+      part.update(part.component);
+      expect(announced, 1);
+      final standIn = _childOf(part).component;
+      expect(old.active, isFalse);
+
+      owner.onNeedsFlush = null;
+      owner.flush();
+      final reports = owner.takeErrors();
+      expect(reports.map((report) => report.exception), [
+        _stateError('build'),
+        _stateError('driver'),
+      ]);
+      for (final report in reports) {
+        expect(report.context, 'building ${_describe(part)}');
+        expect(report.elements.first, _describe(part));
+      }
+      expect(standIn, _standInFor(reports.first));
+      expect(_childOf(part).component, same(standIn));
+      expect(log, ['dispose inner', 'dispose outer']);
+    });
+
     test('is held at that element, and its old child is disposed in that '
         'flush', () {
       final old = _childOf(part);

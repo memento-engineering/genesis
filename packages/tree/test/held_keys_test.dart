@@ -393,23 +393,53 @@ void main() {
       );
     });
 
-    test('left by a root mount is reported, and the root is mounted', () {
+    test('left by a root mount is reported by its finalize, and the root is '
+        'mounted', () {
       final key = GlobalKey();
-      // Two types under one key: the mount leaves the first in the tree.
-      final mounted = owner.mountRoot(
+      root = owner.mountRoot(
+        _TwoSlots(_Kept(log, key: key), _Kept(log, key: key)),
+      );
+      final report = owner.takeErrors().single;
+      expect(report.exception, duplicateOf([key]));
+      expect(report.context, 'finalizing the tree');
+      expect(owner.hasRoot, isTrue);
+      expect(root.active, isTrue);
+      expect(keyed(key), hasLength(1));
+      expect(
+        elementsWhere(root, (e) => e.component is ErrorComponent),
+        isEmpty,
+      );
+    });
+
+    test('found by a parent that a root mount builds is held there', () {
+      final key = GlobalKey();
+      root = owner.mountRoot(
         Node(
           'root',
           children: [
             Node('one', children: [_Kept(log, key: key)]),
-            _Displacing(key),
+            _Part(() => _Other(key: key)),
           ],
         ),
       );
       final report = owner.takeErrors().single;
       expect(report.exception, duplicateOf([key]));
+      expect(report.context, startsWith('building _Part#'));
       expect(owner.hasRoot, isTrue);
-      expect(mounted.active, isTrue);
+      expect(keyed(key), hasLength(1));
     });
+  });
+
+  test('a root mount gives a parent its child back when the place that took '
+      'it has let it go', () {
+    final key = GlobalKey();
+    root = owner.mountRoot(
+      _TwoSlots(_Kept(log, key: key), _Kept(log, key: key), keepsSecond: false),
+    );
+    expect(owner.errors, isEmpty);
+    expect(parentOfKeyed(key), same(root));
+    expect(log, ['init']);
+    expect(owner.needsFlush, isFalse);
   });
 
   group('finalizeTree called while an element is dirty', () {
@@ -466,11 +496,45 @@ void main() {
   });
 }
 
-/// Shows an element of another type under [key]: beneath it the first
-/// element of the key stays in the tree.
-class _Displacing extends StatelessComponent {
-  const _Displacing(this.globalKey);
-  final GlobalKey globalKey;
+/// Mounts [first] and then [second], in two slots of its own. Without
+/// [keepsSecond] it lets the second go again before its mount is over. Its
+/// rebuilds reconcile only [first].
+class _TwoSlots extends Component {
+  const _TwoSlots(this.first, this.second, {this.keepsSecond = true});
+  final Component first;
+  final Component second;
+  final bool keepsSecond;
   @override
-  Component build(BuildContext context) => _Other(key: globalKey);
+  Element createElement() => _TwoSlotsElement(this);
+}
+
+class _TwoSlotsElement extends Element {
+  _TwoSlotsElement(_TwoSlots super.component);
+  Element? _first;
+  Element? _second;
+  _TwoSlots get _slots => component as _TwoSlots;
+
+  @override
+  void mount(Element? parent, Object? slot) {
+    super.mount(parent, slot);
+    performRebuild();
+    _second = updateChild(null, _slots.second, 1);
+    if (!_slots.keepsSecond) _second = updateChild(_second, null, 1);
+  }
+
+  @override
+  void performRebuild() => _first = updateChild(_first, _slots.first, 0);
+
+  @override
+  void visitChildren(void Function(Element child) visitor) {
+    if (_first case final child?) visitor(child);
+    if (_second case final child?) visitor(child);
+  }
+
+  @override
+  void forgetChild(Element child) {
+    if (identical(_first, child)) _first = null;
+    if (identical(_second, child)) _second = null;
+    super.forgetChild(child);
+  }
 }
