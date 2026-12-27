@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.0-dev.1
 
 - **Breaking:** a dropped element is unmounted when the flush ends, not at the moment its parent drops it. Until then it is inactive: out of the tree, and still mounted. So `State.dispose`, the cleanups of `useEffect` and `TreeLifecycleParticipant.dispose` run later than they did, and a replacement's `initState` runs before the `dispose` of what it replaces. **Migration:** release something the replacement needs at once, such as a port or a lock, in the new `State.deactivate`, and take it again in `State.activate`. After a direct `Element.update` outside a flush, call `BuildOwner.finalizeTree()` where the disposals must have run, or `flush()` when an element may still be dirty: `finalizeTree` then does nothing.
 - **Breaking:** states are disposed children before parents. A parent's `State.dispose` used to run before those beneath it; so did the hook cleanups of a `HookComponent`. **Migration:** a child that needs something its parent disposes may now use it in its own `dispose`; a parent's `dispose` can no longer count on live children.
