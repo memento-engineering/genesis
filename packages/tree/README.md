@@ -128,8 +128,10 @@ MultiProvider(
 - `StateNotifierProvider` provides a `StateNotifier` and its state. Whoever
   watches the state is rebuilt when it changes.
 
-A provider disposes what it created, after everything beneath it is unmounted. It
-never disposes a value given to a `.value` constructor.
+A provider disposes what it created. A value that was replaced, or that went
+absent, is disposed when that flush ends, while the subtree is still mounted. The
+last one is disposed after everything beneath the provider is unmounted. A value
+given to a `.value` constructor is never disposed.
 
 A `StateNotifier` given to a plain `Provider` is provided as a value, and
 nothing listens to it: a change of its state rebuilds nobody. Give it to a
@@ -308,7 +310,7 @@ Each sees the values of those before it. It is a `Nest` under the name that
 | `SingleChildComponent` | `SingleChildWidget` of `nested` | the name |
 | `Consumer` | `Consumer` | no `Consumer2` to `Consumer6` |
 | `context.select` | `context.select`, `Selector` | no `Selector` component |
-| `ProxyProvider0`, `ProxyProvider` to `ProxyProvider6` | the same names | no `lazy`, no `builder`, no `updateShouldNotify` parameter; a non-nullable input that is absent leaves the proxy without a value and does not throw |
+| `ProxyProvider0`, `ProxyProvider` to `ProxyProvider6` | the same names | no `lazy`, no `builder`, no `updateShouldNotify` parameter; in `ProxyProvider` to `ProxyProvider6` a non-nullable input that is absent leaves the proxy without a value and does not throw |
 | `ProxyProviderBuilder` to `ProxyProviderBuilder6` | the same names | none |
 | `InheritedProvider` | `InheritedProvider` | a base class with a state in place of callbacks; no `lazy`, no `builder` |
 | `InheritedProviderState` | none | the hooks stand where `provider` takes `create`, `update`, `startListening` and `dispose` |
