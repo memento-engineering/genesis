@@ -5,7 +5,13 @@ import 'rect.dart';
 
 /// Everything recorded about one frame of a stage: the per-frame instrumentation
 /// surface (rebuilt elements, repainted rects, cells changed, bytes emitted)
-/// for tests and ops, reachable from the stage element (`StageElement.frames`).
+/// for tests and ops.
+///
+/// A stage keeps only its last record, in `StageElement.lastFrame`.
+/// `Stage.onFrame` collects more than the last one.
+///
+/// `onFrame` is not called for a frame whose sink threw: the record of that
+/// frame is in `StageElement.lastFrame` until the next frame is recorded.
 class FrameRecord {
   /// Creates a record; all collections are stored unmodifiable.
   FrameRecord({

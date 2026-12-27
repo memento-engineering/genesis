@@ -43,8 +43,10 @@ class AgentFailed extends AgentOutcome {
 ///
 /// Each [ask] runs a bounded self-correction loop: the model is asked to call
 /// the `render` tool; its arguments are coerced into a valid `updateComponents`
-/// message and applied; any coerce/validate failure is fed back as a tool
-/// result so the model can fix it on the next round.
+/// message and applied; any coerce/validate failure, and any error the tree
+/// reported while it took the message, is fed back as a tool result so the
+/// model can fix it on the next round. An error that was reported before the
+/// message was applied is left on the console.
 class Agent {
   /// Creates an agent driving [console] via [llm] with the given render [tool].
   Agent({
@@ -84,6 +86,11 @@ class Agent {
         lastError = 'unknown tool "${call.toolName}" — call the "render" tool';
         _feedBack(messages, call, lastError);
       } else {
+        String? rendered;
+        final errors = <Object>[];
+        // What an earlier action left is no error of this render. It stays
+        // on the console for whoever takes it next.
+        final waiting = _console.errorCount;
         try {
           final message = toUpdateComponents(call.arguments ?? const {});
           await _console.loadOrApply(message);
@@ -93,19 +100,31 @@ class Agent {
                   as List<Object?>;
           // Subtract the synthesised screen root from the count.
           final n = components.length - 1;
-          return AgentRendered('rendered $n component${n == 1 ? '' : 's'}');
+          rendered = 'rendered $n component${n == 1 ? '' : 's'}';
         } on Object catch (error) {
-          lastError = error is FormatException
-              ? error.message
-              : error.toString();
-          _feedBack(
-            messages,
-            call,
-            'ERROR: $lastError\nFix the arguments and call render again. '
-            'Remember: a flat array; integers are JSON numbers; the top '
-            'container is a box with id "content".',
-          );
+          errors.add(error);
         }
+        // The tree reports an error it caught, and the call then returns.
+        errors.addAll(
+          _console
+              .takeErrors(skip: waiting)
+              .map((details) => details.exception),
+        );
+        if (rendered != null && errors.isEmpty) return AgentRendered(rendered);
+        final texts = [
+          for (final error in errors)
+            error is FormatException ? error.message : error.toString(),
+        ];
+        lastError = texts.join('\n');
+        // One result for all of them: a tool call gets one tool result.
+        _feedBack(
+          messages,
+          call,
+          '${texts.map((text) => 'ERROR: $text').join('\n')}\n'
+          'Fix the arguments and call render again. '
+          'Remember: a flat array; integers are JSON numbers; the top '
+          'container is a box with id "content".',
+        );
       }
     }
     return AgentFailed(lastError, _maxRounds);

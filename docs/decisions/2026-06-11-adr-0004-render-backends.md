@@ -13,6 +13,7 @@ register:
   updates: []
   obsoleted-by: null
   updated-by:
+    - a-stage-keeps-only-its-last-frame-record
     - typesetting-is-a-renderer-on-the-shared-render-tree
   bead: null
   legacy-id: "ADR-0004"

@@ -93,9 +93,19 @@ class _HostState extends State<_Host> {
   );
 }
 
-StageElement _mount(TreeBinding binding, List<Component> children) {
+StageElement _mount(
+  TreeBinding binding,
+  List<Component> children, {
+  void Function(FrameRecord frame)? onFrame,
+}) {
   binding.attachRoot(
-    Stage(width: 20, height: 12, sink: RecordingSink(), children: children),
+    Stage(
+      width: 20,
+      height: 12,
+      sink: RecordingSink(),
+      onFrame: onFrame,
+      children: children,
+    ),
   );
   return binding.rootElement! as StageElement;
 }
@@ -315,14 +325,17 @@ void main() {
   test('work raised by a dispose at the end of a flush gets a follow-up '
       'frame', () async {
     late _HostState host;
+    final records = <FrameRecord>[];
     final binding = TreeBinding();
-    final stage = _mount(binding, [_Host((state) => host = state)]);
+    final stage = _mount(binding, [
+      _Host((state) => host = state),
+    ], onFrame: records.add);
 
     host.remove();
     await pumpEventQueue();
 
     expect(stage.grid.frontToString(), contains('gone'));
-    expect(stage.frames, hasLength(3));
+    expect(records, hasLength(3));
 
     binding.dispose();
   });

@@ -9,7 +9,7 @@ import 'rect.dart';
 import 'render_region.dart';
 
 /// Holds the render tree of one [Stage]: its surface, what in it is out of
-/// date, and the frames it has painted.
+/// date, and the record of its last frame.
 ///
 /// A stage's element creates it and registers it with the `TreeBinding`,
 /// whose frame calls it twice. In the render step, [flush] brings the
@@ -36,7 +36,8 @@ import 'render_region.dart';
 /// painted.
 class StageRenderOwner extends RenderOwner {
   /// Creates the owner of a stage of [width] by [height] cells that writes
-  /// to [sink] and reports each frame to [onFrame].
+  /// to [sink] and reports to [onFrame] each frame whose sink write did not
+  /// throw.
   StageRenderOwner({
     required int width,
     required int height,
@@ -58,7 +59,10 @@ class StageRenderOwner extends RenderOwner {
   // Regions that wait for a paint.
   final Set<RenderRegion> _dirty = Set.identity();
 
-  final List<FrameRecord> _frames = [];
+  FrameRecord? _lastFrame;
+
+  // How many frames were recorded: the index of the next record.
+  int _frameCount = 0;
 
   bool _needsLayout = true;
   bool _rectChanged = false;
@@ -76,8 +80,11 @@ class StageRenderOwner extends RenderOwner {
   @internal
   void Function()? checkPlace;
 
-  /// Every frame recorded so far, frame 0 first (unmodifiable view).
-  List<FrameRecord> get frames => List.unmodifiable(_frames);
+  /// The record of the last frame; null until a frame was recorded.
+  ///
+  /// It is kept before the bytes go to the sink, so a sink or an `onFrame`
+  /// that throws leaves the record of that frame here.
+  FrameRecord? get lastFrame => _lastFrame;
 
   /// The number of frames this stage took part in after frame 0.
   int get flushCount => _flushCount;
@@ -271,13 +278,14 @@ class StageRenderOwner extends RenderOwner {
     final changes = grid.swap();
     final bytes = encoder.encodeBytes(changes);
     final frame = FrameRecord(
-      index: _frames.length,
+      index: _frameCount,
       rebuilt: first ? const [] : _rebuilt,
       repainted: repainted,
       changes: changes,
       bytes: bytes,
     );
-    _frames.add(frame);
+    _frameCount++;
+    _lastFrame = frame;
     if (bytes.isNotEmpty) _sink.add(bytes);
     _onFrame?.call(frame);
   }
