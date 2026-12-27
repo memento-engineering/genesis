@@ -235,6 +235,19 @@ abstract class InheritedProviderState<T, P extends InheritedProvider<T>> {
   void dispose() {}
 }
 
+/// Package-internal: runs [callback] in the phase in which a state of a
+/// provider is initialised, so that a `watch` in it is refused, and restores
+/// the phase that was current before.
+@internal
+T runInInitStatePhase<T>(
+  InheritedProviderState<Object?, InheritedProvider<Object?>> state,
+  T Function() callback,
+) => state
+    ._elementFor('create')
+    .owner!
+    .lifecyclePhaseGuard
+    .runInPhase<T>(TreeLifecyclePhase.initState, callback);
+
 /// The mounted element of an [InheritedProvider].
 ///
 /// EXPERIMENTAL: this API may change before 1.0.
