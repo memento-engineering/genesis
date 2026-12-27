@@ -368,6 +368,38 @@ void main() {
       expect(script.log, ['didUpdateComponent a>c', 'buildWithChild']);
     });
 
+    test('a retry with the same configuration, after a build beneath failed, '
+        'is no change of configuration', () {
+      final script = _Script();
+      late HostState host;
+      final owner = _owner();
+      owner.mountRoot(
+        Host(
+          _Recording(script, child: const Leaf('x')),
+          (state) => host = state,
+        ),
+      );
+      script.log.clear();
+      var fails = true;
+      final next = _Recording(
+        script,
+        config: 'b',
+        child: _Building(
+          (_) => fails ? throw const _Boom('child') : const Leaf('y'),
+        ),
+      );
+
+      host.show(next);
+      expect(owner.flush, throwsA(isA<_Boom>()));
+      expect(script.log, ['didUpdateComponent a>b', 'buildWithChild']);
+
+      script.log.clear();
+      fails = false;
+      host.show(next);
+      owner.flush();
+      expect(script.log, ['buildWithChild']);
+    });
+
     test('a didChangeDependencies that threw is owed again', () {
       final script = _Script()
         ..onDependencies = (state) => state.context.watch<String>();
