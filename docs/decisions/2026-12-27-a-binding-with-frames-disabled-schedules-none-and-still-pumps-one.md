@@ -62,12 +62,14 @@ frame would add state and gain nothing.
 **D6. A frame that reports an error while frames are disabled buys no
 follow-up.** What was marked during it stays owed, and the next frame is an
 ordinary one. A follow-up that is withdrawn stays a follow-up, so the switch
-does not lift the bound on follow-ups.
+does not lift the bound on follow-ups. Where the bound grants no frame while
+frames are enabled, a request leaves none owed while they are disabled: that is
+so in a follow-up that reports an error too, and in a frame that throws.
 
 ### Which calls were the agent's
 
-The clause of D4 on a frame that is running, and the last sentence of D6. The
-switch, its placement and the rest are the design the owner approved.
+The clause of D4 on a frame that is running, and the last two sentences of D6.
+The switch, its placement and the rest are the design the owner approved.
 
 ### Relation to existing entries
 
