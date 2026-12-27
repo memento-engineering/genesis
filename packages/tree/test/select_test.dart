@@ -1,10 +1,13 @@
 // `context.select`: which changes of a provided value rebuild an element that
-// took a part of it, what an absent value does, what a failed build does, and
-// where the lookup may be made.
+// took a part of it, what an absent value does, what a failed build does, where
+// the lookup may be made, and what a selection answers when it is asked whether
+// a value changes it.
 //
 // The subtree beneath the provider is one instance in every configuration a
 // test shows, so only a dependency can rebuild the element under test.
 import 'package:genesis_tree/genesis_tree.dart';
+import 'package:genesis_tree/src/inherited_provider.dart'
+    show ProviderSelection;
 import 'package:test/test.dart';
 
 import 'src/fixtures.dart';
@@ -19,6 +22,15 @@ final class _Foo {
 
 final class _Boom implements Exception {
   const _Boom();
+}
+
+/// A selected value that cannot be compared.
+final class _Incomparable {
+  @override
+  bool operator ==(Object other) => throw const _Boom();
+
+  @override
+  int get hashCode => 0;
 }
 
 /// Runs [onBuild] in its build, and counts the builds.
@@ -733,6 +745,42 @@ void main() {
         ),
         throwsArgumentError,
       );
+    });
+  });
+
+  group('asking whether a value changes a selection', () {
+    test('does not change it', () {
+      final first = _Foo(1, 1);
+      final other = _Foo(2, 1);
+      final selection = ProviderSelection<_Foo, int>((foo) => foo.a)
+        ..resolve(first);
+
+      expect(selection.isChangedBy(other), isTrue);
+      expect(selection.isChangedBy(other), isTrue, reason: 'asked again');
+      expect(selection.isChangedBy(first), isFalse);
+    });
+
+    test('answers true when no result is kept', () {
+      final selection = ProviderSelection<_Foo, int>((foo) => foo.a);
+      expect(selection.hasOutcome, isFalse);
+      expect(selection.isChangedBy(_Foo(1, 1)), isTrue);
+    });
+
+    test('answers true when the selector throws', () {
+      final selection = ProviderSelection<_Foo, int>(
+        (foo) => foo.a == 2 ? throw const _Boom() : foo.a,
+      )..resolve(_Foo(1, 1));
+      expect(selection.outcome, 1);
+      expect(selection.isChangedBy(_Foo(2, 1)), isTrue);
+    });
+
+    test('answers true when the comparison throws', () {
+      // A new instance each time, so the two are never identical.
+      final selection = ProviderSelection<_Foo, _Incomparable>(
+        (_) => _Incomparable(),
+      )..resolve(_Foo(1, 1));
+      expect(selection.outcome, isA<_Incomparable>());
+      expect(selection.isChangedBy(_Foo(1, 1)), isTrue);
     });
   });
 }
