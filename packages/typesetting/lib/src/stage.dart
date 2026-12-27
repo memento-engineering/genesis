@@ -109,6 +109,12 @@ class StageElement extends RenderElement {
   /// Every frame recorded so far, frame 0 first (unmodifiable view).
   List<FrameRecord> get frames => _owned.frames;
 
+  /// The record of the last frame; null until a frame was recorded.
+  ///
+  /// It is kept before the bytes go to the sink, so a sink or an `onFrame`
+  /// that throws leaves the record of that frame here.
+  FrameRecord? get lastFrame => _owned.lastFrame;
+
   /// The number of frames this stage took part in after frame 0.
   int get flushCount => _owned.flushCount;
 
