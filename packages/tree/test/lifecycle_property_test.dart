@@ -14,6 +14,7 @@ import 'package:genesis_tree/src/element.dart'
 import 'package:test/test.dart';
 
 import 'src/fixtures.dart';
+import 'src/recording_build_owner.dart';
 
 /// Seeds run by each test.
 const _seedCount = 4000;
@@ -112,7 +113,7 @@ class LifecycleRun {
   final LifecycleMode mode;
   final String name;
 
-  final BuildOwner owner = BuildOwner();
+  final RecordingBuildOwner owner = RecordingBuildOwner();
   late final Element root;
   late Node rootComponent;
 
@@ -526,8 +527,22 @@ class LifecycleRun {
 
   // --- Steps -----------------------------------------------------------------
 
+  /// Takes the errors reported since the last call. The only one that may be
+  /// reported is an injected dispose fault, caught by a finalize.
+  List<Object> _takeReported() => [
+    for (final report in owner.takeErrors())
+      if (report case TreeErrorDetails(
+        exception: final _Injected error,
+        context: 'finalizing the tree',
+      ) when error.fault == _Fault.dispose)
+        error
+      else
+        _fail('an unexpected report: $report'),
+  ];
+
   /// Runs [work] and then flushes until nothing is owed, or [_maxFlushes]
-  /// times, as a driver that catches errors does. Returns the errors.
+  /// times, as a driver that catches errors does. Returns the errors, those
+  /// that were reported included.
   List<Object> _drive(List<void Function()> work) {
     final errors = <Object>[];
     void attempt(void Function() call) {
@@ -539,6 +554,7 @@ class LifecycleRun {
           _fail('an unexpected error: $error');
         }
       }
+      errors.addAll(_takeReported());
     }
 
     work.forEach(attempt);
@@ -741,7 +757,10 @@ class LifecycleRun {
     _record('unmount');
     try {
       owner.unmountRoot();
-    } on _Injected catch (_) {}
+    } on _Injected catch (error) {
+      if (error.fault != _Fault.deactivate) _fail('a dispose fault was thrown');
+    }
+    _takeReported();
     if (root.mounted) _fail('the root is mounted after unmountRoot');
     _checkStateCounts();
     if (_liveStates.isNotEmpty) _fail('a state was never disposed');

@@ -11,6 +11,7 @@ import 'package:genesis_tree/rendering.dart';
 import 'package:test/test.dart';
 
 import 'src/painting_render_owner.dart';
+import 'src/recording_build_owner.dart';
 
 /// Thrown on purpose by a component of this file.
 class Planned implements Exception {
@@ -341,7 +342,7 @@ class HostState extends State<Host> {
 }
 
 /// Counts the frames that run on it.
-class CountingOwner extends BuildOwner {
+class CountingOwner extends RecordingBuildOwner {
   int flushes = 0;
   @override
   List<Element> flush() {
@@ -437,6 +438,21 @@ class Fuzz {
 
   /// What the last [attempt] threw, or null.
   Object? error;
+
+  /// How many errors of a disposal were reported.
+  int reportedDisposals = 0;
+
+  /// Takes what was reported to [owner], which may only be an error that this
+  /// test provokes in a disposal.
+  void takeReports(CountingOwner owner) {
+    for (final report in owner.takeErrors()) {
+      final error = report.exception;
+      if (error is! Planned || error.what != 'dispose') {
+        fail('an unexpected report: $report');
+      }
+      reportedDisposals++;
+    }
+  }
 
   /// How many frames had a build that threw.
   int failedBuilds = 0;
@@ -559,6 +575,7 @@ void _run(Fuzz fuzz, int seed, {required int steps}) {
     final surfaces = fuzz.made.whereType<SurfaceElement>();
     final painted = {for (final s in surfaces) s: s.screen.paints.length};
     final threw = fuzz.attempt(work);
+    fuzz.takeReports(owner);
     if (owner.flushes == flushes) {
       // A microtask whose frame a pump has run since.
       if (threw) fail('$reason: threw outside a frame');
@@ -696,7 +713,8 @@ void _run(Fuzz fuzz, int seed, {required int steps}) {
             }
           }
           if (fuzz.chance(10)) {
-            if (fuzz.attempt(binding.owner.finalizeTree)) loose = true;
+            if (fuzz.attempt(owner.finalizeTree)) loose = true;
+            fuzz.takeReports(owner);
           }
         default:
           host.show(fuzz.tree());
@@ -728,6 +746,7 @@ void _run(Fuzz fuzz, int seed, {required int steps}) {
     state.failOnDispose = false;
   }
   binding.dispose();
+  fuzz.takeReports(owner);
   for (final element in fuzz.made) {
     if (element.shape.owner != null || element.shape.parent != null) {
       fail('seed $seed: attached after dispose');
@@ -769,6 +788,7 @@ void main() {
     var good = 0;
     var away = 0;
     var failedBuilds = 0;
+    var disposals = 0;
     final failures = <String>[];
     for (var seed = from; seed < from + seeds; seed++) {
       try {
@@ -777,6 +797,7 @@ void main() {
         good += fuzz.good;
         away += fuzz.awayMarks;
         failedBuilds += fuzz.failedBuilds;
+        disposals += fuzz.reportedDisposals;
       } catch (error, stackTrace) {
         failures.add('seed $seed: $error\n$stackTrace');
       }
@@ -790,6 +811,7 @@ void main() {
     expect(good, greaterThan(seeds));
     expect(away, greaterThan(seeds ~/ 10));
     expect(failedBuilds, greaterThan(seeds ~/ 10));
+    expect(disposals, greaterThan(seeds ~/ 10));
   }, timeout: const Timeout(Duration(minutes: 10)));
 
   group('a renderer that paints object by object', () {

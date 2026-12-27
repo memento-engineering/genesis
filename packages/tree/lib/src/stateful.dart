@@ -188,7 +188,7 @@ class StatefulElement extends BuildableElement {
   @override
   void unmount() {
     // The element reaches its end even when the state's dispose throws: the
-    // error propagates, and nothing is left half unmounted.
+    // owner reports the error, and nothing is left half unmounted.
     try {
       owner!.lifecyclePhaseGuard.runInPhase<void>(
         TreeLifecyclePhase.dispose,

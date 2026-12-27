@@ -26,6 +26,7 @@ export 'src/element.dart'
         InheritedElementBase,
         buildFailedAtOrAbove,
         deactivateRecursively,
+        describeElementChain,
         inactiveElementError,
         markDirtyUnscheduled,
         mayBeStalePlaces,

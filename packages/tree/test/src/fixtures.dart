@@ -122,7 +122,7 @@ void takeDown(Element element) {
   Object? firstError;
   StackTrace? firstStackTrace;
   deactivateRecursively(element);
-  unmountRecursively(element, (error, stackTrace) {
+  unmountRecursively(element, (error, stackTrace, _, _) {
     firstError ??= error;
     firstStackTrace ??= stackTrace;
   });

@@ -540,8 +540,8 @@ class BuildOwner {
   ///
   /// Subtrees come down deepest first, and within one, children before
   /// parents, so a `State.dispose` runs after those of the states beneath it.
-  /// Every unmount that is owed runs even when one throws; the first error is
-  /// rethrown once all have run.
+  /// Every unmount that is owed runs even when one throws. Each error is
+  /// delivered to [reportError] in a report of its own, and none is thrown.
   ///
   /// [flush] does this after its build pass, so a tree driven by flushes
   /// never needs to call it. Call it after a reconcile made outside a flush
@@ -574,14 +574,24 @@ class BuildOwner {
   // also files elements that an update cascade has built since.
   bool get _buildsOwed => _dirtyElements.any((element) => element.dirty);
 
-  void _finalize() {
-    Object? firstError;
-    StackTrace? firstStackTrace;
-    void keepFirst(Object error, StackTrace stackTrace) {
-      firstError ??= error;
-      firstStackTrace ??= stackTrace;
-    }
+  // Files the report of an error caught while the tree did [context].
+  // [elements] is the chain of the element it came from, if there is one.
+  void _fileCaught(
+    String context,
+    Object error,
+    StackTrace stackTrace, [
+    List<String> elements = const [],
+  ]) => fileError(
+    TreeErrorDetails(
+      exception: error,
+      stack: stackTrace,
+      context: context,
+      elements: elements,
+    ),
+  );
 
+  void _finalize() {
+    const context = 'finalizing the tree';
     _finalizing = true;
     try {
       // An unmount is user code and may drop further elements or defer
@@ -593,7 +603,15 @@ class BuildOwner {
         for (final element in batch) {
           // Taken back by a reconcile that an earlier unmount made.
           if (element.active) continue;
-          unmountRecursively(element, keepFirst);
+          unmountRecursively(
+            element,
+            (error, stackTrace, element, parent) => _fileCaught(
+              context,
+              error,
+              stackTrace,
+              describeElementChain(element, parent),
+            ),
+          );
         }
         if (_inactiveElements.isNotEmpty) continue;
         final deferred = List.of(_afterFinalize);
@@ -604,12 +622,20 @@ class BuildOwner {
           try {
             callback();
           } catch (error, stackTrace) {
-            keepFirst(error, stackTrace);
+            _fileCaught(context, error, stackTrace);
           }
         }
       }
     } finally {
       _finalizing = false;
+    }
+
+    // Only an [onNeedsFlush] callback throws here.
+    Object? firstError;
+    StackTrace? firstStackTrace;
+    void keepFirst(Object error, StackTrace stackTrace) {
+      firstError ??= error;
+      firstStackTrace ??= stackTrace;
     }
 
     final duplicates = _settleMovedKeys(keepFirst);
@@ -864,7 +890,8 @@ class BuildOwner {
   /// A mount made outside a flush also ends as a flush does, as
   /// [finalizeTree] describes. A [GlobalKey] that the mounted tree uses at
   /// two places therefore throws here, and the mount is unwound like any
-  /// other that throws.
+  /// other that throws. A disposal that throws there does not fail the mount:
+  /// its error is reported and the root stays mounted.
   ///
   /// The errors the tree caught are delivered to [reportError] last, when the
   /// root is mounted. A mount that fails delivers nothing, and drops the
@@ -971,7 +998,7 @@ class BuildOwner {
     }
     // A teardown error never replaces the mount error the caller is owed; an
     // element whose own teardown threw stays as that teardown left it.
-    void drop(Object error, StackTrace stackTrace) {}
+    void drop(Object _, StackTrace _, Element _, Element? _) {}
     for (final element in live.reversed) {
       if (attached.contains(element) || !element.mounted) continue;
       try {

@@ -2,6 +2,7 @@ import 'package:genesis_tree/genesis_tree.dart';
 import 'package:test/test.dart';
 
 import 'src/fixtures.dart';
+import 'src/recording_build_owner.dart';
 
 /// A scriptable stateful component. [builder] is read on every build, so a
 /// test changes what is built by changing the variables it closes over.
@@ -357,7 +358,7 @@ void main() {
   test('a flush asked for from a dispose is refused, and the element it would '
       'have taken is not lost', () {
     final log = <String>[];
-    final owner = BuildOwner();
+    final owner = RecordingBuildOwner();
     final g = GlobalKey();
     var drop = false;
     var qHolds = false;
@@ -412,14 +413,14 @@ void main() {
     drop = true;
     r.refresh();
 
+    // The refusal leaves the dispose, so it is reported as its error.
+    owner.flush();
     expect(
-      owner.flush,
-      throwsA(
-        isA<StateError>().having(
-          (e) => e.message,
-          'message',
-          contains('BuildOwner.flush() called while'),
-        ),
+      owner.takeErrors().single.exception,
+      isA<StateError>().having(
+        (e) => e.message,
+        'message',
+        contains('BuildOwner.flush() called while'),
       ),
     );
     expect(disposed, [same(first)]);
@@ -429,6 +430,7 @@ void main() {
     expect(element.active, isTrue);
     expect(built.last, isNot(same(first)));
     expect(disposed, [same(first)]);
+    expect(owner.errors, isEmpty);
   });
 
   group('a move under a new provider, after a lookup that found nothing,', () {

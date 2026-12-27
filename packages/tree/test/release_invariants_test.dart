@@ -7,6 +7,7 @@ import 'package:genesis_tree/genesis_tree.dart';
 import 'package:test/test.dart';
 
 import 'src/fixtures.dart';
+import 'src/recording_build_owner.dart';
 
 bool get _assertionsEnabled {
   var enabled = false;
@@ -349,21 +350,20 @@ void main() {
     ('watch', (context) => context.watch<int>()),
   ]) {
     test('context.$name in State.dispose throws StateError', () {
-      final owner = BuildOwner();
+      final owner = RecordingBuildOwner();
       owner.mountRoot(
         InheritedComponent<int>(
           value: 7,
           child: Provider<int>.value(7, child: _LookupAtDispose(lookup)),
         ),
       );
+      owner.unmountRoot();
       expect(
-        owner.unmountRoot,
-        throwsA(
-          isA<StateError>().having(
-            (error) => error.message,
-            'message',
-            contains('while a State is being disposed'),
-          ),
+        owner.errors.single.exception,
+        isA<StateError>().having(
+          (error) => error.message,
+          'message',
+          contains('while a State is being disposed'),
         ),
       );
     });
