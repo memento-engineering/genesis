@@ -97,6 +97,226 @@ before 1.0:
   single-child *chain* vocabulary: each link wraps the next, and `Nest` stacks
   a list of links into a vertical spine down to one leaf (composes vertically).
 
+## Providers
+
+A provider makes a value available to everything beneath it. The value is
+created when the provider is mounted, always: there is no `lazy`. A `create`
+runs even if nothing ever asks for the value. This is the difference most likely
+to surprise a reader who knows Flutter's `provider`, which creates a value when
+it is first read. Providers are part of the composition layer and are
+**experimental** too.
+
+```dart
+MultiProvider(
+  providers: [
+    Provider<Settings>(create: (context) => Settings()),
+    ProxyProvider<Settings, Client>(
+      update: (context, settings, previous) => Client(settings),
+      dispose: (client) => client.close(),
+    ),
+    StateNotifierProvider<Counter, int>(create: (context) => Counter()),
+  ],
+  child: const App(),
+)
+```
+
+- `Provider` provides a value it creates once, or one it is given with
+  `Provider.value(value: ...)`.
+- `ProxyProvider` derives its value from one other value, and `ProxyProvider2` to
+  `ProxyProvider6` from more. `ProxyProvider0` has no declared input: its
+  `update` calls `watch` itself.
+- `StateNotifierProvider` provides a `StateNotifier` and its state. Whoever
+  watches the state is rebuilt when it changes.
+
+A provider disposes what it created, after everything beneath it is unmounted. It
+never disposes a value given to a `.value` constructor.
+
+A `StateNotifier` given to a plain `Provider` is provided as a value, and
+nothing listens to it: a change of its state rebuilds nobody. Give it to a
+`StateNotifierProvider`.
+
+### A value that may be absent
+
+Whether absence is an error follows the type argument:
+
+| Call | When no provider is above, or the nearest one holds no value |
+|---|---|
+| `context.watch<T>()`, `context.read<T>()` | throws a `StateError` that names the type and the element |
+| `context.watch<T?>()`, `context.read<T?>()` | returns null |
+
+`Provider<T>` and `Provider<T?>` are found by the same lookups. A provider may
+hold no value for a time, and null is no value. It stays mounted then, and so does
+everything beneath it. It hides an outer provider of the same type, and whoever
+watches it is rebuilt when a value arrives. So a service can come and go:
+
+```dart
+ProxyProvider0<SomeService?>(
+  update: (context, previous) =>
+      context.watch<Settings>().enabled ? previous ?? SomeService() : null,
+  dispose: (service) => service?.dispose(),
+  child: const App(),
+)
+```
+
+The inputs of a `ProxyProvider` follow the same rule. While a non-nullable input
+is absent, `update` is not called and the proxy holds no value. A nullable input
+that is absent reaches `update` as null.
+
+### A provider of your own
+
+Extend `InheritedProvider` and `InheritedProviderState` for a provider that
+replaces its value by itself. In this example `Address` and `Connection` are
+classes of yours, and `Timer` comes from `dart:async`:
+
+```dart
+/// Provides a [Connection] to the [Address] above it. Opens a new one when the
+/// address changes, and every hour.
+final class ConnectionProvider extends InheritedProvider<Connection> {
+  const ConnectionProvider({super.child, super.key});
+
+  @override
+  InheritedProviderState<Connection, ConnectionProvider> createState() =>
+      _ConnectionProviderState();
+}
+
+final class _ConnectionProviderState
+    extends InheritedProviderState<Connection, ConnectionProvider> {
+  late final Timer _hourly;
+  late Address _address;
+
+  @override
+  void initState() {
+    _hourly = Timer.periodic(
+      const Duration(hours: 1),
+      (_) => setValue(Connection(_address)),
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    _address = context.watch<Address>();
+    setValue(Connection(_address));
+  }
+
+  @override
+  void disposeValue(Connection value) => value.close();
+
+  @override
+  void dispose() => _hourly.cancel();
+}
+```
+
+- `initState` runs once, and `watch` is refused in it. `didChangeDependencies`
+  runs after it, and again when a watched value has changed.
+- `setValue` takes effect at once inside a hook of the provider. At any other
+  time, as in the timer above, it waits and is delivered shortly after.
+  `clearValue` leaves the provider with no value.
+- `disposeValue` runs for a replaced value when the flush has ended, after the
+  states that the flush dropped, and for the last one after the subtree is
+  unmounted.
+- `updateShouldNotify` compares with `==` unless it is overridden. A state that
+  disposes its values and whose values can be equal overrides it to return true,
+  so that nobody keeps a value that is about to be disposed.
+
+### A notifier that reaches other values
+
+A `StateNotifier` that mixes in `LocatorMixin` reaches what is provided above
+it, when `StateNotifierProvider(create:)` created it. The provider calls
+`initState()` once and then `update(watch)`. It calls `update` again when
+something that `update` watched has changed, and not when only the parent was
+rebuilt. `read` is for a call made now, in the notifier's own methods. Both throw
+a `DependencyNotFoundException` when a value of a non-nullable type is absent.
+A notifier given to `StateNotifierProvider.value` is not driven.
+
+Nothing is looked up from the notifier's `dispose`. A notifier that must call
+something then keeps what it watched in `update`, replaces it at each `update`,
+and calls what it kept.
+
+Work that finishes later may finish after a newer `update` has started. Count the
+passes, and drop the result of an old one. `Forecast` and `Client` are classes of
+yours, and `unawaited` comes from `dart:async`:
+
+```dart
+/// Holds the forecast of the [Client] above it, and null until it is loaded.
+class Weather extends StateNotifier<Forecast?> with LocatorMixin {
+  Weather() : super(null);
+
+  var _pass = 0;
+
+  @override
+  void update(Locator watch) {
+    final pass = ++_pass;
+    final client = watch<Client>();
+    unawaited(_load(client, pass));
+  }
+
+  Future<void> _load(Client client, int pass) async {
+    final result = await client.fetch();
+    if (pass != _pass || !mounted) return;
+    state = result;
+  }
+}
+```
+
+Nobody awaits `_load`, so an error of `fetch` is unhandled. Catch it inside
+`_load` where it can happen.
+
+### `select`, `Consumer`, `Provider.of` and `MultiProvider`
+
+`context.select` binds a build to one part of a value, so that a change of the
+rest does not rebuild it:
+
+```dart
+final name = context.select<User, String>((user) => user.name);
+```
+
+Lists, sets and maps are compared by their contents. Call it from a build only,
+and select data: take an object that a provider disposes with `watch`.
+
+`Consumer` hands a value to a builder. Its context is beneath a provider that the
+same build mounts, and its `child` is not built again when the value changes:
+
+```dart
+Provider<Settings>(
+  create: (context) => Settings(),
+  child: Consumer<Settings>(
+    builder: (context, settings, child) => Title(settings.name, child),
+    child: const Body(),
+  ),
+)
+```
+
+`Provider.of<T>(context)` is `context.watch<T>()`, and
+`Provider.of<T>(context, listen: false)` is `context.read<T>()`.
+
+`MultiProvider` stacks several providers over one child, the first outermost.
+Each sees the values of those before it. It is a `Nest` under the name that
+`provider` uses.
+
+### Beside `provider` and `flutter_state_notifier`
+
+| `genesis_tree` | Counterpart | What differs |
+|---|---|---|
+| `Provider`, `Provider.value` | `Provider`, `Provider.value` | no `lazy`, no `builder`, no `updateShouldNotify` parameter |
+| `Provider.of` | `Provider.of` | no check that a listening call is made in a build |
+| `ProviderCreate` | `Create` | the name |
+| `ProviderDispose` | `Dispose` | the name, and it is given no context |
+| `ProviderBuildContext`: `watch`, `read`, `select` | `WatchContext`, `ReadContext`, `SelectContext` | one extension for three |
+| `StateError` | `ProviderNotFoundException`, `ProviderNullException` | one error with one message for two exception types |
+| `MultiProvider` | `MultiProvider` | no `builder` |
+| `Nest` | `Nested` of `nested` | the name |
+| `SingleChildComponent` | `SingleChildWidget` of `nested` | the name |
+| `Consumer` | `Consumer` | no `Consumer2` to `Consumer6` |
+| `context.select` | `context.select`, `Selector` | no `Selector` component |
+| `ProxyProvider0`, `ProxyProvider` to `ProxyProvider6` | the same names | no `lazy`, no `builder`, no `updateShouldNotify` parameter; a non-nullable input that is absent leaves the proxy without a value and does not throw |
+| `ProxyProviderBuilder` to `ProxyProviderBuilder6` | the same names | none |
+| `InheritedProvider` | `InheritedProvider` | a base class with a state in place of callbacks; no `lazy`, no `builder` |
+| `InheritedProviderState` | none | the hooks stand where `provider` takes `create`, `update`, `startListening` and `dispose` |
+| `InheritedProviderElement` | none that is public | it is not extended |
+| `StateNotifierProvider`, `StateNotifierProvider.value` | the same names in `flutter_state_notifier` | no `lazy`, no `builder`; `create` must return a notifier that nothing listens to |
+| `StateNotifier`, `Locator`, `DependencyNotFoundException` | the same names in `state_notifier` | none, they are exported from there |
+| `LocatorMixin` | `LocatorMixin` of `state_notifier` | `update` does not run on a rebuild of the parent |
+
 ## Element purity invariant
 
 `Element` stays exactly **identity + lifecycle + keyed reconcile + dirtiness +
@@ -142,9 +362,10 @@ binding.attachRoot(const App());
 
 The first mark after a frame schedules the next one in a microtask;
 `binding.pump()` runs one at once, which is what a test calls. A notifier
-that changes while the tree is building, or a provider that mounts or
-unmounts then, is held until the build step is over, and its watchers build
-in the next frame. One binding serves any number of renderers in the same tree.
+that changes while the tree is building, or a provider whose value is set
+outside its own hooks then, is held until the build step is over, and its
+watchers build in the next frame. One binding serves any number of renderers
+in the same tree.
 
 A render step, a paint step or a held change that throws is reported to
 `BuildOwner.reportError`. The other renderers get their turn, and nothing is
