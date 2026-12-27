@@ -954,6 +954,49 @@ void main() {
         },
       );
     }
+
+    for (final byParent in [true, false]) {
+      test('a render step that dropped its own render root names where it '
+          'stood, dropped by '
+          '${byParent ? 'its parent' : 'an element further up'}', () {
+        final scene = _Scene();
+        late final List<Object> stood;
+        late final _Surface surface;
+        surface = _Surface(
+          renderOwner: _FlushingOwner(() {
+            stood = _chainOf(scene.binding, surface);
+            scene.binding.rootElement!.update(const _Group([]));
+            throw StateError('render');
+          }),
+        );
+        scene.binding.attachRoot(
+          _Group([if (byParent) surface else _Build((_) => surface)]),
+        );
+        final report = scene.takeErrors().single;
+        expect(report.exception, _stateError('render'));
+        expect(report.context, 'running the render step of _FlushingOwner');
+        expect(
+          (scene.binding.rootElement! as MultiChildElement).children,
+          isEmpty,
+        );
+        expect(stood, hasLength(byParent ? 3 : 4));
+        expect(report.elements, equals(stood));
+      });
+    }
+
+    test('a step that throws under a render owner without a root element '
+        'names none', () {
+      final scene = _Scene()..attach();
+      final rootless = _FlushingOwner(() => throw StateError('render'));
+      scene.binding
+        ..addRenderOwner(rootless)
+        ..pump();
+      expect(rootless.root, isNull);
+      final report = scene.takeErrors().single;
+      expect(report.exception, _stateError('render'));
+      expect(report.context, 'running the render step of _FlushingOwner');
+      expect(report.elements, isEmpty);
+    });
   });
 
   group('an override in a pump', () {
