@@ -18,7 +18,7 @@ export 'package:state_notifier/state_notifier.dart'
 export 'src/binding.dart';
 export 'src/build_context.dart' hide createBuildContext, createTreeContext;
 export 'src/build_owner.dart';
-export 'src/buildable_element.dart';
+export 'src/buildable_element.dart' hide isBuildCallRunning;
 export 'src/component.dart';
 export 'src/consumer.dart';
 export 'src/element.dart'
@@ -30,6 +30,7 @@ export 'src/element.dart'
         deactivateRecursively,
         describeElementChain,
         inactiveElementError,
+        lastBuildFailed,
         markDirtyUnscheduled,
         mayBeStalePlaces,
         mountOrderOf,
