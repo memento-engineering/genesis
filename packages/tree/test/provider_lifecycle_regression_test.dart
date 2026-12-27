@@ -10,8 +10,9 @@ const _g = GlobalValueKey<String>('g');
 class _V {
   _V(this.name);
   final String name;
-  bool dead = false;
-  void kill() => dead = true;
+  int kills = 0;
+  bool get dead => kills > 0;
+  void kill() => kills++;
 }
 
 /// A State whose hooks are callbacks.
@@ -72,28 +73,43 @@ class _Participant with TreeLifecycleParticipant {
 }
 
 void main() {
-  group('a ProxyProvider that loses and regains its input', () {
+  group('a ProxyProvider that loses its input and finds it again', () {
     late List<_V> made;
+    late List<_V?> previous;
+    // Whether the first value was live in each build of the watcher.
+    late List<bool> firstLive;
     _V? watched;
 
     setUp(() {
       made = [];
+      previous = [];
+      firstLive = [];
       watched = null;
     });
 
+    _V makeNew() {
+      final value = _V('v${made.length + 1}');
+      made.add(value);
+      return value;
+    }
+
     // The place without a String comes first, so that a move back to the place
     // under the provider drops the old position before it builds the new one.
-    Component tree({required bool under, Component? extra}) {
+    Component tree({
+      required bool under,
+      Component? extra,
+      _V Function()? make,
+    }) {
       final proxy = ProxyProvider<String, _V>(
         key: _g,
-        update: (_, _, _) {
-          final value = _V('v${made.length + 1}');
-          made.add(value);
-          return value;
+        update: (_, _, last) {
+          previous.add(last);
+          return (make ?? makeNew)();
         },
         dispose: (v) => v.kill(),
         child: _Fn((context) {
           watched = context.watch<_V?>();
+          if (made.isNotEmpty) firstLive.add(!made.first.dead);
           return const Leaf('w');
         }),
       );
@@ -110,36 +126,62 @@ void main() {
       );
     }
 
-    // The value the proxy provides now is the only one not yet disposed.
+    // After the flush that finished: a second value took the place of the
+    // first, and the one the proxy provides is the only one not disposed.
     void expectOnlyCurrentAlive(BuildOwner owner) {
+      expect(previous, [null, null]);
+      expect(made, hasLength(2));
+      expect(firstLive, everyElement(isTrue));
+      expect(made.first.dead, isTrue);
       expect(watched, same(made.last));
       expect(made.where((v) => !v.dead), [same(watched)]);
       owner.unmountRoot();
-      expect(made.where((v) => !v.dead), isEmpty);
+      expect([for (final v in made) v.kills], [1, 1]);
     }
 
-    test('across a flush that threw keeps its live value', () {
+    test('across a flush that threw makes a new value, and the first is '
+        'disposed when a flush has finished', () {
       late HostState host;
       final owner = BuildOwner()
         ..mountRoot(Host(tree(under: true), (s) => host = s));
       host.show(tree(under: false, extra: const Bomb()));
       expect(owner.flush, throwsStateError);
       expect(watched, isNull);
+      expect(made.single.dead, isFalse);
       host.show(tree(under: true));
       owner.flush();
       expectOnlyCurrentAlive(owner);
     });
 
-    test('before one finalize keeps its live value', () {
+    test('before one finalize makes a new value, and the first is disposed '
+        'when the flush has ended', () {
       final owner = BuildOwner();
       final root = owner.mountRoot(tree(under: true));
       root.update(tree(under: false));
       expect(watched, isNull);
       root.update(tree(under: true));
-      expect(watched!.dead, isFalse);
+      expect(made, hasLength(2));
+      expect(made.first.dead, isFalse);
       // The watcher is dirty, so finalizeTree() would wait for this flush.
       owner.flush();
       expectOnlyCurrentAlive(owner);
+    });
+
+    test('and whose update returns the identical value keeps it', () {
+      final only = _V('only');
+      final owner = BuildOwner();
+      Component place({required bool under}) =>
+          tree(under: under, make: () => only);
+      final root = owner.mountRoot(place(under: true));
+      root.update(place(under: false));
+      expect(watched, isNull);
+      root.update(place(under: true));
+      owner.flush();
+      expect(previous, [null, null]);
+      expect(watched, same(only));
+      expect(only.kills, 0);
+      owner.unmountRoot();
+      expect(only.kills, 1);
     });
   });
 
