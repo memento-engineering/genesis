@@ -16,6 +16,7 @@ register:
     - a38-domain-authoring-rule-a-component-s-build-must-not-key-a
   obsoleted-by: null
   updated-by:
+    - a-build-that-throws-is-held-at-its-element
     - a-global-key-moves-an-element-and-finds-none
     - a-kept-handle-is-watched-and-nothing-is-looked-up-at-disposal
     - build-owner-entry-points-refuse-re-entry-and-announce-once

@@ -17,7 +17,8 @@ register:
   updates:
     - "failed-root-mount-unwinds-what-it-mounted"
   obsoleted-by: null
-  updated-by: []
+  updated-by:
+    - a-build-that-throws-is-held-at-its-element
   bead: "genesis-ztf"
   legacy-id: null
 ---

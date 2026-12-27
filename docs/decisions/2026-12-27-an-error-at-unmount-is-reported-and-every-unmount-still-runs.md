@@ -22,7 +22,8 @@ register:
     - "a29-sprout-a-hooks-style-stateful-primitive-in-tree-s-compos"
     - "consumers-of-the-tree-follow-the-element-lifecycle"
   obsoleted-by: null
-  updated-by: []
+  updated-by:
+    - a-build-that-throws-is-held-at-its-element
   bead: "genesis-2pc"
   legacy-id: null
 ---
