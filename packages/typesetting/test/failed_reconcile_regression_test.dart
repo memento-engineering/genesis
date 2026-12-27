@@ -75,6 +75,16 @@ Stage _reorderScene({
   );
 }
 
+/// The text of each row that [stage] shows, without the borders of its boxes
+/// and without the empty rows. The line of a stand-in is given as far as it
+/// fits inside a box.
+List<String> _rows(StageElement stage) => [
+  for (final row in stage.grid.frontToString().split('\n'))
+    if (row.replaceAll(RegExp('[│┌┐└┘─]'), '').trim() case final text
+        when text.isNotEmpty)
+      text.startsWith('building') ? 'building' : text,
+];
+
 void main() {
   group('a direct update of a stage in which a build throws after a '
       'reorder', () {
@@ -104,9 +114,8 @@ void main() {
           );
         addTearDown(binding.dispose);
         final stage = binding.rootElement! as StageElement;
-        String order() =>
-            stage.grid.frontToString().replaceAll(RegExp('[^abnok0-9]'), '');
-        expect(order(), 'abn0ok');
+        String order() => _rows(stage).join(' ');
+        expect(order(), 'a b n0 ok');
 
         stage.update(
           _reorderScene(
@@ -120,14 +129,14 @@ void main() {
         expect(records, hasLength(1));
         await pumpEventQueue();
         expect(owner.errors.single.exception, isA<StateError>());
-        // The stand-in draws nothing.
-        expect(order(), 'ban0');
+        // The stand-in is one line, in the place of the failed child.
+        expect(order(), 'b a n0 building');
         expect(records, hasLength(2));
 
         live.set(1);
         await pumpEventQueue();
 
-        expect(order(), 'ban1');
+        expect(order(), 'b a n1 building');
         expect(records, hasLength(3));
         expect(stage.lastFrame!.repainted, hasLength(1));
       });

@@ -189,7 +189,12 @@ void main() {
       );
       await pumpEventQueue();
       expect(stage.grid.frontToString(), contains('cargo'));
-      expect(stage.region.regions, hasLength(2));
+      // The two boxes, with the stand-in of the bomb between them.
+      expect(stage.region.regions, [
+        isA<RenderBox>(),
+        isA<RenderText>(),
+        isA<RenderBox>(),
+      ]);
     });
     expect(errors, isEmpty);
     expect(owner.errors.map((report) => report.exception), [
