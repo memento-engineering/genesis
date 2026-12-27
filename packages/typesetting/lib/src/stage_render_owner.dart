@@ -25,12 +25,17 @@ import 'render_region.dart';
 ///
 /// A repaint or a relayout asked for while the stage paints, by a painter,
 /// by the sink or by `onFrame`, is not dropped: it is served by one
-/// follow-up frame, into which every such request coalesces.
+/// follow-up frame, into which every such request coalesces. When the frame
+/// throws, or when an error is reported in it and it is itself the follow-up
+/// of a frame that reported one, it gets no follow-up. The request then stays
+/// owed until something else asks for a frame.
 ///
-/// When a step throws, the error reaches the caller of the frame. Regions
-/// the paint step had not reached stay dirty and an unfinished relayout
-/// stays owed, and both are served by the next frame that is asked for. A
-/// region whose own paint threw counts as attempted and is not retried.
+/// When a step throws, the binding reports the error to the build owner,
+/// through `BuildOwner.reportError`, and the frame goes on. Regions the
+/// paint step had not reached stay dirty and an unfinished relayout stays
+/// owed, and both are served by the next frame that runs: they ask for none
+/// themselves. A region whose own paint threw counts as attempted and is not
+/// retried.
 ///
 /// While the stage is out of the element tree it is neither laid out nor
 /// painted.
@@ -67,6 +72,11 @@ class StageRenderOwner extends RenderOwner {
   bool _needsLayout = true;
   bool _rectChanged = false;
   bool _renderFailed = false;
+  // Whether the running frame has decided its layout, so a relayout asked
+  // for from now on is for a later frame.
+  bool _pastLayout = false;
+  // Whether a relayout was asked for after this frame decided its layout.
+  bool _lateRelayout = false;
   // Whether the running frame is one this stage records, also when no
   // region is dirty: something was built beneath it, or it was laid out.
   bool _takesFrame = false;
@@ -106,7 +116,7 @@ class StageRenderOwner extends RenderOwner {
     _dirty.add(region);
     _markedInPaint?.add(region);
     // Its flow changed shape while it was in no stage.
-    if (region.takeOwedRelayout()) _needsLayout = true;
+    if (region.takeOwedRelayout()) _oweRelayout();
     super.requestPaint(object);
   }
 
@@ -114,10 +124,15 @@ class StageRenderOwner extends RenderOwner {
   /// out again from the stage down. Called by
   /// [RenderRegion.markNeedsLayout].
   void scheduleRelayout() {
-    _needsLayout = true;
+    _oweRelayout();
     final root = this.root;
     // A relayout takes a frame of its own, like a repaint.
     if (root != null) super.requestPaint(root);
+  }
+
+  void _oweRelayout() {
+    _needsLayout = true;
+    if (_pastLayout) _lateRelayout = true;
   }
 
   /// Notes that layout moved or resized a region, so the stage repaints and
@@ -164,18 +179,28 @@ class StageRenderOwner extends RenderOwner {
   /// lays the regions out again if the flow changed shape.
   @override
   void flush(List<Element> rebuilt) {
+    _pastLayout = false;
+    _lateRelayout = false;
     _rebuilt = rebuilt;
     _renderFailed = true;
     _takesFrame = false;
-    super.flush(rebuilt);
-    final root = this.root;
-    if (root == null || !hasActiveRoot) {
+    try {
+      super.flush(rebuilt);
+      _layOut();
       _renderFailed = false;
-      return;
+    } finally {
+      _pastLayout = true;
     }
+  }
+
+  // Lays the regions out from the stage down, if the flow changed shape.
+  void _layOut() {
+    final root = this.root;
+    if (root == null || !hasActiveRoot) return;
     // Throws while the stage stands inside another stage: it is neither
     // laid out nor painted there.
     checkPlace?.call();
+    _pastLayout = true;
     if (_needsLayout) {
       _takesFrame = true;
       _needsLayout = false;
@@ -196,12 +221,14 @@ class StageRenderOwner extends RenderOwner {
         requestPaint(root);
       }
     }
-    _renderFailed = false;
   }
 
   @override
   @protected
   void performPaint(RenderObject root) {
+    // This paint step cannot serve a relayout that came after the layout.
+    // Asked for again here, it counts as asked for too late for this frame.
+    if (_lateRelayout) super.requestPaint(root);
     _takesFrame = false;
     final first = !_painted;
     _painted = true;

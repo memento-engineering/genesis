@@ -1,10 +1,14 @@
 // When a binding delivers the errors filed with its owner, and what an
 // override of reportError may do in a frame. The owner's side is in
 // error_reports_test.dart.
+import 'dart:async';
+
 import 'package:genesis_tree/data.dart';
 import 'package:genesis_tree/genesis_tree.dart';
+import 'package:genesis_tree/rendering.dart';
 import 'package:test/test.dart';
 
+import 'src/painting_render_owner.dart';
 import 'src/recording_build_owner.dart';
 import 'src/recording_painter.dart';
 
@@ -50,6 +54,9 @@ class _Scene extends RecordingBuildOwner {
   late final TreeBinding binding = TreeBinding(owner: this);
   final events = <String>[];
   int builds = 0;
+
+  /// How many frames have run: each flushes once.
+  int frames = 0;
   void Function()? onBuild;
   void Function()? onPaint;
   void Function()? onDispose;
@@ -68,7 +75,16 @@ class _Scene extends RecordingBuildOwner {
   void attach() {
     binding.attachRoot(root);
     events.clear();
-    builds = 0;
+    builds = frames = 0;
+  }
+
+  /// How often the document of [root] was painted.
+  int get paints => events.where((event) => event == 'paint').length;
+
+  @override
+  List<Element> flush() {
+    frames++;
+    return super.flush();
   }
 
   /// Changes the value that is shown, which asks for a frame.
@@ -98,6 +114,87 @@ class _Build extends StatelessComponent {
 
   @override
   Component build(BuildContext context) => builder(context);
+}
+
+/// Shows its children, and has no data of its own.
+class _Group extends MultiChildComponent {
+  const _Group(List<Component> children) : super(children: children);
+}
+
+/// The root of a render tree of its own on [renderOwner], or an object in one
+/// without it. It holds [child], and calls [onChildren] when the children of
+/// its object change.
+class _Surface extends RenderComponent {
+  const _Surface({this.renderOwner, this.onChildren, this.child});
+
+  final RenderOwner? renderOwner;
+  final void Function()? onChildren;
+  final Component? child;
+
+  @override
+  RenderElement createElement() => _SurfaceElement(this);
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _Shape(onChildren);
+}
+
+class _Shape extends RenderObject {
+  _Shape(this.onChildren);
+
+  final void Function()? onChildren;
+
+  @override
+  void childrenChanged() => onChildren?.call();
+}
+
+class _SurfaceElement extends RenderElement {
+  _SurfaceElement(_Surface super.component);
+
+  Element? _child;
+
+  @override
+  RenderOwner? createRenderOwner() => (component as _Surface).renderOwner;
+
+  @override
+  void mount(Element? parent, Object? slot) {
+    super.mount(parent, slot);
+    _reconcile();
+  }
+
+  @override
+  void performRebuild() {
+    super.performRebuild();
+    _reconcile();
+  }
+
+  void _reconcile() {
+    final child = (component as _Surface).child;
+    _child = updateChild(_child, child, 0);
+  }
+
+  @override
+  void visitChildren(void Function(Element child) visitor) {
+    if (_child case final child?) visitor(child);
+  }
+
+  @override
+  void forgetChild(Element child) {
+    if (identical(_child, child)) _child = null;
+    super.forgetChild(child);
+  }
+}
+
+/// Calls [onFlush] at the start of each render step.
+class _FlushingOwner extends PaintingRenderOwner {
+  _FlushingOwner(this.onFlush) : super((_) {});
+
+  void Function()? onFlush;
+
+  @override
+  void flush(List<Element> rebuilt) {
+    onFlush?.call();
+    super.flush(rebuilt);
+  }
 }
 
 class _Count extends StateNotifier<int> {
@@ -139,8 +236,8 @@ void main() {
 
     for (final overrideThrows in [false, true]) {
       test(
-        'whose painter throws delivers once and throws the error of the '
-        'painter${overrideThrows ? ', and not that of an override' : ''}',
+        'whose painter throws reports that after what was filed before it'
+        '${overrideThrows ? ', and throws the error of an override' : ''}',
         () {
           final scene = _Scene()..attach();
           scene
@@ -149,10 +246,12 @@ void main() {
             ..change();
           if (overrideThrows) {
             scene.onReport = () => throw StateError('override');
+            expect(scene.binding.pump, throwsA(_stateError('override')));
+          } else {
+            scene.binding.pump();
           }
-          expect(scene.binding.pump, throwsA(_stateError('painter')));
-          expect(scene.events, ['paint', 'report']);
-          expect(scene.takeExceptions(), ['filed']);
+          expect(scene.events, ['paint', 'report', 'report']);
+          expect(scene.takeExceptions(), ['filed', _stateError('painter')]);
         },
       );
     }
@@ -207,6 +306,512 @@ void main() {
         ..file('filed')
         ..finalizeTree();
       expect(scene.takeExceptions(), ['filed']);
+    });
+  });
+
+  group('a step that throws', () {
+    test('a paint that throws is reported and the other renderer '
+        'paints', () async {
+      final scene = _Scene();
+      late BuildContext live;
+      var value = 0;
+      var fail = false;
+      var others = 0;
+      final failing = RecordingPainter((_) {
+        if (fail) throw StateError('painter');
+      });
+      final other = RecordingPainter((_) => others++);
+      scene.binding.attachRoot(
+        _Build((context) {
+          live = context;
+          value++;
+          return _Group([
+            Document(painter: failing, child: Field('a', value)),
+            Document(painter: other, child: Field('b', value)),
+          ]);
+        }),
+      );
+      scene.frames = 0;
+
+      fail = true;
+      live.markNeedsRebuild();
+      scene.binding.pump();
+      final report = scene.takeErrors().single;
+      expect(report.exception, _stateError('painter'));
+      expect(report.library, 'genesis_tree');
+      expect(report.context, startsWith('running the paint step of '));
+      expect(report.stack, isNotNull);
+      expect(others, 2);
+      await pumpEventQueue();
+      expect(scene.frames, 1);
+    });
+
+    test('a render step that throws is reported and asks for no frame by '
+        'itself', () async {
+      final scene = _Scene();
+      late BuildContext live;
+      var grown = false;
+      var fail = false;
+      final calls = <String>[];
+      final failing = PaintingRenderOwner((_) {});
+      var shown = 0;
+      final other = PaintingRenderOwner((root) => shown = root.children.length);
+      scene.binding.attachRoot(
+        _Build((context) {
+          live = context;
+          final child = grown ? const _Surface() : null;
+          return _Group([
+            _Surface(
+              renderOwner: failing,
+              onChildren: () {
+                calls.add(fail ? 'throws' : 'returns');
+                if (!fail) return;
+                fail = false;
+                throw StateError('children');
+              },
+              child: child,
+            ),
+            _Surface(renderOwner: other, child: child),
+          ]);
+        }),
+      );
+      calls.clear();
+      scene.frames = 0;
+
+      grown = fail = true;
+      live.markNeedsRebuild();
+      scene.binding.pump();
+      final report = scene.takeErrors().single;
+      expect(report.exception, _stateError('children'));
+      expect(report.context, 'running the render step of PaintingRenderOwner');
+      expect(shown, 1);
+      await pumpEventQueue();
+      expect(scene.frames, 1);
+      expect(failing.needsFlush, isTrue);
+
+      scene.binding.scheduleFrame();
+      await pumpEventQueue();
+      expect(scene.frames, 2);
+      expect(calls, ['throws', 'returns']);
+      expect(failing.needsFlush, isFalse);
+      expect(scene.errors, isEmpty);
+    });
+
+    test('a held mark that throws in a frame is reported and the next one '
+        'runs', () {
+      final scene = _Scene()..attach();
+      scene
+        ..change()
+        ..onBuild = () {
+          scene.binding
+            ..deferMark(() => throw StateError('mark'))
+            ..deferMark(() => scene.events.add('next'));
+        }
+        ..binding.pump();
+      expect(scene.events, ['next', 'paint', 'report']);
+      final report = scene.takeErrors().single;
+      expect(report.exception, _stateError('mark'));
+      expect(report.context, 'running a mark that was held');
+    });
+
+    test('a held mark that throws outside a frame is reported after the others '
+        'ran', () async {
+      final scene = _Scene()..attach();
+      final uncaught = <Object>[];
+      runZonedGuarded(
+        () => scene.binding
+          ..deferMark(() => throw StateError('mark'))
+          ..deferMark(() => scene.events.add('next')),
+        (error, _) => uncaught.add(error),
+      );
+      await pumpEventQueue();
+      expect(uncaught, isEmpty);
+      expect(scene.events, ['next', 'report']);
+      expect(scene.takeExceptions(), [_stateError('mark')]);
+      expect(scene.frames, 0);
+    });
+
+    test('a held mark that throws outside a frame has an override that throws '
+        'reach the zone', () async {
+      final scene = _Scene()..attach();
+      scene.onReport = () => throw StateError('override');
+      final uncaught = <Object>[];
+      runZonedGuarded(
+        () => scene.binding
+          ..deferMark(() => throw StateError('one'))
+          ..deferMark(() => throw StateError('two')),
+        (error, _) => uncaught.add(error),
+      );
+      await pumpEventQueue();
+      expect(uncaught, [_stateError('override')]);
+      expect(scene.takeExceptions(), [_stateError('one'), _stateError('two')]);
+    });
+
+    // What a held mark, or the override that gets its error, marks outside a
+    // frame. The frame it asks for is no follow-up: that one fails too, and
+    // still buys its own.
+    for (final byOverride in [false, true]) {
+      test('what ${byOverride ? 'an override' : 'a held mark'} marks when a '
+          'held mark throws outside a frame gets an ordinary frame', () async {
+        final scene = _Scene()..attach();
+        scene
+          ..onPaint = () {
+            if (scene.paints > 10) return;
+            scene.change();
+            throw StateError('painter');
+          }
+          ..onReport = () {
+            scene.onReport = null;
+            if (byOverride) scene.change();
+          }
+          ..binding.deferMark(() {
+            if (!byOverride) scene.change();
+            throw StateError('mark');
+          });
+        await pumpEventQueue();
+        expect((scene.builds, scene.paints, scene.frames), (2, 2, 2));
+        expect(scene.takeExceptions(), [
+          _stateError('mark'),
+          _stateError('painter'),
+          _stateError('painter'),
+        ]);
+      });
+    }
+
+    test('a painter that marks and throws in every paint paints '
+        'twice', () async {
+      final scene = _Scene()..attach();
+      scene
+        ..onPaint = () {
+          // Bounded, so that a fault fails the test and does not hang it.
+          if (scene.paints > 10) return;
+          scene.change();
+          throw StateError('painter');
+        }
+        ..change()
+        ..binding.pump();
+      await pumpEventQueue();
+      expect((scene.paints, scene.frames), (2, 2));
+      expect(scene.takeErrors(), hasLength(2));
+
+      // What was marked is served by the next frame that is asked for.
+      scene
+        ..onPaint = null
+        ..binding.scheduleFrame();
+      await pumpEventQueue();
+      expect((scene.paints, scene.frames), (3, 3));
+    });
+
+    group('a painter that marks and throws in every paint', () {
+      late _Scene scene;
+      setUp(() {
+        scene = _Scene()..attach();
+        scene.onPaint = () {
+          if (scene.paints > 10) return;
+          scene.change();
+          throw StateError('painter');
+        };
+      });
+
+      test('leaves the next setState to schedule a frame', () async {
+        scene
+          ..change()
+          ..binding.pump();
+        await pumpEventQueue();
+        expect((scene.paints, scene.frames), (2, 2));
+
+        scene
+          ..onPaint = null
+          ..change();
+        await pumpEventQueue();
+        expect((scene.paints, scene.frames), (3, 3));
+      });
+
+      test('gets no third frame when a pump overtakes the follow-up', () async {
+        scene
+          ..change()
+          ..binding.pump()
+          ..binding.pump();
+        await pumpEventQueue();
+        expect((scene.paints, scene.frames), (2, 2));
+      });
+
+      test('gets a follow-up for the first frame of the next root, when '
+          'detachRoot ended the one that was scheduled', () async {
+        scene
+          ..change()
+          ..binding.pump()
+          ..binding.detachRoot()
+          ..binding.attachRoot(scene.root);
+        expect((scene.paints, scene.frames), (2, 2));
+        await pumpEventQueue();
+        expect((scene.paints, scene.frames), (3, 3));
+      });
+    });
+
+    test('an override that marks after a failed paint gets one follow-up '
+        'frame', () async {
+      final scene = _Scene()..attach();
+      scene
+        ..onPaint = () {
+          scene.onPaint = null;
+          throw StateError('painter');
+        }
+        ..onReport = scene.change
+        ..change()
+        ..binding.pump();
+      expect((scene.builds, scene.paints), (1, 1));
+      await pumpEventQueue();
+      expect((scene.builds, scene.paints, scene.frames), (2, 2, 2));
+      expect(scene.takeErrors(), hasLength(1));
+    });
+
+    test('an override that throws after a paint that marked and threw ends '
+        'it', () async {
+      final scene = _Scene()..attach();
+      scene
+        ..onPaint = () {
+          if (scene.paints > 10) return;
+          scene.change();
+          throw StateError('painter');
+        }
+        ..onReport = (() => throw StateError('override'))
+        ..change();
+      expect(scene.binding.pump, throwsA(_stateError('override')));
+      await pumpEventQueue();
+      expect((scene.paints, scene.frames), (1, 1));
+    });
+
+    test('a follow-up that reports nothing lets frames go on', () async {
+      final scene = _Scene()..attach();
+      scene
+        ..onPaint = () {
+          if (scene.paints > 2) return;
+          scene.change();
+          if (scene.paints == 1) throw StateError('painter');
+        }
+        ..change()
+        ..binding.pump();
+      await pumpEventQueue();
+      expect((scene.paints, scene.frames), (3, 3));
+      expect(scene.takeErrors(), hasLength(1));
+
+      // And the next frame that reports has a follow-up again.
+      scene
+        ..onPaint = () {
+          scene
+            ..onPaint = null
+            ..change();
+          throw StateError('painter');
+        }
+        ..change();
+      await pumpEventQueue();
+      expect((scene.paints, scene.frames), (5, 5));
+    });
+
+    group('a call of scheduleFrame in a frame that reported counts as a '
+        'mark', () {
+      test('for a painter', () async {
+        final scene = _Scene()..attach();
+        scene
+          ..onPaint = () {
+            scene.binding.scheduleFrame();
+            throw StateError('painter');
+          }
+          ..change()
+          ..binding.pump();
+        await pumpEventQueue();
+        // The follow-up has nothing to paint.
+        expect((scene.paints, scene.frames), (1, 2));
+      });
+
+      test('for an override', () async {
+        final scene = _Scene()..attach();
+        scene
+          ..onPaint = (() => throw StateError('painter'))
+          ..onReport = scene.binding.scheduleFrame
+          ..change()
+          ..binding.pump();
+        await pumpEventQueue();
+        expect((scene.paints, scene.frames), (1, 2));
+      });
+
+      test('and buys none in a follow-up that reports too', () async {
+        final scene = _Scene();
+        scene
+          ..onReport = scene.binding.scheduleFrame
+          ..binding.attachRoot(
+            _Surface(
+              renderOwner: _FlushingOwner(() {
+                if (scene.frames > 10) return;
+                scene.binding.scheduleFrame();
+                throw StateError('render');
+              }),
+            ),
+          );
+        await pumpEventQueue();
+        expect(scene.frames, 2);
+        expect(scene.takeErrors(), hasLength(2));
+      });
+    });
+
+    test('every report of a frame is delivered before pump returns', () async {
+      final scene = _Scene()..attach();
+      var deferred = 0;
+      scene
+        ..onPaint = (() => throw StateError('painter'))
+        ..onReport = () {
+          if (deferred == 2) return;
+          final name = 'mark ${++deferred}';
+          scene.binding.deferMark(() => throw StateError(name));
+        }
+        ..change()
+        ..binding.pump();
+      expect(scene.takeExceptions(), [
+        _stateError('painter'),
+        _stateError('mark 1'),
+        _stateError('mark 2'),
+      ]);
+      await pumpEventQueue();
+      expect(scene.frames, 1);
+      expect(scene.errors, isEmpty);
+    });
+
+    test('a mark made before the step that failed asks for no frame by '
+        'itself', () async {
+      final scene = _Scene();
+      final first = _FlushingOwner(null);
+      final second = _FlushingOwner(null);
+      scene.binding.attachRoot(
+        _Group([_Surface(renderOwner: first), _Surface(renderOwner: second)]),
+      );
+      scene.frames = 0;
+      first.onFlush = () {
+        first.onFlush = null;
+        second.markAllChildrenDirty();
+      };
+      second.onFlush = () {
+        second.onFlush = null;
+        throw StateError('render');
+      };
+
+      scene.binding.pump();
+      await pumpEventQueue();
+      expect(scene.takeErrors(), hasLength(1));
+      expect(scene.frames, 1);
+      expect(second.needsFlush, isTrue);
+
+      scene.binding.scheduleFrame();
+      await pumpEventQueue();
+      expect(scene.frames, 2);
+      expect(second.needsFlush, isFalse);
+    });
+
+    test('a children list marked after the step that failed gets one follow-up '
+        'frame', () async {
+      final scene = _Scene();
+      final failing = _FlushingOwner(null);
+      void Function()? onPaint;
+      final later = PaintingRenderOwner((_) => onPaint?.call());
+      scene.binding.attachRoot(
+        _Group([_Surface(renderOwner: failing), _Surface(renderOwner: later)]),
+      );
+      scene.frames = 0;
+      failing.onFlush = () {
+        failing.onFlush = null;
+        throw StateError('render');
+      };
+      onPaint = () {
+        onPaint = null;
+        failing.markAllChildrenDirty();
+      };
+
+      later.root!.markNeedsPaint();
+      scene.binding.pump();
+      expect(scene.takeErrors(), hasLength(1));
+      expect(failing.needsFlush, isTrue);
+      await pumpEventQueue();
+      expect(scene.frames, 2);
+      expect(failing.needsFlush, isFalse);
+    });
+
+    group('a mark a painter deferred runs in the frame that fails', () {
+      // A tree whose painter writes [count] in its next paint only, above
+      // which an element watches it.
+      late _Count count;
+      late int builds;
+      late _Scene scene;
+      late Component watched;
+      setUp(() {
+        count = _Count();
+        builds = 0;
+        scene = _Scene()..onReport = (() => throw StateError('override'));
+        watched = StateNotifierProvider<_Count, int>.value(
+          value: count,
+          child: _Build((context) {
+            builds++;
+            context.watch<int>();
+            return scene.root;
+          }),
+        );
+      });
+      void writeOnce() => scene.onPaint = () {
+        scene.onPaint = null;
+        count.add();
+      };
+
+      test(', with a report filed before pump', () async {
+        scene.binding.attachRoot(watched);
+        builds = 0;
+        scene.events.clear();
+        writeOnce();
+        scene
+          ..change()
+          ..file('filed');
+        expect(scene.binding.pump, throwsA(_stateError('override')));
+        await pumpEventQueue();
+        expect((scene.paints, builds), (1, 0));
+
+        scene.binding.pump();
+        expect(builds, 1);
+      });
+
+      test(', with a report filed during the mount', () async {
+        writeOnce();
+        scene.onBuild = () {
+          scene
+            ..onBuild = null
+            ..file('filed');
+        };
+        expect(
+          () => scene.binding.attachRoot(watched),
+          throwsA(_stateError('override')),
+        );
+        expect(scene.binding.rootElement, isNotNull);
+        await pumpEventQueue();
+        expect((scene.paints, builds, scene.frames), (1, 1, 1));
+
+        scene.binding.pump();
+        expect(builds, 2);
+      });
+
+      test(', and so does the one it defers', () async {
+        scene
+          ..onReport = null
+          ..attach()
+          ..onPaint = () {
+            if (scene.paints > 10) return;
+            scene.binding.deferMark(
+              () => scene.binding.deferMark(scene.change),
+            );
+            throw StateError('painter');
+          }
+          ..change()
+          ..binding.pump();
+        await pumpEventQueue();
+        expect((scene.paints, scene.frames), (2, 2));
+        expect(scene.takeErrors(), hasLength(2));
+      });
     });
   });
 

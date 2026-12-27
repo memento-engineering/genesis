@@ -338,8 +338,9 @@ abstract class DataPainter {
   /// tree changed. It must not change the tree it paints: it reads
   /// [DataPaintingContext.root] and writes somewhere else.
   ///
-  /// An error it throws leaves the frame. The next paint comes when the
-  /// document next changes, not in the next frame, and it is whole.
+  /// An error it throws is reported to `BuildOwner.reportError`, and nothing
+  /// is painted in its place. The next paint comes when the document next
+  /// changes, not in the next frame, and it is whole.
   @protected
   void paint(DataPaintingContext context);
 

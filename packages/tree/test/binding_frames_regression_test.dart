@@ -199,7 +199,7 @@ void main() {
     });
 
     test('attachRoot paints the first frame when a held mark throws', () async {
-      final binding = TreeBinding();
+      final binding = TreeBinding(owner: RecordingBuildOwner());
       addTearDown(binding.dispose);
       var paints = 0;
       final app = _Render(
@@ -209,7 +209,9 @@ void main() {
         ),
       );
 
-      expect(() => binding.attachRoot(app), throwsStateError);
+      expect(reportedBy(binding, () => binding.attachRoot(app)), [
+        isStateError,
+      ]);
       expect(binding.rootElement, isNotNull);
       await pumpEventQueue();
 
@@ -305,7 +307,7 @@ void main() {
 
     test('a render object that throws does not stop the lists of the others '
         'from being made', () async {
-      final binding = TreeBinding();
+      final binding = TreeBinding(owner: RecordingBuildOwner());
       addTearDown(binding.dispose);
       final a = _Box();
       final b = _Box();
@@ -335,7 +337,8 @@ void main() {
       show = true;
       stateA.mark();
       stateB.mark();
-      expect(binding.pump, throwsStateError);
+      expect(reportedBy(binding, binding.pump), [isStateError]);
+      expect(b.children, hasLength(1));
       binding.pump();
 
       expect(a.children, hasLength(1));

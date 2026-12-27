@@ -7,6 +7,7 @@ import 'package:genesis_tree/genesis_tree.dart';
 import 'package:genesis_tree/src/data_renderer.dart' show DocumentOwner;
 import 'package:test/test.dart';
 
+import 'src/recording_build_owner.dart';
 import 'src/recording_painter.dart';
 
 /// Rebuilds the [Host] that holds it.
@@ -91,7 +92,7 @@ class Scene {
     : this((painter) => Document(painter: painter, child: child()));
 
   final Component Function(DataPainter painter) builder;
-  final TreeBinding binding = TreeBinding();
+  final TreeBinding binding = TreeBinding(owner: RecordingBuildOwner());
   final Handle _handle = Handle();
   final List<Paint> paints = [];
 
@@ -562,7 +563,7 @@ void main() {
       });
       final handle = Handle();
       var value = 0;
-      final binding = TreeBinding();
+      final binding = TreeBinding(owner: RecordingBuildOwner());
       addTearDown(binding.dispose);
       binding.attachRoot(
         Document(
@@ -584,7 +585,7 @@ void main() {
 
       final bomb = StateError('bomb');
       error = bomb;
-      expect(change, throwsA(same(bomb)));
+      expect(reportedBy(binding, change), [same(bomb)]);
       expect(paints, 3);
 
       error = null;
@@ -609,16 +610,13 @@ void main() {
       );
       final owner = scene.paints.single.context.root!.owner! as DocumentOwner;
       names = ['a', 'b'];
-      expect(
-        scene.pump,
-        throwsA(
-          isA<StateError>().having(
-            (error) => error.message,
-            'message',
-            startsWith('A Document shows one data tree, and its child shows 2'),
-          ),
+      expect(reportedBy(scene.binding, scene.pump), [
+        isA<StateError>().having(
+          (error) => error.message,
+          'message',
+          startsWith('A Document shows one data tree, and its child shows 2'),
         ),
-      );
+      ]);
       expect(owner.debugRecordedCount, 0);
       names = ['b'];
       expect(scene.paint(), isPaint(shown: 'b=0', isWhole: true, names: []));
@@ -639,7 +637,7 @@ void main() {
       );
       value = 1;
       fail = true;
-      expect(scene.pump, throwsStateError);
+      expect(reportedBy(scene.binding, scene.pump), [isStateError]);
       expect(field.value, -1);
       expect((field.owner! as DocumentOwner).debugRecordedCount, 0);
     });
@@ -654,7 +652,7 @@ void main() {
         });
         final handle = Handle();
         var frame = 0;
-        final binding = TreeBinding();
+        final binding = TreeBinding(owner: RecordingBuildOwner());
         addTearDown(binding.dispose);
         void attach() => binding.attachRoot(
           Document(
@@ -671,13 +669,14 @@ void main() {
             ),
           ),
         );
-        throws ? expect(attach, throwsStateError) : attach();
+        final reported = [if (throws) isStateError];
+        expect(reportedBy(binding, attach), reported);
         final owner = contexts.single.root!.owner! as DocumentOwner;
 
         for (frame = 1; frame <= 1000; frame++) {
           contexts.clear();
           handle.rebuild();
-          throws ? expect(binding.pump, throwsStateError) : binding.pump();
+          expect(reportedBy(binding, binding.pump), reported);
           expect(contexts.single.isWhole, throws);
           expect(contexts.single.dirty, hasLength(throws ? 0 : 21));
           expect(owner.debugRecordedCount, 0);
@@ -800,17 +799,15 @@ void main() {
         if (fail) throw StateError('bomb');
       });
       final handle = Handle();
-      final binding = TreeBinding();
+      final binding = TreeBinding(owner: RecordingBuildOwner());
       addTearDown(binding.dispose);
-      expect(
-        () => binding.attachRoot(
-          Document(
-            painter: painter,
-            child: Host(handle, () => Group([if (shown) const Field('a', 0)])),
-          ),
+      void attach() => binding.attachRoot(
+        Document(
+          painter: painter,
+          child: Host(handle, () => Group([if (shown) const Field('a', 0)])),
         ),
-        throwsStateError,
       );
+      expect(reportedBy(binding, attach), [isStateError]);
       fail = false;
       shown = false;
       handle.rebuild();
@@ -865,7 +862,7 @@ void main() {
       );
       shown = false;
       fail = true;
-      expect(scene.pump, throwsStateError);
+      expect(reportedBy(scene.binding, scene.pump), [isStateError]);
       fail = false;
       scene.pump();
       expect(contexts, hasLength(1));
@@ -1086,7 +1083,7 @@ void main() {
 
       deal();
       final root = Handle();
-      final binding = TreeBinding()
+      final binding = TreeBinding(owner: RecordingBuildOwner())
         ..attachRoot(Host(root, () => Group(places)));
       for (var step = 0; step < 25; step++) {
         if (random.nextInt(3) == 0) {
@@ -1100,10 +1097,8 @@ void main() {
         }
         final fails = random.nextInt(8) == 0;
         copies[random.nextInt(2)].fail = fails;
-        try {
-          binding.pump();
-        } on StateError catch (error) {
-          expect(error.message, 'bomb');
+        for (final error in reportedBy(binding, binding.pump)) {
+          expect((error as StateError).message, 'bomb');
         }
         for (final copy in copies) {
           final failed = copy.failed;

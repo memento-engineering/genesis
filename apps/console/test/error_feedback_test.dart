@@ -153,8 +153,8 @@ void main() {
     expect(console.snapshot(), contains('Plums: 3'));
   });
 
-  test('a mount that throws feeds back its error and then its report, in one '
-      'result', () async {
+  test('a sink that throws in the mount feeds back both reports, in the order '
+      'they were filed', () async {
     final llm = _FakeLlmClient([
       _render('Apples'),
       ChatMessage.model('I give up.'),
@@ -163,7 +163,7 @@ void main() {
 
     expect(await agentWith(llm).ask('show'), isA<AgentSaid>());
     expect(_results(llm.received[1]), [
-      'ERROR: Bad state: thrown\nERROR: reported\n$_advice',
+      'ERROR: reported\nERROR: Bad state: thrown\n$_advice',
     ]);
   });
 

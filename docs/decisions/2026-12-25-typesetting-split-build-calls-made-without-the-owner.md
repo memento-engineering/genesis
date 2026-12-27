@@ -20,6 +20,7 @@ register:
   obsoleted-by: null
   updated-by:
     - a-stage-keeps-only-its-last-frame-record
+    - a-step-that-throws-is-reported-and-buys-one-follow-up-frame
   bead: "genesis-0pd"
   legacy-id: null
 ---

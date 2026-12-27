@@ -712,8 +712,8 @@ void main() {
       expect(records, hasLength(2), reason: 'no further frame');
     });
 
-    test('a throwing paint reaches the zone, schedules no follow-up, and '
-        'keeps unpainted elements queued', () async {
+    test('a throwing paint reaches the zone, buys one follow-up for the '
+        'relayout it asked for, and keeps unpainted elements queued', () async {
       final probe = _Probe();
       final stage = mountStage([
         _ProbeText(probe, 'p'),
@@ -739,20 +739,20 @@ void main() {
 
       expect(errors, hasLength(1));
       expect(errors.single, isA<StateError>());
+      // The thrower stays armed, so a retry of its paint would report again.
       expect(
         records,
-        hasLength(1),
+        hasLength(2),
         reason:
-            'the throwing pass records nothing and buys no follow-up, '
-            'despite the relayout its paint requested',
+            'the throwing pass records nothing and buys one follow-up, for '
+            'the relayout its paint requested',
       );
+      expect(stage.lastFrame!.repainted, {victim.rect});
 
-      // The thrower stays armed: a retry would throw outside the zone.
       stage.region.markNeedsLayout();
       await pumpEventQueue();
 
-      expect(records, hasLength(2));
-      expect(stage.lastFrame!.repainted, {victim.rect});
+      expect(records, hasLength(3));
       expect(errors, hasLength(1), reason: 'the thrower is not retried');
     });
 
@@ -787,19 +787,17 @@ void main() {
       expect(records, hasLength(2));
     });
 
-    test('a throwing frame 0 propagates out of attachRoot, leaves the root '
-        'attached and is not retried', () async {
+    test('a throwing frame 0 is reported, leaves the root attached and is '
+        'not retried', () async {
       final probe = _Probe()..throwOnLayout = true;
       final errors = <Object>[];
-      Object? mountError;
+      var returned = false;
       runZonedGuarded(() {
-        try {
-          mountStage([_ProbeText(probe, 'p'), const Text('s')]);
-        } on StateError catch (e) {
-          mountError = e;
-        }
+        mountStage([_ProbeText(probe, 'p'), const Text('s')]);
+        returned = true;
       }, (error, _) => errors.add(error));
-      expect(mountError, isA<StateError>());
+      expect(returned, isTrue);
+      expect(errors, [isA<StateError>()]);
       expect(probe.layouts, 1);
 
       await pumpEventQueue();
@@ -809,7 +807,7 @@ void main() {
         1,
         reason: 'no frame may re-run the layout unasked',
       );
-      expect(errors, isEmpty, reason: 'no automatic retry threw again');
+      expect(errors, hasLength(1), reason: 'no automatic retry threw again');
       expect(
         probe.element!.mounted,
         isTrue,

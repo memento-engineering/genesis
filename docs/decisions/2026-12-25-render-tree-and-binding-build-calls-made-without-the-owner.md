@@ -18,6 +18,7 @@ register:
   obsoleted-by: null
   updated-by:
     - a-document-tells-its-painter-what-changed
+    - a-step-that-throws-is-reported-and-buys-one-follow-up-frame
     - an-error-at-unmount-is-reported-and-every-unmount-still-runs
     - typesetting-split-build-calls-made-without-the-owner
   bead: "genesis-5vo"

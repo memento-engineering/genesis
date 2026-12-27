@@ -14,6 +14,7 @@ register:
   updates: []
   obsoleted-by: null
   updated-by:
+    - a-step-that-throws-is-reported-and-buys-one-follow-up-frame
     - consumers-of-the-tree-follow-the-element-lifecycle
   bead: genesis-hex
   legacy-id: null

@@ -73,6 +73,31 @@ class _FaultyRenderText extends RenderText {
   }
 }
 
+/// A [Text] whose region counts its layouts in [layouts] and asks for a
+/// relayout in the first one only.
+class _RelayoutText extends Text {
+  const _RelayoutText(this.layouts, super.content);
+
+  final List<String> layouts;
+
+  @override
+  RenderText createRenderObject(BuildContext context) =>
+      _RelayoutRenderText(layouts, content);
+}
+
+class _RelayoutRenderText extends RenderText {
+  _RelayoutRenderText(this.layouts, super.content);
+
+  final List<String> layouts;
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    layouts.add(content);
+    if (layouts.length == 1) markNeedsLayout();
+  }
+}
+
 /// Makes the paint of a [_PaintFaultText] throw once, when it is [armed].
 class _PaintFault {
   bool armed = false;
@@ -123,15 +148,19 @@ class _Scene {
     );
   }
 
-  final binding = TreeBinding();
+  final owner = RecordingBuildOwner();
+  late final binding = TreeBinding(owner: owner);
   late final _LiveState _live;
 
   StageElement get stage => binding.rootElement! as StageElement;
 
-  /// Shows [n] in a frame of its own.
-  void show(int n) {
+  /// Shows [n] in a frame of its own, and expects that it reports nothing.
+  void show(int n) => expect(failToShow(n), isEmpty);
+
+  /// Shows [n] in a frame of its own, and returns what that frame reported.
+  List<Object> failToShow(int n) {
     _live.set(n);
-    binding.pump();
+    return reportedBy(binding, binding.pump);
   }
 }
 
@@ -198,7 +227,7 @@ void main() {
     final scene = _Scene(sink: sink, onFrame: records.add);
 
     sink.armed = true;
-    expect(() => scene.show(1), throwsStateError);
+    expect(scene.failToShow(1), [isA<StateError>()]);
 
     expect(records.map((frame) => frame.index), [0]);
     expect(scene.stage.lastFrame!.index, 1);
@@ -214,19 +243,22 @@ void main() {
       'first payload', () {
     final records = <FrameRecord>[];
     final sink = _FaultySink()..armed = true;
-    final binding = TreeBinding();
+    final binding = TreeBinding(owner: RecordingBuildOwner());
     addTearDown(binding.dispose);
     expect(
-      () => binding.attachRoot(
-        Stage(
-          width: 8,
-          height: 1,
-          sink: sink,
-          onFrame: records.add,
-          children: const [Text('a')],
+      reportedBy(
+        binding,
+        () => binding.attachRoot(
+          Stage(
+            width: 8,
+            height: 1,
+            sink: sink,
+            onFrame: records.add,
+            children: const [Text('a')],
+          ),
         ),
       ),
-      throwsStateError,
+      [isA<StateError>()],
     );
 
     expect(records, isEmpty);
@@ -254,7 +286,7 @@ void main() {
     expect(before.index, 1);
 
     fault.armed = true;
-    expect(() => scene.show(2), throwsStateError);
+    expect(scene.failToShow(2), [isA<StateError>()]);
 
     expect(scene.stage.lastFrame, same(before));
     expect(records, hasLength(2));
@@ -267,18 +299,21 @@ void main() {
 
   test('there is no last record when frame 0 threw before it was '
       'recorded', () {
-    final binding = TreeBinding();
+    final binding = TreeBinding(owner: RecordingBuildOwner());
     addTearDown(binding.dispose);
     expect(
-      () => binding.attachRoot(
-        Stage(
-          width: 8,
-          height: 1,
-          sink: RecordingSink(),
-          children: const [_FaultyText('a')],
+      reportedBy(
+        binding,
+        () => binding.attachRoot(
+          Stage(
+            width: 8,
+            height: 1,
+            sink: RecordingSink(),
+            children: const [_FaultyText('a')],
+          ),
         ),
       ),
-      throwsStateError,
+      [isA<StateError>()],
     );
     final stage = binding.rootElement! as StageElement;
     expect(stage.lastFrame, isNull);
@@ -301,7 +336,7 @@ void main() {
     );
 
     armed = true;
-    expect(() => scene.show(1), throwsStateError);
+    expect(scene.failToShow(1), [isA<StateError>()]);
 
     expect(scene.stage.lastFrame, same(records.last));
     expect(scene.stage.lastFrame!.index, 1);
@@ -310,6 +345,34 @@ void main() {
 
     expect(scene.stage.lastFrame, same(records.last));
     expect(scene.stage.lastFrame!.index, 2);
+  });
+
+  test('a relayout asked for in the layout of a frame whose sink throws gets '
+      'one follow-up', () async {
+    final sink = _FaultySink();
+    final layouts = <String>[];
+    final scene = _Scene(
+      sink: sink,
+      line: (content) =>
+          content == 'n0' ? Text(content) : _RelayoutText(layouts, content),
+    );
+    await pumpEventQueue();
+    expect(scene.stage.flushCount, 0);
+
+    sink.armed = true;
+    expect(scene.failToShow(1), [isA<StateError>()]);
+    expect(layouts, ['n1']);
+    expect(scene.stage.flushCount, 1);
+
+    await pumpEventQueue();
+
+    expect(layouts, ['n1', 'n1']);
+    expect(scene.stage.flushCount, 2);
+    expect(scene.owner.errors, hasLength(1));
+
+    await pumpEventQueue();
+
+    expect(scene.stage.flushCount, 2, reason: 'no other frame is scheduled');
   });
 
   test('the demo counts the records it collected through onFrame', () async {

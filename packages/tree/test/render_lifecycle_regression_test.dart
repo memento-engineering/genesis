@@ -4,6 +4,7 @@ import 'package:genesis_tree/rendering.dart';
 import 'package:test/test.dart';
 
 import 'src/painting_render_owner.dart';
+import 'src/recording_build_owner.dart';
 import 'src/recording_painter.dart';
 
 /// Shows [initial] until its state is told to show something else.
@@ -56,8 +57,8 @@ class _Documents implements StringSink {
 }
 
 /// Mounts [initial] beneath a host and returns the binding and the state.
-(TreeBinding, _HostState) _mount(Component initial) {
-  final binding = TreeBinding();
+(TreeBinding, _HostState) _mount(Component initial, {BuildOwner? owner}) {
+  final binding = TreeBinding(owner: owner);
   late _HostState host;
   binding.attachRoot(_Host(initial, (state) => host = state));
   addTearDown(binding.dispose);
@@ -280,12 +281,15 @@ void main() {
       ],
     );
 
-    final (binding, host) = _mount(tree(const []));
+    final (binding, host) = _mount(
+      tree(const []),
+      owner: RecordingBuildOwner(),
+    );
     expect(shown, 'root[a, b]');
 
     first.failNextChange = true;
     host.show(tree(const [_Box('x')]));
-    expect(binding.pump, throwsStateError);
+    expect(reportedBy(binding, binding.pump), [isStateError]);
 
     first.markNeedsPaint();
     binding.pump();
