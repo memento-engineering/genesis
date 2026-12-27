@@ -235,6 +235,67 @@ class _WrapperState extends SingleChildState<Wrapper> {
     ]);
   }
 
+  Future<void> test_provider_state_field_write_in_build_with_child() async {
+    const source = r'''
+import 'package:genesis_tree/genesis_tree.dart';
+
+class CountProvider extends InheritedProvider<int> {
+  @override
+  CountProviderState createState() => CountProviderState();
+}
+
+class CountProviderState extends InheritedProviderState<int, CountProvider> {
+  int builds = 0;
+
+  @override
+  Component buildWithChild(BuildContext context, Component child) {
+    builds = 1;
+    return child;
+  }
+}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('builds = 1'), 'builds'.length),
+    ]);
+  }
+
+  Future<void> test_provider_state_field_write_in_init_state_is_silent() async {
+    await assertNoDiagnostics(r'''
+import 'package:genesis_tree/genesis_tree.dart';
+
+class CountProvider extends InheritedProvider<int> {
+  @override
+  CountProviderState createState() => CountProviderState();
+}
+
+class CountProviderState extends InheritedProviderState<int, CountProvider> {
+  int builds = 0;
+
+  @override
+  void initState() {
+    builds = 1;
+  }
+}
+''');
+  }
+
+  Future<void> test_lookalike_provider_state_is_silent() async {
+    await assertNoDiagnostics(r'''
+import 'package:genesis_tree/genesis_tree.dart';
+import 'package:lookalike/lookalike.dart' as other;
+
+class CountState extends other.InheritedProviderState {
+  int builds = 0;
+
+  @override
+  Component buildWithChild(BuildContext context, Component child) {
+    builds = 1;
+    return child;
+  }
+}
+''');
+  }
+
   Future<void> test_hook_component_build() async {
     const source =
         r'''

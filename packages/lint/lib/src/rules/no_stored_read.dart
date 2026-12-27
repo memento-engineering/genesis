@@ -9,23 +9,28 @@ import 'package:analyzer/error/error.dart';
 
 import '../tree_types.dart';
 
-/// Rejects storing the result of the provider `read` where it outlives the
+/// Rejects storing the result of a provider read where it outlives the
 /// function.
+///
+/// A provider read is `read` on a `BuildContext`, the `read` that
+/// `LocatorMixin` of `state_notifier` gives a notifier, or
+/// `Provider.of(context, listen: false)`.
 ///
 /// `read` is for a call made now. A handle that is kept is taken with `watch`,
 /// so that it is replaced when its provider changes; one stored from `read`
 /// stays the first handle for as long as it is kept. Every `??=` is left to
-/// `no_cached_dependency`, which reports one whose `read` is called on an
-/// explicit context. Neither rule reports a `??=` from a bare `read<T>()`
-/// inside an extension on `BuildContext`.
+/// `no_cached_dependency`, which reports one whose read is called on an
+/// explicit context or is handed one. Neither rule reports a `??=` from a bare
+/// `read<T>()` inside an extension on `BuildContext`, or from a locator read.
 class NoStoredReadRule extends AnalysisRule {
   /// The diagnostic reported for a stored `read`.
   static const LintCode code = LintCode(
     'no_stored_read',
     "A value from read is stored in '{0}'.",
     correctionMessage:
-        'Take a handle that is kept with watch in didChangeDependencies, so '
-        'that it is replaced when its provider changes.',
+        'Take a handle that is kept with watch in didChangeDependencies, or '
+        'in the update of a notifier, so that it is replaced when its '
+        'provider changes.',
     uniqueName: 'LintCode.no_stored_read',
     severity: DiagnosticSeverity.WARNING,
   );
@@ -79,14 +84,16 @@ final class _StoredReadVisitor extends SimpleAstVisitor<void> {
   void _report(Expression? value, String target) {
     final read = _storedRead(value);
     if (read == null) return;
-    rule.reportAtNode(read.methodName, arguments: [target]);
+    rule.reportAtNode(read, arguments: [target]);
   }
 }
 
-/// The provider `read` whose result [value] is, seen through parentheses, a
-/// cast and a null assertion, or null when [value] is anything else.
-MethodInvocation? _storedRead(Expression? value) => switch (value) {
-  MethodInvocation() when isProviderRead(value) => value,
+/// The name of the provider read whose result [value] is, seen through
+/// parentheses, a cast and a null assertion, or null when [value] is anything
+/// else.
+SimpleIdentifier? _storedRead(Expression? value) => switch (value) {
+  MethodInvocation() => providerReadName(value),
+  FunctionExpressionInvocation() => providerReadName(value),
   ParenthesizedExpression(:final expression) ||
   AsExpression(:final expression) => _storedRead(expression),
   PostfixExpression(:final operand, :final operator)
