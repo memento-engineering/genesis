@@ -28,12 +28,11 @@ typedef ProviderDispose<T> = void Function(T value);
 /// It is one element in the tree, and it composes both ways:
 ///
 /// - standalone, wrapping its own `child:`;
-/// - as a link in a [Nest] — the multi-provider sugar; there is deliberately
-///   no dedicated wrapper type:
+/// - as a link in a [MultiProvider], the form for several providers:
 ///
 /// ```dart
-/// Nest(
-///   children: [
+/// MultiProvider(
+///   providers: [
 ///     Provider<Settings>(create: (context) => Settings(...)),
 ///     Provider<Client>(create: (context) => Client(...)),
 ///   ],
@@ -186,6 +185,40 @@ final class _ProviderValueState<T>
 
   @override
   void disposeValue(T value) => _dispose?.call(value);
+}
+
+/// Provides several values to one subtree, without nesting the providers by
+/// hand.
+///
+/// ```dart
+/// MultiProvider(
+///   providers: [
+///     Provider<Settings>(create: (context) => Settings(...)),
+///     ProxyProvider<Settings, Client>(
+///       update: (context, settings, previous) => Client(settings),
+///     ),
+///   ],
+///   child: Application(),
+/// )
+/// ```
+///
+/// The first entry is outermost.
+/// Each entry sees the values of the ones before it, and none of those after
+/// it. The child sees them all.
+///
+/// It is a [Nest] under a name of its own, and adds nothing to it: any
+/// [SingleChildComponent] may stand in the list, and a `MultiProvider` that is
+/// itself a link of a chain may leave its child null, because the chain
+/// supplies it.
+class MultiProvider extends Nest {
+  /// Creates a chain of [providers] over [child], the first outermost.
+  ///
+  /// Leave [child] null only where an enclosing [Nest] supplies it.
+  const MultiProvider({
+    required List<SingleChildComponent> providers,
+    super.child,
+    super.key,
+  }) : super(children: providers);
 }
 
 /// Adds the provider lookup verbs to [BuildContext] — two verbs, one lookup

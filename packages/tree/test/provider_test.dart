@@ -88,6 +88,19 @@ final class _WatchBoth extends StatelessComponent {
   }
 }
 
+/// A single-child component that provides nothing: it records the `_Value`
+/// above it and passes its child through.
+final class _RecordingLink extends SingleChildStatelessComponent {
+  const _RecordingLink(this.values);
+  final List<String?> values;
+
+  @override
+  Component buildWithChild(BuildContext context, Component child) {
+    values.add(context.watch<_Value?>()?.name);
+    return child;
+  }
+}
+
 /// Depends with an aspect and records the substrate's rejection instead of
 /// propagating it, so the mount completes.
 final class _AspectWatch extends StatelessComponent {
@@ -1075,6 +1088,160 @@ void main() {
         ),
       );
       expect(values, ['first', 'second']);
+    });
+  });
+
+  group('MultiProvider', () {
+    test('provides every value of its list to the child', () {
+      final values = <Object?>[];
+      final owner = BuildOwner();
+      addTearDown(owner.dispose);
+
+      owner.mountRoot(
+        MultiProvider(
+          providers: [
+            Provider<_Value>(create: (_) => const _Value('first')),
+            Provider<_Other>(create: (_) => const _Other('second')),
+          ],
+          child: _WatchBoth(values),
+        ),
+      );
+      expect(values, ['first', 'second']);
+    });
+
+    test('a later entry reads an earlier one', () {
+      final values = <Object?>[];
+      final owner = BuildOwner();
+      addTearDown(owner.dispose);
+
+      owner.mountRoot(
+        MultiProvider(
+          providers: [
+            Provider<_Value>(create: (_) => const _Value('a')),
+            ProxyProvider<_Value, _Other>(
+              update: (context, value, previous) =>
+                  _Other('from ${value.name}'),
+            ),
+          ],
+          child: _WatchBoth(values),
+        ),
+      );
+      expect(values, ['a', 'from a']);
+    });
+
+    test('mounts the same elements as a Nest of the same list', () {
+      List<Type> elementTypes(Component component) {
+        final owner = BuildOwner();
+        addTearDown(owner.dispose);
+        final types = <Type>[];
+        void walk(Element element) {
+          types.add(element.runtimeType);
+          element.visitChildren(walk);
+        }
+
+        walk(owner.mountRoot(component));
+        return types;
+      }
+
+      final links = <SingleChildComponent>[
+        Provider<_Value>(create: (_) => const _Value('first')),
+        Provider<_Other>(create: (_) => const _Other('second')),
+      ];
+      final multi = elementTypes(
+        MultiProvider(providers: links, child: const _Leaf()),
+      );
+      final nest = elementTypes(Nest(children: links, child: const _Leaf()));
+      expect(multi, nest);
+      expect(multi.last, _LeafElement);
+    });
+
+    test('a rebuild with the same list keeps every State beneath it', () {
+      var created = 0;
+      final states = <_PokableWatchState>[];
+      final values = <String?>[];
+      late _HostState host;
+      final owner = BuildOwner();
+      addTearDown(owner.dispose);
+
+      List<SingleChildComponent> links() => [
+        Provider<_Value>(
+          create: (_) {
+            created++;
+            return const _Value('kept');
+          },
+        ),
+        const Provider<_Other>.value(value: _Other('other')),
+      ];
+      Component over(List<SingleChildComponent> providers) => MultiProvider(
+        providers: providers,
+        child: _PokableWatch(onCreate: states.add, values: values),
+      );
+
+      final same = links();
+      owner.mountRoot(
+        _Host(onCreate: (state) => host = state, describe: () => over(same)),
+      );
+      expect(values, ['kept']);
+
+      // The very same list, and then a new list with the same entries.
+      for (final describe in [() => over(same), () => over(links())]) {
+        values.clear();
+        host.swap(describe);
+        owner.flush();
+        expect(values, isNotEmpty, reason: 'the new child was built');
+        expect(values, everyElement('kept'));
+        expect(states, hasLength(1));
+        expect(created, 1);
+      }
+    });
+
+    test('is a Nest', () {
+      expect(const MultiProvider(providers: [], child: _Leaf()), isA<Nest>());
+    });
+
+    test('takes a single-child component that provides nothing', () {
+      final linkValues = <String?>[];
+      final values = <Object?>[];
+      final owner = BuildOwner();
+      addTearDown(owner.dispose);
+
+      owner.mountRoot(
+        MultiProvider(
+          providers: [
+            Provider<_Value>(create: (_) => const _Value('first')),
+            _RecordingLink(linkValues),
+            Provider<_Other>(create: (_) => const _Other('second')),
+          ],
+          child: _WatchBoth(values),
+        ),
+      );
+      expect(linkValues, ['first']);
+      expect(values, ['first', 'second']);
+    });
+
+    test('without a child takes the leaf of the chain it stands in, and '
+        'throws alone', () {
+      final values = <Object?>[];
+      final owner = BuildOwner();
+      addTearDown(owner.dispose);
+      const inner = MultiProvider(
+        providers: [Provider<_Other>.value(value: _Other('inner'))],
+      );
+
+      owner.mountRoot(
+        MultiProvider(
+          providers: [
+            const Provider<_Value>.value(value: _Value('outer')),
+            inner,
+          ],
+          child: _WatchBoth(values),
+        ),
+      );
+      expect(values, ['outer', 'inner']);
+
+      final aloneOwner = BuildOwner();
+      addTearDown(aloneOwner.dispose);
+      expect(() => aloneOwner.mountRoot(inner), throwsStateError);
     });
   });
 
