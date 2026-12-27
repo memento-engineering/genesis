@@ -415,18 +415,14 @@ class History {
           ..throwsAfter = chance(5);
       }
 
-      var isBuilt = true;
-      try {
-        scene.pump();
-      } on StateError catch (error) {
-        if (error.message != 'build') rethrow;
-        isBuilt = false;
-        count('throw in a build');
-      }
-      // Either painter may have thrown.
+      scene.pump();
+      // Either painter may have thrown, and one build. Both documents are
+      // painted all the same.
       for (final report in scene.owner.takeErrors()) {
         final error = report.exception;
-        if (error is PaintError) {
+        if (error is StateError && error.message == 'build') {
+          count('throw in a build');
+        } else if (error is PaintError) {
           count('throw around the painter');
         } else if (error is! StateError ||
             !error.message.contains('has two children named')) {
@@ -436,7 +432,7 @@ class History {
       for (final canvas in canvases) {
         canvas.checkFailedPaint();
         // What a paint was not made for is not in the copy either.
-        if (!isBuilt || canvas.isBehind) continue;
+        if (canvas.isBehind) continue;
         expect(
           describe(canvas.painter.current),
           canvas.top?.describe() ?? 'nothing',
