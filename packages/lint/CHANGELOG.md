@@ -1,5 +1,8 @@
 ## Unreleased
 
+- `no_stored_read` covers `LocatorMixin.read` and `Provider.of(context, listen: false)`: storing the result of either is reported like a stored `context.read`.
+- `watch_not_read_in_build` covers `LocatorMixin.read` and `Provider.of(context, listen: false)`, and checks `buildWithChild` of a provider state, a subclass of `InheritedProviderState`.
+- `no_effects_in_build` checks `buildWithChild` of a provider state.
 - Add `no_stored_read`, which rejects storing the result of the provider `read` where it outlives the function: an `=` into a field, a top-level or static variable, or a property or index of an object the code did not just make, and a field or top-level variable initialized from it. It reports at warning severity; take a handle that is kept with `watch` in `didChangeDependencies` instead, so that it is replaced when its provider changes.
 - Add `no_future_callback_chains`, which rejects `then`, `catchError`, `whenComplete` and `onError` called on a `Future` (including a subtype, a nullable `Future`, a type variable bounded by one and a `FutureOr` narrowed to one); await the future inside `try`/`catch` instead. It reports at warning severity and, unlike the other rules, also reports in a package's `test/` directory.
 
