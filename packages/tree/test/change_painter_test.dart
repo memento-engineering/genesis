@@ -7,6 +7,7 @@ import 'package:genesis_tree/rendering.dart';
 import 'package:test/test.dart';
 
 import 'src/document_scene.dart';
+import 'src/recording_build_owner.dart';
 
 /// A scene of one document that shows what [child] returns, or nothing for
 /// null, and is painted by [painter].
@@ -194,7 +195,7 @@ void main() {
 
       wrapper.before = (_) => throw StateError('paint');
       other++;
-      expect(scene.pump, throwsStateError);
+      expect(reportedBy(scene.binding, scene.pump), [isStateError]);
       wrapper.before = null;
       other++;
       scene.pump();
@@ -213,7 +214,7 @@ void main() {
     });
 
     test('is not touched by a group with two children of one name, which '
-        'throws, and is right once the name is repaired', () {
+        'is reported, and is right once the name is repaired', () {
       var second = 'b';
       var value = 1;
       final scene = show(
@@ -231,22 +232,22 @@ void main() {
 
       second = 'a';
       value = 2;
-      String? message;
-      try {
-        scene.pump();
-      } on StateError catch (error) {
-        message = error.message;
-      }
-      expect(message, contains('The node "n" has two children named "a"'));
+      Matcher refusal(Object message) =>
+          isA<StateError>().having((e) => e.message, 'message', message);
+      final reports = reportedBy(scene.binding, scene.pump);
+      expect(reports, [
+        refusal(contains('The node "n" has two children named "a"')),
+      ]);
       expect(painter.current, same(before));
       expect(painter.take().isEmpty, isTrue);
       // The words of the painter that refuses the same tree.
+      final refused = show(
+        JsonPainter(StringBuffer()),
+        () => const Node('n', children: [Field('a', 1), Field('a', 2)]),
+      );
       expect(
-        () => show(
-          JsonPainter(StringBuffer()),
-          () => const Node('n', children: [Field('a', 1), Field('a', 2)]),
-        ),
-        throwsA(isA<StateError>().having((e) => e.message, 'message', message)),
+        refused.owner.takeErrors().single.exception,
+        refusal((reports.single as StateError).message),
       );
 
       second = 'c';

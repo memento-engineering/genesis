@@ -4,8 +4,10 @@ import 'package:genesis_tree/genesis_tree.dart';
 import 'package:genesis_tree/rendering.dart';
 import 'package:test/test.dart';
 
+import 'src/recording_build_owner.dart';
+
 /// Counts its flushes. One flush is one frame of the binding on it.
-class _CountingBuildOwner extends BuildOwner {
+class _CountingBuildOwner extends RecordingBuildOwner {
   int flushes = 0;
 
   @override
@@ -485,9 +487,10 @@ void main() {
   });
 
   group('errors', () {
-    test('the first of several throws is rethrown, a build that throws keeps '
-        'the render and paint steps from running, and the next frame that is '
-        'asked for serves what is owed', () async {
+    test('a mark, a render step and a paint step that throw are each reported, '
+        'a build that throws is rethrown and keeps the render and paint steps '
+        'from running, and the next frame that is asked for serves what is '
+        'owed', () async {
       final hooks = _Hooks();
       final handle = _Handle();
       var fail = false;
@@ -512,17 +515,26 @@ void main() {
         handle.mark();
       }
 
-      // One frame that throws [message], and none after it.
-      Future<void> expectOneFrame(String message) async {
+      // One frame that reports [reported] and throws [thrown], and none after
+      // it.
+      Future<void> expectOneFrame({
+        List<String> reported = const [],
+        String? thrown,
+      }) async {
         final before = owner.flushes;
-        expect(
-          binding.pump,
-          throwsA(
-            isA<StateError>().having((e) => e.message, 'message', message),
-          ),
-        );
+        String? caught;
+        try {
+          binding.pump();
+        } on StateError catch (error) {
+          caught = error.message;
+        }
+        expect(caught, thrown);
         await pumpEventQueue();
         expect(owner.flushes, before + 1);
+        expect([
+          for (final report in owner.takeErrors())
+            (report.exception as StateError).message,
+        ], reported);
       }
 
       void failMark() => throw StateError('mark');
@@ -535,24 +547,24 @@ void main() {
       // Every step but the build throws: each of them ran.
       arm(build: false);
       binding.deferMark(failMark);
-      await expectOneFrame('mark');
+      await expectOneFrame(reported: ['mark', 'render', 'paint']);
       expectHooks((isNull, isNull));
       expect(hooks.paints, 2);
 
       arm(build: false);
-      await expectOneFrame('render');
+      await expectOneFrame(reported: ['render', 'paint']);
       expectHooks((isNull, isNull));
       expect(hooks.paints, 3);
 
       // The build throws too: nothing after it ran.
       arm(build: true);
       binding.deferMark(failMark);
-      await expectOneFrame('mark');
+      await expectOneFrame(reported: ['mark'], thrown: 'build');
       expectHooks(stepsLeft);
       expect(hooks.paints, 3);
 
       arm(build: true);
-      await expectOneFrame('build');
+      await expectOneFrame(thrown: 'build');
       expectHooks(stepsLeft);
       expect(hooks.paints, 3);
 

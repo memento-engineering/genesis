@@ -4,6 +4,7 @@ import 'package:genesis_tree/rendering.dart';
 import 'package:test/test.dart';
 
 import 'src/painting_render_owner.dart';
+import 'src/recording_build_owner.dart';
 import 'src/recording_painter.dart';
 
 /// Builds what a callback returns, and rebuilds when told to.
@@ -118,14 +119,19 @@ class _BoxElement extends RenderElement {
   }
 }
 
-/// The document the painter of [painterOn] writes for [child].
+/// The document the painter of [painterOn] writes for [child]. Throws what
+/// the painter refuses it with.
 String _format(
   DataPainter Function(StringSink sink) painterOn,
   Component child,
 ) {
   final out = StringBuffer();
-  final binding = TreeBinding();
-  binding.attachRoot(Document(painter: painterOn(out), child: child));
+  final owner = RecordingBuildOwner();
+  final binding = TreeBinding(owner: owner);
+  throwReported(
+    owner,
+    () => binding.attachRoot(Document(painter: painterOn(out), child: child)),
+  );
   binding.dispose();
   return out.toString();
 }
@@ -171,21 +177,19 @@ void main() {
   test('a mark held during the root mount that throws still leaves the '
       'renderers painted', () async {
     var paints = 0;
-    final binding = TreeBinding();
+    final binding = TreeBinding(owner: RecordingBuildOwner());
     addTearDown(binding.dispose);
 
-    expect(
-      () => binding.attachRoot(
-        Document(
-          painter: RecordingPainter((_) => paints++),
-          child: _Live((context) {
-            binding.deferMark(() => throw const FormatException('mark failed'));
-            return const Field('x', 1);
-          }),
-        ),
+    void attach() => binding.attachRoot(
+      Document(
+        painter: RecordingPainter((_) => paints++),
+        child: _Live((context) {
+          binding.deferMark(() => throw const FormatException('mark failed'));
+          return const Field('x', 1);
+        }),
       ),
-      throwsFormatException,
     );
+    expect(reportedBy(binding, attach), [isFormatException]);
     await pumpEventQueue();
 
     expect(binding.rootElement, isNotNull);
@@ -199,7 +203,7 @@ void main() {
     late BuildContext second;
     var grown = false;
     var shown = '';
-    final binding = TreeBinding();
+    final binding = TreeBinding(owner: RecordingBuildOwner());
     addTearDown(binding.dispose);
     List<Component> leaves(String name) => [
       _Box('$name-1', failures),
@@ -228,7 +232,7 @@ void main() {
     failures.add('a');
     first.markNeedsRebuild();
     second.markNeedsRebuild();
-    expect(binding.pump, throwsFormatException);
+    expect(reportedBy(binding, binding.pump), [isFormatException]);
     binding.pump();
 
     expect(shown, 'root(a(a-1 a-2) b(b-1 b-2))');

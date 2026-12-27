@@ -2,6 +2,7 @@ import 'package:genesis_tree/data.dart';
 import 'package:genesis_tree/genesis_tree.dart';
 import 'package:test/test.dart';
 
+import 'src/recording_build_owner.dart';
 import 'src/recording_painter.dart';
 
 /// Lets a test rebuild the [Host] that holds it.
@@ -505,28 +506,28 @@ void main() {
   });
 
   group('the top of a document', () {
-    test('with two data throws a StateError from the first frame', () {
+    test('with two data reports a StateError from the first frame', () {
       final paints = Paints();
-      final binding = TreeBinding();
+      final binding = TreeBinding(owner: RecordingBuildOwner());
       addTearDown(binding.dispose);
 
-      expect(
-        () => binding.attachRoot(
-          Document(
-            painter: paints.painter,
-            child: const Group([Field('a', 0), Field('b', 0)]),
-          ),
+      void attach() => binding.attachRoot(
+        Document(
+          painter: paints.painter,
+          child: const Group([Field('a', 0), Field('b', 0)]),
         ),
-        throwsStateError,
       );
+      expect(reportedBy(binding, attach), [isStateError]);
       expect(paints.count, 0);
     });
 
-    test('that grows to two data throws, and paints again at one', () {
+    test('that grows to two data is reported, and paints again at one', () {
       final paints = Paints();
       final signal = Signal();
       var names = ['a'];
-      final binding = mount(
+      final binding = TreeBinding(owner: RecordingBuildOwner());
+      addTearDown(binding.dispose);
+      binding.attachRoot(
         Document(
           painter: paints.painter,
           child: Host(
@@ -538,7 +539,7 @@ void main() {
 
       names = ['a', 'b'];
       signal.rebuild();
-      expect(binding.pump, throwsStateError);
+      expect(reportedBy(binding, binding.pump), [isStateError]);
       expect(paints.count, 1);
 
       names = ['b'];

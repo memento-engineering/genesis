@@ -4,6 +4,8 @@ import 'package:genesis_tree/data.dart';
 import 'package:genesis_tree/genesis_tree.dart';
 import 'package:test/test.dart';
 
+import 'src/recording_build_owner.dart';
+
 const _json =
     '{"station":{"name":"alpha","steps":['
     '{"id":"grid-123","state":"live","pid":4012},'
@@ -55,12 +57,18 @@ const _reference = Node(
 
 typedef _PainterOn = DataPainter Function(StringSink sink);
 
-/// Mounts [component] in a document and returns what its painter wrote.
+/// Mounts [component] in a document and returns what its painter wrote, or
+/// throws what the painter refused it with.
 String _write(_PainterOn painterOn, Component component) {
-  final binding = TreeBinding();
+  final owner = RecordingBuildOwner();
+  final binding = TreeBinding(owner: owner);
   addTearDown(binding.dispose);
   final out = StringBuffer();
-  binding.attachRoot(Document(painter: painterOn(out), child: component));
+  throwReported(
+    owner,
+    () =>
+        binding.attachRoot(Document(painter: painterOn(out), child: component)),
+  );
   return out.toString();
 }
 

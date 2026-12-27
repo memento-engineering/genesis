@@ -9,6 +9,7 @@ import 'build_context.dart';
 import 'build_owner.dart';
 import 'component.dart';
 import 'element.dart';
+import 'error_details.dart';
 import 'inherited.dart';
 import 'render_tree.dart';
 
@@ -31,9 +32,13 @@ import 'render_tree.dart';
 /// The first mark after a frame schedules the next one in a microtask.
 /// [pump] runs a frame at once, which is what a test calls.
 ///
-/// A frame that throws rethrows its first error and schedules no further
-/// frame: nothing is retried by itself, and what the frame left is served
-/// by the next frame that is asked for. See [pump].
+/// A render step, a paint step or a mark held with [deferMark] that throws is
+/// reported to [BuildOwner.reportError], and the frame goes on: the other
+/// renderers get their turn and nothing is drawn in its place. A frame in
+/// which an error was reported schedules at most one follow-up frame, for
+/// what was marked during it, and a follow-up in which one is reported too
+/// schedules none. A build that throws still leaves the frame, which then
+/// schedules no other. See [pump].
 ///
 /// The errors the tree caught during [pump], [attachRoot], [detachRoot] or
 /// [dispose] are delivered to [BuildOwner.reportError] as the last thing that
@@ -118,8 +123,9 @@ class TreeBinding {
   ///
   /// Throws [StateError] when a root is attached already. When the mount
   /// throws, nothing stays mounted and the error is rethrown. When the mount
-  /// succeeds and the first frame throws, the root stays attached and the
-  /// error is rethrown.
+  /// succeeds and a render or paint step of the first frame throws, that is
+  /// reported and this returns. What [pump] throws leaves this call too, and
+  /// the root stays attached.
   ///
   /// The errors the tree caught during the mount are delivered with those of
   /// the first frame, when that frame is over. An override of
@@ -209,6 +215,8 @@ class TreeBinding {
       firstStackTrace ??= stackTrace;
     }
 
+    // The tree that a follow-up was for is going.
+    _followsReport = false;
     _detaching = true;
     owner.holdsReports = true;
     try {
@@ -263,14 +271,31 @@ class TreeBinding {
     _renderOwners.remove(renderOwner);
   }
 
-  /// Package-internal: schedules a frame for work a render tree owes: a
-  /// paint a render object asked for, or a children list to make again.
-  /// Inside a frame it does nothing: the frame takes the work, or sees when
-  /// it is over that the work is still owed.
+  /// Package-internal: schedules a frame for work that the tree of
+  /// [renderOwner] owes: a paint a render object asked for, when [forPaint],
+  /// or a children list to make again.
+  ///
+  /// Inside a frame it schedules nothing: the frame takes the work, or sees
+  /// when it is over that the work is still owed. It notes a request that
+  /// came after the step that would have served it had begun.
   @internal
-  void renderTreeNeedsFrame() {
-    if (!_inFrame && !_building && !_detaching) scheduleFrame();
+  void renderTreeNeedsFrame(RenderOwner renderOwner, {required bool forPaint}) {
+    if (_inFrame) {
+      final begun = forPaint ? _pastPaint : _pastRender;
+      if (begun.contains(renderOwner)) _markedLate.add(renderOwner);
+      return;
+    }
+    if (!_building && !_detaching) scheduleFrame();
   }
+
+  // What the running frame did with each render owner: whose render step and
+  // whose paint step has begun, whose step threw, and whose tree was marked
+  // after the step that serves such a mark had begun. When a step threw, only
+  // a late mark tells work that was asked for from work the step left owed.
+  final Set<RenderOwner> _pastRender = Set.identity();
+  final Set<RenderOwner> _pastPaint = Set.identity();
+  final Set<RenderOwner> _failed = Set.identity();
+  final Set<RenderOwner> _markedLate = Set.identity();
 
   // True when the owner announced a mark that no build step has followed.
   bool _ownerAnnounced = false;
@@ -297,6 +322,9 @@ class TreeBinding {
   // True when a frame was asked for while one ran.
   bool _frameRequested = false;
 
+  // True when the next frame is the follow-up of one that reported an error.
+  bool _followsReport = false;
+
   // True while the build step of a frame, or the mount of the root, runs.
   bool _building = false;
 
@@ -307,7 +335,9 @@ class TreeBinding {
   /// that neither sees.
   ///
   /// A call made while a frame runs schedules the next frame when that one
-  /// is over, unless that frame throws: a frame that threw schedules none,
+  /// is over. In a frame in which an error is reported the call counts as a
+  /// mark: it schedules the one follow-up frame. In a follow-up in which an
+  /// error is reported too, and in a frame that throws, it schedules none,
   /// and the call is to be made again. A call made while [attachRoot] mounts
   /// the root is served by the frame [attachRoot] runs.
   void scheduleFrame() {
@@ -326,39 +356,55 @@ class TreeBinding {
 
   /// Runs one frame now: build, render, paint.
   ///
-  /// A throw is a bounded event: one error, no loop.
+  /// **What it reports.** A render step, a paint step or a mark held with
+  /// [deferMark] that throws is reported to [BuildOwner.reportError], one
+  /// report for each. Every other renderer and every other mark still gets
+  /// its turn, and nothing is drawn in place of a paint that threw. These
+  /// reports, and those of the errors the tree caught, are delivered last,
+  /// after the paint step, also in a frame that throws. All of them are
+  /// delivered when this returns.
   ///
-  /// - When the build step throws, the tree is half reconciled, so no
-  ///   renderer is brought up to date or painted in this frame. The next
-  ///   frame makes every children list again.
-  /// - In the render and paint steps every renderer gets its turn even when
-  ///   another one throws.
-  /// - The first error is rethrown when the frame is over, and a frame that
-  ///   threw schedules no further frame. What it left is served by the next
-  ///   frame that is asked for: by a mark, by a paint a render object asks
-  ///   for, or by [scheduleFrame].
-  /// - A change held with [deferMark] in a frame that throws, in any of its
-  ///   steps, is delivered inside that frame and asks for no frame.
+  /// **What it throws**, once the frame is over, and the first of them only:
   ///
-  /// The errors the tree caught are delivered to [BuildOwner.reportError]
-  /// last, after the paint step, also in a frame that throws. An override may
-  /// mark elements: they build in the next frame, which this one schedules
-  /// when it does not throw. When an override throws, the reports that are
-  /// left are still delivered, and this is a frame that threw: it rethrows
-  /// its own first error if it had one, or else the override's.
+  /// - What [BuildOwner.flush] throws: the error of a build or a disposal.
+  ///   The tree is half reconciled then, so no renderer is brought up to date
+  ///   or painted in this frame. The next frame makes every children list
+  ///   again.
+  /// - What an override of [BuildOwner.reportError] throws. The reports that
+  ///   are left are still delivered.
+  /// - A [StateError] when it is called from inside a frame, or while the
+  ///   tree is being mounted or taken down. No frame runs then.
   ///
-  /// A frame that did not throw and leaves a build or a paint owed schedules
-  /// the next one.
+  /// **What it schedules.** A fault that happens every time never loops:
   ///
-  /// Throws [StateError] when called from inside a frame, or while the tree
-  /// is being mounted or taken down.
+  /// - A frame that reports no error and leaves a build or a paint owed
+  ///   schedules the next one.
+  /// - A frame in which an error is reported schedules one follow-up frame
+  ///   when something was marked during it that it did not serve: by a
+  ///   painter, by an override of [BuildOwner.reportError], or by a call of
+  ///   [scheduleFrame]. What a step that threw left undone is no mark and
+  ///   asks for no frame.
+  /// - A follow-up in which an error is reported too schedules none, and
+  ///   neither does a frame that throws. What they leave stays owed and is
+  ///   served by the next frame that is asked for from outside.
+  ///
+  /// A mark held with [deferMark] while a frame runs that throws or reports
+  /// runs inside that frame, so it asks for no frame of its own.
   void pump() {
     _checkNotDisposed('pump');
     _checkNotRunning('pump');
     _frameScheduled = false;
     _frameRequested = false;
+    final isFollowUp = _followsReport;
+    _followsReport = false;
+    _pastRender.clear();
+    _pastPaint.clear();
+    _failed.clear();
+    _markedLate.clear();
     _inFrame = true;
     owner.holdsReports = true;
+    final filedBefore = owner.filedReports;
+    bool reported() => owner.filedReports != filedBefore;
     Object? firstError;
     StackTrace? firstStackTrace;
     void keep(Object error, StackTrace stackTrace) {
@@ -368,7 +414,7 @@ class TreeBinding {
 
     try {
       // Marks that were waiting for a moment when nothing builds.
-      _runMarks(keep);
+      _runMarks();
 
       // 1. Build.
       List<Element>? rebuilt;
@@ -388,7 +434,7 @@ class TreeBinding {
         _ownerAnnounced = owner.needsFlush;
       }
       // What arrived while the tree was building builds in the next frame.
-      _runMarks(keep);
+      _runMarks();
 
       if (rebuilt != null) {
         // 2. Render. An owner may register or leave while the step runs.
@@ -404,34 +450,60 @@ class TreeBinding {
               renderOwner.markAllChildrenDirty();
               _frameRequested = requested;
             }
+            _pastRender.add(renderOwner);
             renderOwner.flush(rebuilt);
           } catch (error, stackTrace) {
-            keep(error, stackTrace);
+            _failed.add(renderOwner);
+            _file(
+              error,
+              stackTrace,
+              'running the render step of ${renderOwner.runtimeType}',
+            );
           }
         }
 
         // 3. Paint.
         for (final renderOwner in renderOwners) {
           if (!_renderOwners.contains(renderOwner)) continue;
+          _pastPaint.add(renderOwner);
           try {
             if (renderOwner.needsPaint) renderOwner.paint();
           } catch (error, stackTrace) {
-            keep(error, stackTrace);
+            _failed.add(renderOwner);
+            _file(
+              error,
+              stackTrace,
+              'running the paint step of ${renderOwner.runtimeType}',
+            );
           }
         }
       }
-      // A mark that arrived in the render or paint step of a frame that
-      // threw runs here, inside the frame, so that it asks for no frame
-      // either: a painter that writes a notifier and throws does not loop.
-      if (firstError != null) _runMarks(keep);
-      owner.deliverReports('a frame is running', keep);
-      // The same holds for a mark that arrived during the delivery.
-      if (firstError != null) _runMarks(keep);
+
+      // Deliver the reports. In a frame that threw or reported, the marks
+      // that wait run first, inside the frame, so that they ask for no frame
+      // of their own: a painter that writes a notifier and throws does not
+      // loop. That may turn out only in the delivery, and a report handler
+      // may defer a mark, so go round while marks wait, and always deliver
+      // after them. Once marks have run here, one that such a mark deferred
+      // waits for its microtask, so a mark that defers itself again cannot
+      // hold the frame.
+      var marksRan = false;
+      while (true) {
+        var waiting = 0;
+        if ((firstError != null || reported()) && _marks.isNotEmpty) {
+          _runMarks();
+          if (marksRan) waiting = _marks.length;
+          marksRan = true;
+        }
+        owner.deliverReports('a frame is running', keep);
+        if (firstError == null && !reported()) break;
+        if (_marks.length <= waiting) break;
+      }
     } finally {
       _inFrame = false;
       owner.holdsReports = false;
     }
-    if (firstError != null) {
+    if (firstError != null || (reported() && isFollowUp)) {
       // Nothing is retried by itself. The owner announces once and then
       // waits for a flush: whatever it announced to this frame, in a mark
       // or in a disposal at the end of the flush, it is told to announce
@@ -441,7 +513,17 @@ class TreeBinding {
       if (!_disposed && owner.onNeedsFlush == _ownerNeedsFlush) {
         owner.onNeedsFlush = _ownerNeedsFlush;
       }
-      Error.throwWithStackTrace(firstError!, firstStackTrace!);
+      if (firstError != null) {
+        Error.throwWithStackTrace(firstError!, firstStackTrace!);
+      }
+      return;
+    }
+    if (reported()) {
+      if (_markedInFrame) {
+        scheduleFrame();
+        _followsReport = true;
+      }
+      return;
     }
     // Work the frame left: a mark made while it ran, a paint asked for
     // after its tree had painted.
@@ -454,6 +536,31 @@ class TreeBinding {
       scheduleFrame();
     }
   }
+
+  // Whether something was marked during the frame that just ran that it did
+  // not serve. What a step that threw left owed is no mark, unless its tree
+  // was marked too late for that step.
+  bool get _markedInFrame =>
+      _frameRequested ||
+      _ownerAnnounced ||
+      owner.needsFlush ||
+      _renderOwners.any(
+        (renderOwner) =>
+            (renderOwner.needsFlush || renderOwner.needsPaint) &&
+            (!_failed.contains(renderOwner) ||
+                _markedLate.contains(renderOwner)),
+      );
+
+  // Files the report of an error that a step or a held mark threw.
+  void _file(Object error, StackTrace stackTrace, String context) =>
+      owner.fileError(
+        TreeErrorDetails(
+          exception: error,
+          stack: stackTrace,
+          library: 'genesis_tree',
+          context: context,
+        ),
+      );
 
   // True when a build threw, until a render step has made every children
   // list again.
@@ -472,6 +579,12 @@ class TreeBinding {
   /// any other time it runs in a microtask, or before or after the build
   /// step of a frame when that comes first. It never runs inside this call.
   ///
+  /// A [mark] that throws is reported to [BuildOwner.reportError], and the
+  /// marks held after it still run. In a frame the report is delivered with
+  /// the others of that frame. In a microtask it is delivered when every held
+  /// mark has run, and only what an override of [BuildOwner.reportError]
+  /// throws reaches the zone.
+  ///
   /// A change that arrives from outside the tree may arrive while an element
   /// is building, as when some build writes to a notifier. Marking its
   /// dependents at once would mark elements the running build has passed
@@ -484,34 +597,42 @@ class TreeBinding {
     _marksScheduled = true;
     scheduleMicrotask(() {
       _marksScheduled = false;
-      if (_disposed || _building) return;
-      _runMarks(null);
+      if (_disposed || _building || _marks.isEmpty) return;
+      _runMarks();
+      Object? firstError;
+      StackTrace? firstStackTrace;
+      owner.deliverReports('an error of a held mark is being reported', (
+        error,
+        stackTrace,
+      ) {
+        firstError ??= error;
+        firstStackTrace ??= stackTrace;
+      });
+      if (firstError != null) {
+        Error.throwWithStackTrace(firstError!, firstStackTrace!);
+      }
     });
   }
 
-  // Runs the marks that wait. Each runs even when one throws; the first
-  // error goes to [onError], or is rethrown when there is none.
-  void _runMarks(void Function(Object error, StackTrace stackTrace)? onError) {
+  // Runs the marks that wait. Each runs even when one throws, and what they
+  // throw is filed when all have run: a mark that runs a frame of its own
+  // would deliver it early.
+  void _runMarks() {
     if (_marks.isEmpty) return;
     final marks = List.of(_marks);
     _marks.clear();
-    Object? firstError;
-    StackTrace? firstStackTrace;
+    final errors = <(Object, StackTrace)>[];
     for (final mark in marks) {
       // A mark that disposed the binding ends the ones after it.
       if (_disposed) break;
       try {
         mark();
       } catch (error, stackTrace) {
-        firstError ??= error;
-        firstStackTrace ??= stackTrace;
+        errors.add((error, stackTrace));
       }
     }
-    if (firstError == null) return;
-    if (onError != null) {
-      onError(firstError, firstStackTrace!);
-    } else {
-      Error.throwWithStackTrace(firstError, firstStackTrace!);
+    for (final (error, stackTrace) in errors) {
+      _file(error, stackTrace, 'running a mark that was held');
     }
   }
 

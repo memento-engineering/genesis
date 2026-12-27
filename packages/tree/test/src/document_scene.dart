@@ -6,6 +6,8 @@ import 'package:genesis_tree/genesis_tree.dart';
 import 'package:meta/meta.dart';
 import 'package:test/test.dart';
 
+import 'recording_build_owner.dart';
+
 /// Shows its children, and has no data of its own.
 class Group extends MultiChildComponent {
   const Group(List<Component> children, {super.key})
@@ -41,12 +43,16 @@ class _HostState extends State<_Host> {
 class Scene {
   /// Mounts the tree and runs its first frame.
   Scene(this.builder) {
-    addTearDown(binding.dispose);
+    addTearDown(() {
+      binding.dispose();
+      expect(owner.errors, isEmpty, reason: 'reports that no test took');
+    });
     binding.attachRoot(_Host(this));
   }
 
   final Component Function() builder;
-  final TreeBinding binding = TreeBinding();
+  final RecordingBuildOwner owner = RecordingBuildOwner();
+  late final TreeBinding binding = TreeBinding(owner: owner);
   late void Function() _rebuild;
 
   /// Builds again and runs one frame.

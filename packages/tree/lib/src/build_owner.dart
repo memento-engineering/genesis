@@ -248,6 +248,10 @@ class BuildOwner {
   /// in a flush in which an error was filed counts as made during that flush;
   /// [onNeedsFlush] says when it is announced.
   ///
+  /// Reports filed during the delivery are delivered by it too. An override
+  /// that defers, for every report, a mark that throws gets a report for each
+  /// of those marks as well, and so keeps the call that delivers from ending.
+  ///
   /// When an override throws, the reports that are left are still delivered.
   /// Then one error leaves the call: the one the call was about to rethrow,
   /// or else the first an override threw. Any other is dropped.

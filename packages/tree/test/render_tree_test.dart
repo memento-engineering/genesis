@@ -7,6 +7,7 @@ import 'package:genesis_tree/rendering.dart';
 import 'package:test/test.dart';
 
 import 'src/painting_render_owner.dart';
+import 'src/recording_build_owner.dart';
 
 // --- The test renderer ---
 
@@ -250,8 +251,8 @@ class HostState extends State<Host> {
 
 // --- Helpers ---
 
-TreeBinding attach(Component root) {
-  final binding = TreeBinding();
+TreeBinding attach(Component root, {BuildOwner? owner}) {
+  final binding = TreeBinding(owner: owner);
   addTearDown(binding.dispose);
   binding.attachRoot(root);
   return binding;
@@ -617,11 +618,14 @@ void main() {
           Box('two', children: [Tile('b')]),
         ]),
       );
-      final binding = attach(Surface('root', log, children: [Host(handle)]));
+      final binding = attach(
+        Surface('root', log, children: [Host(handle)]),
+        owner: RecordingBuildOwner(),
+      );
       log.find('one').onChildrenChanged = () => throw StateError('hook');
 
       handle.show(const Group([Box('one'), Box('two')]));
-      expect(binding.pump, throwsStateError);
+      expect(reportedBy(binding, binding.pump), [isStateError]);
       log.find('one').onChildrenChanged = null;
       log.root.markNeedsPaint();
       binding.pump();

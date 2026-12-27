@@ -4,6 +4,8 @@ import 'package:genesis_tree/genesis_tree.dart';
 import 'package:genesis_tree/rendering.dart';
 import 'package:test/test.dart';
 
+import 'src/recording_build_owner.dart';
+
 /// A container with no artifact of its own.
 class Row extends MultiChildComponent {
   const Row(List<Component> children, {super.key}) : super(children: children);
@@ -389,12 +391,13 @@ void main() {
 
     test('refuses a pump, a detach and a dispose made from a painter', () {
       final log = ScreenLog();
-      final binding = TreeBinding()..attachRoot(Screen(log));
+      final binding = TreeBinding(owner: RecordingBuildOwner())
+        ..attachRoot(Screen(log));
       addTearDown(binding.dispose);
       for (final call in [binding.pump, binding.detachRoot, binding.dispose]) {
         log.onPaint = call;
         log.owner!.root!.markNeedsPaint();
-        expect(binding.pump, throwsStateError);
+        expect(reportedBy(binding, binding.pump), [isStateError]);
         expect(binding.rootElement, isNotNull);
       }
       log.onPaint = null;
@@ -871,10 +874,11 @@ void main() {
       expect(log.frames, 2);
     });
 
-    test('in a painter that marks its own tree every time runs once for each '
+    test('in a painter that marks its own tree every time runs twice for each '
         'frame that is asked for', () async {
       final log = ScreenLog();
-      final binding = TreeBinding()..attachRoot(Screen(log));
+      final owner = RecordingBuildOwner();
+      final binding = TreeBinding(owner: owner)..attachRoot(Screen(log));
       addTearDown(binding.dispose);
       log.onPaint = () {
         // A run without end fails the test and does not hang it.
@@ -882,22 +886,27 @@ void main() {
         log.owner!.root!.markNeedsPaint();
         throw StateError('bomb');
       };
-      expect(await uncaughtErrorsOf(log.owner!.root!.markNeedsPaint), [
-        isStateError,
-      ]);
-      expect(log.paints, 2);
-
-      expect(binding.pump, throwsStateError);
-      await pumpEventQueue();
-      expect(log.paints, 3);
-      expect(await uncaughtErrorsOf(binding.scheduleFrame), [isStateError]);
-      expect(log.paints, 4);
+      expect(log.paints, 1);
+      for (final (ask, paints) in [
+        (log.owner!.root!.markNeedsPaint, 3),
+        (binding.pump, 5),
+        (binding.scheduleFrame, 7),
+      ]) {
+        ask();
+        await pumpEventQueue();
+        expect(log.paints, paints);
+        expect(
+          [for (final report in owner.takeErrors()) report.exception],
+          [isStateError, isStateError],
+        );
+      }
     });
 
     test('in a painter whose tree still has a paint owed leaves the next '
         'markNeedsPaint to schedule a frame', () async {
       final log = ScreenLog();
-      final binding = TreeBinding()..attachRoot(Screen(log));
+      final binding = TreeBinding(owner: RecordingBuildOwner())
+        ..attachRoot(Screen(log));
       addTearDown(binding.dispose);
       final object = log.owner!.root!;
       log.onPaint = () {
@@ -907,16 +916,16 @@ void main() {
         throw StateError('bomb');
       };
       object.markNeedsPaint();
-      expect(binding.pump, throwsStateError);
+      expect(reportedBy(binding, binding.pump), [isStateError]);
       await pumpEventQueue();
-      expect(log.paints, 2);
+      expect(log.paints, 3);
       expect(log.owner!.needsPaint, isTrue);
 
       log.onPaint = null;
       object.markNeedsPaint();
       await pumpEventQueue();
-      expect(log.paints, 3);
-      expect(log.frames, 3);
+      expect(log.paints, 4);
+      expect(log.frames, 4);
       expect(log.owner!.needsPaint, isFalse);
     });
 
@@ -973,7 +982,7 @@ void main() {
     test('in one renderer does not keep another from painting', () {
       final first = ScreenLog();
       final second = ScreenLog();
-      final binding = TreeBinding()
+      final binding = TreeBinding(owner: RecordingBuildOwner())
         ..attachRoot(Row([Screen(first), Screen(second)]));
       addTearDown(binding.dispose);
       void fail() => throw StateError('bomb');
@@ -983,7 +992,8 @@ void main() {
       first
         ..onRender = fail
         ..onPaint = fail;
-      expect(binding.pump, throwsStateError);
+      // One report for each step.
+      expect(reportedBy(binding, binding.pump), [isStateError, isStateError]);
       expect(second.frames, 2);
       expect(second.paints, 2);
     });
@@ -991,7 +1001,7 @@ void main() {
     test('in a held mark lets the other marks and the frame run', () {
       final log = ScreenLog();
       final handle = Handle();
-      final binding = TreeBinding();
+      final binding = TreeBinding(owner: RecordingBuildOwner());
       addTearDown(binding.dispose);
       var hold = false;
       var ran = false;
@@ -1010,7 +1020,7 @@ void main() {
       );
       hold = true;
       handle.mark();
-      expect(binding.pump, throwsStateError);
+      expect(reportedBy(binding, binding.pump), [isStateError]);
       expect(ran, isTrue);
       expect(log.frames, 2);
     });
@@ -1018,20 +1028,18 @@ void main() {
     test('in a mark held by the first mount still leaves the root '
         'painted', () async {
       final log = ScreenLog();
-      final binding = TreeBinding();
+      final binding = TreeBinding(owner: RecordingBuildOwner());
       addTearDown(binding.dispose);
-      expect(
-        () => binding.attachRoot(
-          Screen(
-            log,
-            child: Probe(Handle(), (_) {
-              binding.deferMark(() => throw StateError('bomb'));
-              return _empty;
-            }),
-          ),
+      void attach() => binding.attachRoot(
+        Screen(
+          log,
+          child: Probe(Handle(), (_) {
+            binding.deferMark(() => throw StateError('bomb'));
+            return _empty;
+          }),
         ),
-        throwsStateError,
       );
+      expect(reportedBy(binding, attach), [isStateError]);
       expect(binding.rootElement, isNotNull);
       await pumpEventQueue();
       expect(log.paints, 1);

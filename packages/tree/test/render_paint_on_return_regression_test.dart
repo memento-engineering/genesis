@@ -11,6 +11,7 @@ import 'package:genesis_tree/rendering.dart';
 import 'package:test/test.dart';
 
 import 'src/painting_render_owner.dart';
+import 'src/recording_build_owner.dart';
 
 /// Thrown on purpose by a component of this file.
 class Planned implements Exception {
@@ -341,7 +342,7 @@ class HostState extends State<Host> {
 }
 
 /// Counts the frames that run on it.
-class CountingOwner extends BuildOwner {
+class CountingOwner extends RecordingBuildOwner {
   int flushes = 0;
   @override
   List<Element> flush() {
@@ -437,6 +438,11 @@ class Fuzz {
 
   /// What the last [attempt] threw, or null.
   Object? error;
+
+  /// How many errors were reported, and how many follow-up frames ran after
+  /// a frame that reported one.
+  int reported = 0;
+  int followUps = 0;
 
   /// How many frames had a build that threw.
   int failedBuilds = 0;
@@ -549,12 +555,15 @@ void _run(Fuzz fuzz, int seed, {required int steps}) {
   var loose = false;
 
   final owner = binding.owner as CountingOwner;
-  // Whether the last frame threw, and what it left waits to be asked for.
+  // Whether the last frame threw or reported, and what it left waits to be
+  // asked for.
   var waiting = false;
 
-  // Runs [work], which runs one frame or none. A frame that threw schedules
-  // no other, and paints nothing when it was its build that threw.
-  void frame(String reason, void Function() work) {
+  // Runs [work], which runs one frame or none. A frame whose build threw
+  // paints nothing and schedules no other. One that reported an error
+  // schedules at most one, which runs here, and a follow-up that reports too
+  // schedules none.
+  void frame(String reason, void Function() work, {bool isFollowUp = false}) {
     final flushes = owner.flushes;
     final surfaces = fuzz.made.whereType<SurfaceElement>();
     final painted = {for (final s in surfaces) s: s.screen.paints.length};
@@ -564,26 +573,37 @@ void _run(Fuzz fuzz, int seed, {required int steps}) {
       if (threw) fail('$reason: threw outside a frame');
       return;
     }
-    waiting = threw;
-    if (!threw) return;
-    loose = true;
-    final scheduled = fuzz.microtasks.length;
-    for (var i = 0; i < scheduled; i++) {
-      // Only ones that a pump has overtaken may be left.
-      fuzz.runMicrotask();
-    }
-    if (owner.flushes != flushes + 1) {
-      fail('$reason: a frame that threw scheduled another');
-    }
-    final error = fuzz.error;
-    if (error is Planned && const {'children', 'paint'}.contains(error.what)) {
-      return;
-    }
-    fuzz.failedBuilds++;
-    for (final surface in surfaces) {
-      if (surface.screen.paints.length != (painted[surface] ?? 0)) {
-        fail('$reason: painted after a build that threw');
+    final reports = owner.takeErrors();
+    for (final report in reports) {
+      final error = report.exception;
+      if (error is! Planned ||
+          !const {'children', 'paint'}.contains(error.what)) {
+        fail('$reason: reported $report');
       }
+      fuzz.reported++;
+    }
+    waiting = threw || reports.isNotEmpty;
+    if (!waiting) return;
+    loose = true;
+    if (threw) {
+      fuzz.failedBuilds++;
+      for (final surface in surfaces) {
+        if (surface.screen.paints.length != (painted[surface] ?? 0)) {
+          fail('$reason: painted after a build that threw');
+        }
+      }
+    }
+    for (var left = fuzz.microtasks.length; left > 0; left--) {
+      // One that a pump has overtaken runs no frame.
+      final before = owner.flushes;
+      frame(reason, fuzz.runMicrotask, isFollowUp: true);
+      if (owner.flushes == before) continue;
+      if (threw) fail('$reason: a frame that threw scheduled another');
+      if (isFollowUp) {
+        fail('$reason: a follow-up that reported scheduled another');
+      }
+      fuzz.followUps++;
+      return;
     }
   }
 
@@ -764,11 +784,14 @@ void main() {
 
   test('random changes to objects in and out of a tree, with several '
       'reconciles between frames, are all painted once a frame does not '
-      'throw, and a frame that threw schedules none', () {
+      'throw, and a frame that threw schedules none, one that reported at '
+      'most one, and a follow-up that reported none', () {
     var threw = 0;
     var good = 0;
     var away = 0;
     var failedBuilds = 0;
+    var reported = 0;
+    var followUps = 0;
     final failures = <String>[];
     for (var seed = from; seed < from + seeds; seed++) {
       try {
@@ -777,6 +800,8 @@ void main() {
         good += fuzz.good;
         away += fuzz.awayMarks;
         failedBuilds += fuzz.failedBuilds;
+        reported += fuzz.reported;
+        followUps += fuzz.followUps;
       } catch (error, stackTrace) {
         failures.add('seed $seed: $error\n$stackTrace');
       }
@@ -790,6 +815,8 @@ void main() {
     expect(good, greaterThan(seeds));
     expect(away, greaterThan(seeds ~/ 10));
     expect(failedBuilds, greaterThan(seeds ~/ 10));
+    expect(reported, greaterThan(seeds ~/ 10));
+    expect(followUps, greaterThan(0));
   }, timeout: const Timeout(Duration(minutes: 10)));
 
   group('a renderer that paints object by object', () {

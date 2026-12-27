@@ -1,7 +1,6 @@
 // Guards how a frame keeps track of work it was told about when code it calls
 // misbehaves: a mark announced while the frame runs, a render owner hook that
 // throws, and a painter that writes watched state and then throws.
-import 'dart:async';
 
 import 'package:genesis_tree/data.dart';
 import 'package:genesis_tree/genesis_tree.dart';
@@ -9,6 +8,7 @@ import 'package:genesis_tree/rendering.dart';
 import 'package:test/test.dart';
 
 import 'binding_test.dart' show Handle, Probe, Row, Screen, ScreenLog;
+import 'src/recording_build_owner.dart';
 import 'src/recording_painter.dart';
 
 const _empty = Row([]);
@@ -150,7 +150,7 @@ void main() {
     final outside = Handle();
     final inside = Handle();
     var flip = false;
-    final binding = TreeBinding()
+    final binding = TreeBinding(owner: RecordingBuildOwner())
       ..attachRoot(
         _Group(
           'root',
@@ -175,7 +175,7 @@ void main() {
     outside.mark();
     inside.mark();
     owner.fail = true;
-    expect(binding.pump, throwsStateError);
+    expect(reportedBy(binding, binding.pump), [isStateError]);
 
     owner.fail = false;
     binding.pump();
@@ -185,13 +185,13 @@ void main() {
   });
 
   test('a painter that writes a watched notifier and throws every time runs '
-      'once for each frame asked for, and the write is kept', () async {
+      'twice for each frame asked for, and the writes are kept', () async {
     final counter = _Counter();
     var paints = 0;
-    var errors = 0;
     var fail = false;
     Object? shown;
-    final binding = TreeBinding()
+    final owner = RecordingBuildOwner();
+    final binding = TreeBinding(owner: owner)
       ..attachRoot(
         StateNotifierProvider<_Counter, int>.value(
           counter,
@@ -213,18 +213,18 @@ void main() {
     paints = 0;
     fail = true;
 
-    runZonedGuarded(counter.bump, (_, _) => errors++);
+    counter.bump();
     await pumpEventQueue();
-    expect((paints, errors), (1, 1));
+    expect((paints, owner.takeErrors().length), (2, 2));
 
-    // The next frame that is asked for shows the write, and a later write is
+    // The next frame that is asked for shows the writes, and a later write is
     // still announced.
     fail = false;
     binding.scheduleFrame();
     await pumpEventQueue();
-    expect((paints, shown), (2, 2));
+    expect((paints, shown), (3, 3));
     counter.bump();
     await pumpEventQueue();
-    expect((paints, shown), (3, 3));
+    expect((paints, shown), (4, 4));
   });
 }
