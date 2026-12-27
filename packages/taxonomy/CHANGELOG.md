@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.0-dev.3
+
+- Require `genesis_tree ^0.7.0-dev.2`.
+
 ## 0.2.0-dev.2
 
 - Docs: the README no longer names a class of the retired `genesis_perception` package; no API changes.

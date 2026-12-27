@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0-dev.3
 
 - **Breaking:** an error thrown by a `build` shows as text in place of the part that failed, and is reported and no longer thrown to the caller. The rest of the stage is painted in the same frame. **Migration:** a caller that caught it overrides `reportError` on the `BuildOwner` it gives to the binding or the surface.
 - **Breaking:** an error thrown by a layout, by a paint, by the output sink or by `onFrame` is reported too, and no longer leaves `attachRoot` or `pump`. Nothing is drawn in its place. **Migration:** receive it in the same override of `reportError`. A `catch` around `attachRoot` that took the tree down no longer runs for it.
@@ -8,6 +8,7 @@
 - Fix: a `Text`, the title of a `Box` and `CellGrid.putText` count, cut and place text by grapheme cluster, what a reader sees as one character. An emoji is never split, and a letter with a combining accent, a joined emoji or a CR LF pair takes one cell.
 - Add `Cell.rest`, the code points of a cell's cluster after the first, and `Cell.text`, the whole cluster. `AnsiEncoder` and `CellGrid.frontToString` now write `Cell.text`; code that reads only `Cell.rune` sees the first code point.
 - Add a dependency on `characters`.
+- Require `genesis_tree ^0.7.0-dev.2`.
 
 ## 0.2.0-dev.2
 

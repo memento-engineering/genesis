@@ -1,4 +1,4 @@
-## Unreleased
+## 0.3.0-dev.2
 
 - `no_stored_read` covers `LocatorMixin.read` and `Provider.of(context, listen: false)`: storing the result of either is reported like a stored `context.read`.
 - `watch_not_read_in_build` covers `LocatorMixin.read` and `Provider.of(context, listen: false)`, and checks `buildWithChild` of a provider state, a subclass of `InheritedProviderState`.

@@ -1,9 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.2.0-dev.3
 
 - **Breaking:** `mount` and `apply` return for a build that threw, and the caller's owner has the report. A stand-in is where that build failed, and `appliedMessage` is the new message. An error that reaches the root with no component on the way to hold it is still thrown. **Migration:** a caller that caught the error around `mount` or `apply` overrides `reportError` on the `BuildOwner` it gives to the binding or the surface.
 - **Breaking:** `apply` also returns when the `State.dispose` of a removed id throws, and the caller's owner has the report. **Migration:** receive it in the same override of `reportError`.
+- Require `genesis_tree ^0.7.0-dev.2` and `genesis_taxonomy ^0.2.0-dev.3`.
 
 ## 0.2.0-dev.2
 

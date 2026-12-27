@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.0-dev.2
 
 - **Breaking:** an error thrown by a `build` is no longer thrown from `BuildOwner.flush`, `TreeBinding.pump`, `BuildOwner.mountRoot` or `TreeBinding.attachRoot`. The element that was building holds it when it has one child and shows nothing itself, such as that of a stateless, stateful, hook or inherited component or of a provider: a stand-in replaces its child, and the error is reported to `BuildOwner.reportError`. An error that rises from beneath is held in the same way by the nearest such element above. One that no element holds in a flush is reported, and nothing is put in its place. The mount of a root still throws when nothing holds the error, and nothing stays mounted then. **Migration:** a driver that caught these errors subclasses `BuildOwner`, overrides `reportError` and gives its owner to the binding.
 - **Breaking:** the default `BuildOwner.reportError` hands the error to the current zone as uncaught, which ends a process whose zones handle no errors. **Migration:** a program that must go on after an error overrides `reportError`. A test that expects an error uses an owner that records it.
