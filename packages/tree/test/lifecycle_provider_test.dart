@@ -103,11 +103,21 @@ final class _InheritedHostState extends State<_InheritedHost> {
       InheritedComponent<int?>(value: _value, child: component.describe());
 }
 
-final class _ThrowingComponent extends StatelessComponent {
+/// Throws from `initState`, so no element between it and the one above holds
+/// the error.
+final class _ThrowingComponent extends StatefulComponent {
   const _ThrowingComponent();
 
   @override
-  Component build(BuildContext context) => throw const _MountFailure();
+  State<_ThrowingComponent> createState() => _ThrowingState();
+}
+
+final class _ThrowingState extends State<_ThrowingComponent> {
+  @override
+  void initState() => throw const _MountFailure();
+
+  @override
+  Component build(BuildContext context) => const _Leaf();
 }
 
 final class _MountFailure implements Exception {
@@ -385,10 +395,13 @@ void main() {
 
     expect(
       () => createdOwner.mountRoot(
-        LifecycleProvider<_Participant>(
-          create: () => created,
-          child: const _ThrowingComponent(),
-        ),
+        _Slots([
+          LifecycleProvider<_Participant>(
+            create: () => created,
+            child: const _Leaf(),
+          ),
+          const _ThrowingComponent(),
+        ]),
       ),
       throwsA(isA<_MountFailure>()),
     );
@@ -401,10 +414,10 @@ void main() {
 
     expect(
       () => adoptedOwner.mountRoot(
-        LifecycleProvider<_Participant>.value(
-          adopted,
-          child: const _ThrowingComponent(),
-        ),
+        _Slots([
+          LifecycleProvider<_Participant>.value(adopted, child: const _Leaf()),
+          const _ThrowingComponent(),
+        ]),
       ),
       throwsA(isA<_MountFailure>()),
     );

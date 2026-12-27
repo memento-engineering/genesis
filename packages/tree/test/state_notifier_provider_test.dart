@@ -7,6 +7,8 @@ import 'dart:io';
 import 'package:genesis_tree/genesis_tree.dart';
 import 'package:test/test.dart';
 
+import 'src/recording_build_owner.dart';
+
 /// The fake notifier: counts its disposals and can write to a shared event
 /// list.
 final class Counter extends StateNotifier<int> {
@@ -400,36 +402,56 @@ void main() {
   });
 
   group('a mount that fails', () {
-    test('a create that throws fails mountRoot and leaves nothing '
-        'mounted', () {
+    test('a create that throws is held by the provider, and costs nothing '
+        'beside it', () {
       final events = <String>[];
-      final owner = _owner();
-      expect(
-        () => owner.mountRoot(
-          _Slots([
-            _Tracked(events: events),
-            StateNotifierProvider<Counter, int>(
-              create: (_) => throw const _Boom(),
-              child: const _Leaf(),
-            ),
-          ]),
-        ),
-        throwsA(isA<_Boom>()),
-      );
-      expect(events, ['dispose state']);
-      expect(owner.mountRoot(const _Leaf()).mounted, isTrue);
+      final owner = RecordingBuildOwner();
+      addTearDown(owner.dispose);
+      final root =
+          owner.mountRoot(
+                _Slots([
+                  _Tracked(events: events),
+                  StateNotifierProvider<Counter, int>(
+                    create: (_) => throw const _Boom(),
+                    child: const _Leaf(),
+                  ),
+                ]),
+              )
+              as MultiChildElement;
+      expect(owner.takeErrors().single.exception, isA<_Boom>());
+      expect(events, isEmpty);
+      final provider = root.children.last as BuildableElement;
+      expect(provider.child!.component, isA<ErrorComponent>());
     });
 
-    test('a throw beneath the provider disposes the created notifier '
-        'once', () {
+    test('a build that throws beneath the provider leaves the created '
+        'notifier, which goes once with the tree', () {
+      final counter = Counter();
+      final owner = RecordingBuildOwner();
+      owner.mountRoot(
+        StateNotifierProvider<Counter, int>(
+          create: (_) => counter,
+          child: const _Throws(),
+        ),
+      );
+      expect(owner.takeErrors().single.exception, isA<_Boom>());
+      expect(counter.disposals, 0);
+      owner.unmountRoot();
+      expect(counter.disposals, 1);
+    });
+
+    test('a failed mountRoot disposes the created notifier once', () {
       final counter = Counter();
       final owner = _owner();
       expect(
         () => owner.mountRoot(
-          StateNotifierProvider<Counter, int>(
-            create: (_) => counter,
-            child: const _Throws(),
-          ),
+          _Slots([
+            StateNotifierProvider<Counter, int>(
+              create: (_) => counter,
+              child: const _Leaf(),
+            ),
+            _Tracked(onInit: (_) => throw const _Boom()),
+          ]),
         ),
         throwsA(isA<_Boom>()),
       );

@@ -1,6 +1,8 @@
 import 'package:genesis_tree/genesis_tree.dart';
 import 'package:test/test.dart';
 
+import 'src/recording_build_owner.dart';
+
 final class _Value {
   const _Value(this.name);
   final String name;
@@ -26,6 +28,27 @@ final class _Third {
 /// provider's own guard throws.
 final class _Boom implements Exception {
   const _Boom();
+}
+
+/// The one child of [element].
+Element _childOf(Element element) {
+  final children = <Element>[];
+  element.visitChildren(children.add);
+  return children.single;
+}
+
+/// Expects one report, of a provider that refused another kind, and in place
+/// of that provider a stand-in beneath [host].
+void _expectRefusal(RecordingBuildOwner owner, Element host) {
+  expect(
+    owner.takeErrors().single.exception,
+    isA<StateError>().having(
+      (error) => error.message,
+      'message',
+      contains('the provider kind is fixed'),
+    ),
+  );
+  expect(_childOf(host).component, isA<ErrorComponent>());
 }
 
 /// An ADOPTED instance carrying a dispose spy: it exposes the canonical
@@ -510,42 +533,37 @@ void main() {
   });
 
   group('failed mount unwind', () {
-    test('a throwing create disposes the chain values already created — '
-        'reverse creation order — and rethrows', () {
-      // The substrate strands every element mounted within the failed
-      // reconcile (updateChild propagates before the child-slot assignment,
-      // so unmount — the disposal site — never runs). The provider unwind
-      // must dispose each already-created owned value as the error passes
-      // its mount frame: innermost link first, in reverse creation order.
+    test('a throwing create is held in the chain, whose values already '
+        'created stay and go in reverse creation order with the tree', () {
       final events = <String>[];
-      final owner = BuildOwner();
-      addTearDown(owner.dispose); // The root never mounted; dispose is a no-op.
-
-      expect(
-        () => owner.mountRoot(
-          Nest(
-            children: [
-              Provider<_Value>(
-                create: (_) {
-                  events.add('create outer');
-                  return const _Value('outer');
-                },
-                dispose: (value) => events.add('dispose ${value.name}'),
-              ),
-              Provider<_Other>(
-                create: (context) {
-                  events.add('create inner');
-                  return _Other('${context.read<_Value>().name}-derived');
-                },
-                dispose: (value) => events.add('dispose ${value.name}'),
-              ),
-              Provider<_Third>(create: (_) => throw const _Boom()),
-            ],
-            child: const _Leaf(),
-          ),
+      final owner = RecordingBuildOwner();
+      owner.mountRoot(
+        Nest(
+          children: [
+            Provider<_Value>(
+              create: (_) {
+                events.add('create outer');
+                return const _Value('outer');
+              },
+              dispose: (value) => events.add('dispose ${value.name}'),
+            ),
+            Provider<_Other>(
+              create: (context) {
+                events.add('create inner');
+                return _Other('${context.read<_Value>().name}-derived');
+              },
+              dispose: (value) => events.add('dispose ${value.name}'),
+            ),
+            Provider<_Third>(create: (_) => throw const _Boom()),
+          ],
+          child: const _Leaf(),
         ),
-        throwsA(isA<_Boom>()),
       );
+      expect(owner.takeErrors().single.exception, isA<_Boom>());
+      expect(events, ['create outer', 'create inner']);
+
+      owner.dispose();
+      expect(owner.errors, isEmpty);
       expect(events, [
         'create outer',
         'create inner',
@@ -554,11 +572,11 @@ void main() {
       ]);
     });
 
-    test('a failed mid-flush mount disposes an already-created ancestor '
-        'value exactly once', () {
+    test('a mid-flush mount that no provider holds disposes a value that was '
+        'already created, in that flush and exactly once', () {
       final events = <String>[];
       late _HostState host;
-      final owner = BuildOwner();
+      final owner = RecordingBuildOwner();
       addTearDown(owner.dispose);
 
       owner.mountRoot(
@@ -566,10 +584,40 @@ void main() {
       );
 
       host.swap(
-        () => Provider<_Value>(
+        () => _Slots([
+          Provider<_Value>(
+            create: (_) {
+              events.add('create');
+              return const _Value('doomed');
+            },
+            dispose: (_) => events.add('dispose'),
+            child: const _Leaf(),
+          ),
+          Provider<_Third>(
+            create: (_) => throw const _Boom(),
+            child: const _Leaf(),
+          ),
+        ]),
+      );
+      owner.flush();
+      expect(owner.takeErrors().single.exception, isA<_Boom>());
+      // The host let go of all that its child had attached.
+      expect(events, ['create', 'dispose']);
+      owner.flush();
+      expect(events, ['create', 'dispose']);
+      owner.unmountRoot();
+      expect(events, ['create', 'dispose']);
+    });
+
+    test('a provider whose create throws holds nothing, and a provider above '
+        'it keeps the value it created', () {
+      final events = <String>[];
+      final owner = RecordingBuildOwner();
+      final root = owner.mountRoot(
+        Provider<_Value>(
           create: (_) {
             events.add('create');
-            return const _Value('doomed');
+            return const _Value('kept');
           },
           dispose: (_) => events.add('dispose'),
           child: Provider<_Third>(
@@ -578,12 +626,9 @@ void main() {
           ),
         ),
       );
-      expect(owner.flush, throwsA(isA<_Boom>()));
-      // The tree let go of what the failed mount had attached. Like anything
-      // a flush drops, it is unmounted when a flush next ends.
+      expect(owner.takeErrors().single.exception, isA<_Boom>());
+      expect(_childOf(root).component, isA<ErrorComponent>());
       expect(events, ['create']);
-      owner.flush();
-      expect(events, ['create', 'dispose']);
       owner.unmountRoot();
       expect(events, ['create', 'dispose']);
     });
@@ -605,14 +650,14 @@ void main() {
   });
 
   group('kind-swap guard', () {
-    test('a mounted create-provider reconciled with .value throws '
+    test('a mounted create-provider reconciled with .value is refused with a '
         'StateError', () {
       final values = <String?>[];
       late _HostState host;
-      final owner = BuildOwner();
+      final owner = RecordingBuildOwner();
       addTearDown(owner.dispose);
 
-      owner.mountRoot(
+      final root = owner.mountRoot(
         _Host(
           onCreate: (state) => host = state,
           describe: () => Provider<_Value>(
@@ -632,17 +677,19 @@ void main() {
           child: _Watch(values),
         ),
       );
-      expect(owner.flush, throwsStateError);
+      owner.flush();
+      _expectRefusal(owner, root);
+      expect(values, ['owned']);
     });
 
-    test('a mounted .value provider reconciled with create throws '
+    test('a mounted .value provider reconciled with create is refused with a '
         'StateError', () {
       final values = <String?>[];
       late _HostState host;
-      final owner = BuildOwner();
+      final owner = RecordingBuildOwner();
       addTearDown(owner.dispose);
 
-      owner.mountRoot(
+      final root = owner.mountRoot(
         _Host(
           onCreate: (state) => host = state,
           describe: () => Provider<_Value>.value(
@@ -659,39 +706,40 @@ void main() {
           child: _Watch(values),
         ),
       );
-      expect(owner.flush, throwsStateError);
+      owner.flush();
+      _expectRefusal(owner, root);
+      expect(values, ['adopted']);
     });
 
-    test('a failing rebuild of an ATTACHED provider does not run the '
+    test('a failing direct update of an ATTACHED provider does not run the '
         'failed-mount unwind: the value stays live for the real unmount', () {
       final events = <String>[];
       final values = <String?>[];
-      late _HostState host;
       final owner = BuildOwner();
 
-      owner.mountRoot(
-        _Host(
-          onCreate: (state) => host = state,
-          describe: () => Provider<_Value>(
-            create: (_) => const _Value('owned'),
-            dispose: (value) => events.add('dispose ${value.name}'),
-            child: _Watch(values),
-          ),
+      final root = owner.mountRoot(
+        Provider<_Value>(
+          create: (_) => const _Value('owned'),
+          dispose: (value) => events.add('dispose ${value.name}'),
+          child: _Watch(values),
         ),
       );
       expect(values, ['owned']);
 
-      // The kind flip throws in a hook of a provider that is mounted. The
-      // element stays in the tree with the value it holds: disposing here
-      // would leave it attached over a dead value AND double-dispose at the
-      // real unmount.
-      host.swap(
-        () => Provider<_Value>.value(
-          value: const _Value('adopted'),
-          child: _Watch(values),
+      // The kind flip throws in a hook of a provider that is mounted, and no
+      // element above holds it. The element stays in the tree with the value
+      // it holds: disposing here would leave it attached over a dead value
+      // AND double-dispose at the real unmount.
+      expect(
+        () => root.update(
+          Provider<_Value>.value(
+            value: const _Value('adopted'),
+            child: _Watch(values),
+          ),
         ),
+        throwsStateError,
       );
-      expect(owner.flush, throwsStateError);
+      owner.flush();
       expect(
         events,
         isEmpty,
@@ -1069,12 +1117,16 @@ void main() {
 
   group('one element on the public base', () {
     // A host whose description a test swaps, and its owner.
-    ({BuildOwner owner, _HostState host, Element root}) mountHost(
+    ({RecordingBuildOwner owner, _HostState host, Element root}) mountHost(
       Component Function() describe,
     ) {
       late _HostState host;
-      final owner = BuildOwner();
-      addTearDown(owner.dispose);
+      final owner = RecordingBuildOwner();
+      // Every report is taken by the test that expects it.
+      addTearDown(() {
+        owner.dispose();
+        expect(owner.errors, isEmpty);
+      });
       final root = owner.mountRoot(
         _Host(onCreate: (state) => host = state, describe: describe),
       );
@@ -1194,19 +1246,11 @@ void main() {
         Provider<_Value?>(create: (_) => null, child: const _Leaf()),
       ),
     ]) {
-      test('an update from $name throws a StateError', () {
+      test('an update from $name is refused with a StateError', () {
         final tree = mountHost(() => from);
         tree.host.swap(() => into);
-        expect(
-          tree.owner.flush,
-          throwsA(
-            isA<StateError>().having(
-              (error) => error.message,
-              'message',
-              contains('the provider kind is fixed'),
-            ),
-          ),
-        );
+        tree.owner.flush();
+        _expectRefusal(tree.owner, tree.root);
       });
     }
 

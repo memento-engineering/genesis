@@ -4,6 +4,7 @@ import 'package:genesis_tree/genesis_tree.dart';
 import 'package:test/test.dart';
 
 import 'src/fixtures.dart';
+import 'src/recording_build_owner.dart';
 
 const _g = GlobalValueKey<String>('g');
 
@@ -30,6 +31,21 @@ class _ProbeState extends State<_Probe> {
   void dispose() => component.onDispose?.call();
   @override
   Component build(BuildContext context) => const Leaf('probe');
+}
+
+/// Throws `StateError('bomb')` from `initState`, so no element between it and
+/// the one above holds the error.
+class _InitBomb extends StatefulComponent {
+  const _InitBomb();
+  @override
+  State<_InitBomb> createState() => _InitBombState();
+}
+
+class _InitBombState extends State<_InitBomb> {
+  @override
+  void initState() => throw StateError('bomb');
+  @override
+  Component build(BuildContext context) => const Leaf('never');
 }
 
 class _Fn extends StatelessComponent {
@@ -118,15 +134,17 @@ void main() {
       expect(made.where((v) => !v.dead), isEmpty);
     }
 
-    test('across a flush that threw keeps its live value', () {
+    test('across a flush in which a build failed keeps its live value', () {
       late HostState host;
-      final owner = BuildOwner()
+      final owner = RecordingBuildOwner()
         ..mountRoot(Host(tree(under: true), (s) => host = s));
       host.show(tree(under: false, extra: const Bomb()));
-      expect(owner.flush, throwsStateError);
+      owner.flush();
+      expect(owner.takeErrors().single.exception, isStateError);
       expect(watched, isNull);
       host.show(tree(under: true));
       owner.flush();
+      expect(owner.errors, isEmpty);
       expectOnlyCurrentAlive(owner);
     });
 
@@ -278,14 +296,20 @@ void main() {
     final disposed = <String>[];
     expect(
       () => BuildOwner().mountRoot(
-        Provider<int>.value(
-          value: 1,
-          child: ProxyProvider<int, _V>(
-            create: (_) => _V('seed'),
-            update: (_, value, _) => _V('v$value'),
-            dispose: (v) => disposed.add(v.name),
-            child: const Bomb(),
-          ),
+        Node(
+          'root',
+          children: [
+            Provider<int>.value(
+              value: 1,
+              child: ProxyProvider<int, _V>(
+                create: (_) => _V('seed'),
+                update: (_, value, _) => _V('v$value'),
+                dispose: (v) => disposed.add(v.name),
+                child: const Leaf('l'),
+              ),
+            ),
+            const _InitBomb(),
+          ],
         ),
       ),
       throwsA(isA<StateError>().having((e) => e.message, 'message', 'bomb')),
@@ -326,9 +350,15 @@ void main() {
     final log = <String>[];
     expect(
       () => BuildOwner().mountRoot(
-        LifecycleProvider<_Participant>(
-          create: () => _Participant(log),
-          child: Node('n', children: [_Logged('s', log), const Bomb()]),
+        Node(
+          'root',
+          children: [
+            LifecycleProvider<_Participant>(
+              create: () => _Participant(log),
+              child: Node('n', children: [_Logged('s', log)]),
+            ),
+            const _InitBomb(),
+          ],
         ),
       ),
       throwsA(isA<StateError>().having((e) => e.message, 'message', 'bomb')),
