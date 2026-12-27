@@ -195,6 +195,8 @@ render components with a stateless adapter:
 
 ## Run
 
+These commands run from a checkout of the repository.
+
 ```bash
 dart test                                        # property + render suites
 dart run tool/demo.dart --demo                   # real ANSI, live terminal

@@ -19,7 +19,8 @@ register:
   updates:
     - "a-release-tag-publishes-only-after-the-publish-guard-passes"
   obsoleted-by: null
-  updated-by: []
+  updated-by:
+    - a-package-archive-ships-neither-its-tests-nor-its-tools
   bead: "genesis-63m"
   legacy-id: null
 ---
