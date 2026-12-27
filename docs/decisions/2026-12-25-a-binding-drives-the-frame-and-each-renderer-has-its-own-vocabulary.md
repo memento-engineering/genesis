@@ -17,6 +17,7 @@ register:
     - "a37-one-stage-per-treeowner-multi-component-render-surfaces"
   obsoleted-by: null
   updated-by:
+    - a-state-notifier-provider-is-two-providers-on-the-public-base
     - a-step-that-throws-is-reported-and-buys-one-follow-up-frame
     - a-watch-that-finds-no-provider-does-only-the-spine-lookup
   bead: "genesis-5vo"

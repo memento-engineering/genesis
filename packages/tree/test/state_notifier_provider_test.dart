@@ -25,6 +25,13 @@ final class Counter extends StateNotifier<int> {
   }
 }
 
+/// A notifier whose state may be null.
+final class Maybe extends StateNotifier<int?> {
+  Maybe() : super(null);
+
+  void set(int? value) => state = value;
+}
+
 /// Never a [StateError], so no guard of the tree can stand in for it.
 final class _Boom implements Exception {
   const _Boom();
@@ -51,6 +58,26 @@ final class _Probe extends StatelessComponent {
   @override
   Component build(BuildContext context) {
     values.add(lookup(context));
+    return const _Leaf();
+  }
+}
+
+/// Watches `int?`, and records the value and its own [State] on every build.
+final class _KeptWatcher extends StatefulComponent {
+  const _KeptWatcher(this.states, this.values);
+
+  final List<State<_KeptWatcher>> states;
+  final List<int?> values;
+
+  @override
+  State<_KeptWatcher> createState() => _KeptWatcherState();
+}
+
+final class _KeptWatcherState extends State<_KeptWatcher> {
+  @override
+  Component build(BuildContext context) {
+    component.states.add(this);
+    component.values.add(context.watch<int?>());
     return const _Leaf();
   }
 }
@@ -118,6 +145,26 @@ int _watchInt(BuildContext context) => context.watch<int>();
 int? _watchIntOrNull(BuildContext context) => context.watch<int?>();
 Counter _watchCounter(BuildContext context) => context.watch<Counter>();
 
+/// The state, or the [StateError] that the lookup threw.
+Object? _watchIntOrError(BuildContext context) {
+  try {
+    return context.watch<int>();
+  } on StateError catch (error) {
+    return error;
+  }
+}
+
+/// The one child of [element].
+Element _onlyChild(Element element) {
+  final children = <Element>[];
+  element.visitChildren(children.add);
+  return children.single;
+}
+
+Matcher _throwsStateError(String message) => throwsA(
+  isA<StateError>().having((e) => e.message, 'message', contains(message)),
+);
+
 BuildOwner _owner() {
   final owner = BuildOwner();
   addTearDown(owner.dispose);
@@ -162,6 +209,79 @@ void main() {
       await _pump();
       owner.flush();
       expect(states, [3, 4]);
+    });
+
+    for (final (kind, provider) in [
+      (
+        'created',
+        StateNotifierProvider<Counter, int>(
+          create: (_) => Counter(),
+          child: const _Leaf(),
+        ),
+      ),
+      (
+        '.value',
+        StateNotifierProvider<Counter, int>.value(
+          value: Counter(),
+          child: const _Leaf(),
+        ),
+      ),
+    ]) {
+      test('exactly two elements stand between the parent and the child: '
+          '$kind', () {
+        final host = _owner().mountRoot(_Host(_HostState(provider)));
+
+        final outer = _onlyChild(host);
+        expect(outer, isA<InheritedProviderElement<Counter>>());
+        expect(outer.component, same(provider));
+        final inner = _onlyChild(outer);
+        expect(inner, isA<InheritedProviderElement<int>>());
+        expect(_onlyChild(inner), isA<_LeafElement>());
+      });
+    }
+
+    test('a null state is no value, and a state that arrives rebuilds the same '
+        'State', () async {
+      final maybe = Maybe();
+      final kept = <State<_KeptWatcher>>[];
+      final values = <int?>[];
+      final probed = <Object?>[];
+      final owner = _owner();
+      owner.mountRoot(
+        StateNotifierProvider<Maybe, int?>(
+          create: (_) => maybe,
+          child: _Slots([
+            _KeptWatcher(kept, values),
+            _Probe(_watchIntOrError, probed),
+          ]),
+        ),
+      );
+      expect(values, [null]);
+      expect(probed, [isA<StateError>()]);
+
+      maybe.set(1);
+      await _pump();
+      owner.flush();
+      expect(values, [null, 1]);
+      expect(kept, [same(kept.first), same(kept.first)]);
+      expect(probed, [isA<StateError>(), 1]);
+
+      maybe.set(null);
+      await _pump();
+      owner.flush();
+      expect(values, [null, 1, null]);
+      expect(kept.last, same(kept.first));
+    });
+
+    test('the provider leaves onError of the notifier alone', () {
+      final counter = Counter();
+      _owner().mountRoot(
+        StateNotifierProvider<Counter, int>(
+          create: (_) => counter,
+          child: const _Leaf(),
+        ),
+      );
+      expect(counter.onError, isNull);
     });
   });
 
@@ -250,6 +370,30 @@ void main() {
       expect(owner.flush(), isEmpty);
       expect(states, [0]);
     });
+
+    test('a rebuild of the provider takes a waiting state in that '
+        'flush', () async {
+      final counter = Counter(1);
+      final states = <Object?>[];
+      final child = _Probe(_watchInt, states);
+      StateNotifierProvider<Counter, int> describe() =>
+          StateNotifierProvider<Counter, int>.value(
+            value: counter,
+            child: child,
+          );
+      final host = _HostState(describe());
+      final owner = _owner();
+      owner.mountRoot(_Host(host));
+
+      counter.set(99);
+      host.swap(describe());
+      owner.flush();
+      expect(states, [1, 99]);
+
+      await _pump();
+      expect(owner.flush(), isEmpty);
+      expect(states, [1, 99]);
+    });
   });
 
   group('replacing the notifier of a .value provider', () {
@@ -330,6 +474,35 @@ void main() {
       owner.flush();
       expect(states, [1, 2, 3]);
     });
+
+    test('a replacement that cannot be listened to does not leave the earlier '
+        'notifier unheard', () async {
+      final first = Counter(1);
+      final gone = Counter(2)..dispose();
+      final states = <Object?>[];
+      final child = _Probe(_watchInt, states);
+      final host = _HostState(
+        StateNotifierProvider<Counter, int>.value(value: first, child: child),
+      );
+      final owner = _owner();
+      owner.mountRoot(_Host(host));
+
+      host.swap(
+        StateNotifierProvider<Counter, int>.value(value: gone, child: child),
+      );
+      expect(owner.flush, throwsStateError);
+
+      host.swap(
+        StateNotifierProvider<Counter, int>.value(value: first, child: child),
+      );
+      owner.flush();
+      expect(first.hasListeners, isTrue);
+
+      first.set(5);
+      await _pump();
+      owner.flush();
+      expect(states.last, 5);
+    });
   });
 
   group('ownership', () {
@@ -397,6 +570,63 @@ void main() {
       expect(creates, 2);
       expect(states, [1, 1, 2]);
     });
+
+    test('an update from created to .value is refused, and the created '
+        'notifier is still disposed once', () {
+      final created = Counter();
+      final refused = Counter();
+      final host = _HostState(
+        StateNotifierProvider<Counter, int>(
+          create: (_) => created,
+          child: const _Leaf(),
+        ),
+      );
+      final owner = BuildOwner();
+      owner.mountRoot(_Host(host));
+
+      host.swap(
+        StateNotifierProvider<Counter, int>.value(
+          value: refused,
+          child: const _Leaf(),
+        ),
+      );
+      expect(owner.flush, _throwsStateError('the provider kind is fixed'));
+      expect(created.disposals, 0);
+
+      owner.dispose();
+      expect(created.disposals, 1);
+      expect(refused.disposals, 0);
+    });
+
+    test('an update from .value to created is refused, and create does not '
+        'run', () {
+      final adopted = Counter();
+      var creates = 0;
+      final host = _HostState(
+        StateNotifierProvider<Counter, int>.value(
+          value: adopted,
+          child: const _Leaf(),
+        ),
+      );
+      final owner = BuildOwner();
+      owner.mountRoot(_Host(host));
+
+      host.swap(
+        StateNotifierProvider<Counter, int>(
+          create: (_) {
+            creates++;
+            return Counter();
+          },
+          child: const _Leaf(),
+        ),
+      );
+      expect(owner.flush, _throwsStateError('the provider kind is fixed'));
+      expect(creates, 0);
+
+      owner.dispose();
+      expect(adopted.disposals, 0);
+      expect(adopted.hasListeners, isFalse);
+    });
   });
 
   group('a mount that fails', () {
@@ -434,6 +664,26 @@ void main() {
         throwsA(isA<_Boom>()),
       );
       expect(counter.disposals, 1);
+      expect(owner.mountRoot(const _Leaf()).mounted, isTrue);
+    });
+
+    test('a create that returns a notifier with a listener throws a '
+        'StateError', () {
+      final counter = Counter();
+      addTearDown(counter.dispose);
+      counter.addListener((_) {});
+      final owner = _owner();
+      expect(
+        () => owner.mountRoot(
+          StateNotifierProvider<Counter, int>(
+            create: (_) => counter,
+            child: const _Leaf(),
+          ),
+        ),
+        _throwsStateError('already has a listener'),
+      );
+      expect(counter.disposals, 0);
+      expect(counter.hasListeners, isTrue);
       expect(owner.mountRoot(const _Leaf()).mounted, isTrue);
     });
   });
