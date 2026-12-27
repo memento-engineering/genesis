@@ -126,12 +126,14 @@ final last = (binding.rootElement! as StageElement).lastFrame;
 `onFrame` is not called for a frame whose sink threw. The record of that frame
 is in `lastFrame` until the next frame is recorded.
 
-A frame that throws, in a build, a layout, a painter, the sink or `onFrame`,
-rethrows its error once, to the caller of `pump()` or to the zone for a
-scheduled frame, and schedules no further frame. Nothing is retried by
-itself. The regions it did not reach stay dirty and are painted by the next
-frame that runs: the next change asks for one, and so does
-`binding.scheduleFrame()`.
+An error thrown by a layout, a painter, the sink or `onFrame` is reported once
+to `BuildOwner.reportError`, and `pump()` returns. The frame schedules at most
+one follow-up frame, for what was marked while it ran, and a follow-up that
+reports an error too schedules none. A build that throws still leaves
+`pump()`, or reaches the zone for a scheduled frame, and schedules no further
+frame. Nothing is retried by itself. The regions a frame did not reach stay
+dirty and are painted by the next frame that runs: the next change asks for
+one, and so does `binding.scheduleFrame()`.
 
 The stage is write-only. Screen setup and teardown (clearing, parking the
 cursor) belong to the embedder.
