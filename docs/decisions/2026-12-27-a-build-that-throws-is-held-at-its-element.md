@@ -33,7 +33,8 @@ register:
     - "release-mode-tree-invariants-throw-in-release"
     - "a-document-tells-its-painter-what-changed"
   obsoleted-by: null
-  updated-by: []
+  updated-by:
+    - the-refusal-in-provider-dart-keeps-to-the-held-build-rule
   bead: "genesis-te0"
   legacy-id: null
 ---

@@ -1,0 +1,70 @@
+---
+status: accepted
+date: 2026-12-27
+decision-makers:
+  - "agent"
+consulted: []
+informed: []
+register:
+  spec: 1
+  slug: "the-refusal-in-provider-dart-keeps-to-the-held-build-rule"
+  surfaces:
+    - "packages/tree/lib/src/provider.dart"
+  obsoletes: []
+  updates:
+    - "a-build-that-throws-is-held-at-its-element"
+  obsoleted-by: null
+  updated-by: []
+  bead: "genesis-3nh"
+  legacy-id: null
+---
+
+# The refusal of a changed kind in provider.dart keeps to the rule on held builds
+
+Without this entry: A later change that touches only provider.dart would move the refusal into the provider's own build and not learn that D9 rules on it.
+
+## Context and Problem Statement
+
+A `Provider` that created its value refuses to be updated into one that
+adopts a value, and the other way round. It throws that refusal in
+`packages/tree/lib/src/provider.dart`. D9 of
+genesis#a-build-that-throws-is-held-at-its-element rules what becomes of
+such a refusal, but the surfaces of that entry do not hold this file. A
+change that touches only this file would not be led to D9.
+
+An accepted entry is not edited to add a surface. This entry carries the
+missing one.
+
+## Decision Outcome
+
+D9 of the entry this one updates governs the refusal in `provider.dart`,
+which is `Provider`'s refusal of a changed kind, as D9 already rules.
+
+A change that moves or reshapes that refusal must keep to D9.
+
+This entry only points to D9. It adds no ruling and changes none.
+
+D9 says that the refusal is thrown from a lifecycle hook and so leaves the
+provider, that the holder above drops the provider, and that the next
+ordinary rebuild of that holder mounts a new one. Were the refusal thrown
+while the provider describes its child, it would be an error of the
+provider's own build. By D1 of the same entry the provider would then hold
+it, and would be neither dropped nor made fresh.
+
+### Relation to existing entries
+
+* genesis#a-build-that-throws-is-held-at-its-element: every rule of it
+  stands as written. This entry adds a surface that leads to its D9.
+* genesis#a-provider-is-one-inherited-element-on-a-public-base: its D12,
+  which fixes the kind of a mounted provider, stands. This entry does not
+  update it.
+
+### What falsifies it
+
+A `Provider` beneath a holder that is given the other kind, holds its own
+refusal and stays mounted.
+
+### Confirmation
+
+`packages/tree/test/provider_test.dart` pins that the refusal is reported
+and that the holder above drops the provider.
