@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.0-dev.3
 
 - Add `Each`, which builds one child for each item of a list and gives the same component again for an item that is equal to the last one with its key, so that its child is not built again. Experimental.
 - The report of a render step or a paint step that throws now names, in `TreeErrorDetails.elements`, the element of the root of the render tree it came from and those above it, nearest first. The list used to be empty. Several documents on one `TreeBinding` can be told apart by it.
