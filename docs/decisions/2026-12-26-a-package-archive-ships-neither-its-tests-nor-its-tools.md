@@ -14,7 +14,6 @@ register:
     - "packages/dialogue/.pubignore"
     - "packages/foundation/.pubignore"
     - "packages/lint/.pubignore"
-    - "packages/perception/.pubignore"
     - "packages/taxonomy/.pubignore"
     - "packages/tmux/.pubignore"
     - "packages/tree/.pubignore"
