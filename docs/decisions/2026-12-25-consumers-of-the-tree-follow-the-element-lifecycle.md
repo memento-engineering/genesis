@@ -17,7 +17,8 @@ register:
   updates:
     - "in-pass-frame-requests-buy-one-follow-up-for-work-left-over"
   obsoleted-by: null
-  updated-by: []
+  updated-by:
+    - an-error-at-unmount-is-reported-and-every-unmount-still-runs
   bead: "genesis-ztf"
   legacy-id: null
 ---

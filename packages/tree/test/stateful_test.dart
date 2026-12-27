@@ -3,6 +3,8 @@
 import 'package:test/test.dart';
 import 'package:genesis_tree/genesis_tree.dart';
 
+import 'src/recording_build_owner.dart';
+
 // --- fixtures ---
 
 class _Leaf extends Component {
@@ -358,40 +360,38 @@ void main() {
     });
 
     test('dependOnInheritedValueOfExactType in dispose throws', () {
-      final owner = BuildOwner();
+      final owner = RecordingBuildOwner();
       owner.mountRoot(
         InheritedComponent<int>(
           value: 7,
           child: const _DisposeDependComponent(),
         ),
       );
+      owner.unmountRoot();
       expect(
-        owner.unmountRoot,
-        throwsA(
-          isA<StateError>().having(
-            (e) => e.message,
-            'message',
-            contains('while a State is being disposed'),
-          ),
+        owner.errors.single.exception,
+        isA<StateError>().having(
+          (e) => e.message,
+          'message',
+          contains('while a State is being disposed'),
         ),
       );
     });
 
     test('getInheritedValueOfExactType in dispose throws', () {
-      final owner = BuildOwner();
+      final owner = RecordingBuildOwner();
       owner.mountRoot(
         InheritedComponent<int>(value: 9, child: const _DisposeGetComponent()),
       );
+      owner.unmountRoot();
       expect(
-        owner.unmountRoot,
-        throwsA(
-          isA<StateError>().having(
-            (e) => e.message,
-            'message',
-            allOf(
-              contains('getInheritedValueOfExactType'),
-              contains('while a State is being disposed'),
-            ),
+        owner.errors.single.exception,
+        isA<StateError>().having(
+          (e) => e.message,
+          'message',
+          allOf(
+            contains('getInheritedValueOfExactType'),
+            contains('while a State is being disposed'),
           ),
         ),
       );

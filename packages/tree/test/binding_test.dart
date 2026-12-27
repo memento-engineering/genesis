@@ -4,6 +4,8 @@ import 'package:genesis_tree/genesis_tree.dart';
 import 'package:genesis_tree/rendering.dart';
 import 'package:test/test.dart';
 
+import 'src/recording_build_owner.dart';
+
 /// A container with no artifact of its own.
 class Row extends MultiChildComponent {
   const Row(List<Component> children, {super.key}) : super(children: children);
@@ -671,7 +673,7 @@ void main() {
 
     test('gives onNeedsFlush back even when a state throws in its '
         'dispose', () {
-      final owner = BuildOwner();
+      final owner = RecordingBuildOwner();
       final binding = TreeBinding(owner: owner)
         ..attachRoot(
           Probe(
@@ -680,7 +682,13 @@ void main() {
             onDispose: () => throw StateError('bomb'),
           ),
         );
-      expect(binding.dispose, throwsStateError);
+      final root = binding.rootElement!;
+      binding.dispose();
+      expect(
+        owner.errors.single.exception,
+        isA<StateError>().having((e) => e.message, 'message', 'bomb'),
+      );
+      expect(root.mounted, isFalse);
       expect(owner.onNeedsFlush, isNull);
     });
   });

@@ -18,6 +18,7 @@ register:
   obsoleted-by: null
   updated-by:
     - a-document-tells-its-painter-what-changed
+    - an-error-at-unmount-is-reported-and-every-unmount-still-runs
     - typesetting-split-build-calls-made-without-the-owner
   bead: "genesis-5vo"
   legacy-id: null

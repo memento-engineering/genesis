@@ -8,10 +8,11 @@ import 'package:genesis_tree/rendering.dart';
 import 'package:test/test.dart';
 
 import 'src/painting_render_owner.dart';
+import 'src/recording_build_owner.dart';
 
 /// Counts its flushes, and stops asking for more after [limit], so that a run
 /// without end fails a test instead of hanging it.
-class _CountingBuildOwner extends BuildOwner {
+class _CountingBuildOwner extends RecordingBuildOwner {
   int flushes = 0;
   int limit = 1 << 30;
 
@@ -122,6 +123,8 @@ void main() {
     binding.dispose();
     // A test that shows a refused detach leaves the tree on the owner.
     owner.unmountRoot();
+    // A test that expects a report takes it.
+    expect(owner.errors, isEmpty);
   });
 
   Component watcher(List<int> seen) => _Probe(
@@ -504,8 +507,8 @@ void main() {
     });
   });
 
-  test('a State.dispose that throws in a frame keeps that frame from '
-      'painting, leaves no frame over, and the next one paints', () async {
+  test('a State.dispose that throws in a frame is reported, and that frame '
+      'renders, paints and leaves no frame over', () async {
     late _ProbeState state;
     var show = true;
     var paints = 0;
@@ -520,16 +523,16 @@ void main() {
     show = false;
     state.mark();
     final before = owner.flushes;
-    expect(binding.pump, throwsStateError);
-    await pumpEventQueue();
-    expect(paints, 0);
-    expect(owner.flushes - before, 1);
-    expect(owner.needsFlush, isFalse);
-
-    binding.scheduleFrame();
+    binding.pump();
+    expect(paints, 1);
+    expect(
+      owner.takeErrors().single.exception,
+      isA<StateError>().having((e) => e.message, 'message', 'dispose'),
+    );
     await pumpEventQueue();
     expect(paints, 1);
-    expect(owner.flushes - before, 2);
+    expect(owner.flushes - before, 1);
+    expect(owner.needsFlush, isFalse);
   });
 
   group('a notifier', () {
