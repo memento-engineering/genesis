@@ -53,8 +53,8 @@ abstract class BuildContext {
   ///
   /// [T] may be a nullable type. The match stays exact, so `X?` resolves an
   /// `InheritedComponent<X?>` (the spelling the provider layer registers
-  /// under) and `X` an `InheritedComponent<X>`. Provided values are never
-  /// null, so a null result always means no such ancestor exists.
+  /// under) and `X` an `InheritedComponent<X>`. A null result means that no
+  /// such ancestor exists, or that the nearest one holds no value.
   T? dependOnInheritedValueOfExactType<T>({Object? aspect});
 
   /// Legacy spelling for [dependOnInheritedValueOfExactType].
@@ -78,8 +78,8 @@ abstract class BuildContext {
   ///
   /// [T] may be a nullable type. The match stays exact, so `X?` resolves an
   /// `InheritedComponent<X?>` (the spelling the provider layer registers
-  /// under) and `X` an `InheritedComponent<X>`. Provided values are never
-  /// null, so a null result always means no such ancestor exists.
+  /// under) and `X` an `InheritedComponent<X>`. A null result means that no
+  /// such ancestor exists, or that the nearest one holds no value.
   T? getInheritedValueOfExactType<T>();
 
   /// Legacy spelling for [getInheritedValueOfExactType].

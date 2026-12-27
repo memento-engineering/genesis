@@ -21,6 +21,18 @@ class _B extends Element {
   }
 }
 
+/// Records what [look] gives on each build.
+class _Asker extends StatelessComponent {
+  const _Asker(this.seen, this.look);
+  final List<int?> seen;
+  final int? Function(BuildContext context) look;
+  @override
+  Component build(BuildContext context) {
+    seen.add(look(context));
+    return const _S();
+  }
+}
+
 InheritedElement<String> _mountInherited(Element parent, String value) {
   final ip = InheritedComponent<String>(value: value, child: _S());
   final element = ip.createElement();
@@ -265,6 +277,85 @@ void main() {
       expect(ip.dependents, contains(leaf));
       takeDown(ip);
       expect(ip.dependents, isEmpty);
+    });
+  });
+
+  // Every update here passes the identical child, so only a dependency can
+  // rebuild the element that asked.
+  group('an inherited element that holds no value', () {
+    test('a depending lookup gives null, and a later value rebuilds the '
+        'element that asked', () {
+      final owner = BuildOwner();
+      addTearDown(owner.dispose);
+      final seen = <int?>[];
+      final asker = _Asker(
+        seen,
+        (context) => context.dependOnInheritedValueOfExactType<int?>(),
+      );
+      final root = owner.mountRoot(
+        InheritedComponent<int?>(value: null, child: asker),
+      );
+      expect(seen, [null]);
+
+      root.update(InheritedComponent<int?>(value: 1, child: asker));
+      owner.flush();
+      expect(seen, [null, 1]);
+    });
+
+    test('an inner one shadows an outer one that holds a value', () {
+      final owner = BuildOwner();
+      addTearDown(owner.dispose);
+      final depended = <int?>[];
+      final got = <int?>[];
+      final inner = InheritedComponent<int?>(
+        value: null,
+        child: _Asker(depended, (context) {
+          got.add(context.getInheritedValueOfExactType<int?>());
+          return context.dependOnInheritedValueOfExactType<int?>();
+        }),
+      );
+      final root = owner.mountRoot(
+        InheritedComponent<int?>(value: 1, child: inner),
+      );
+      expect(depended, [null]);
+      expect(got, [null]);
+
+      root.update(InheritedComponent<int?>(value: 2, child: inner));
+      owner.flush();
+      expect(depended, [null]);
+      expect(got, [null]);
+    });
+
+    test('a lookup without a dependency gives null and is not rebuilt', () {
+      final owner = BuildOwner();
+      addTearDown(owner.dispose);
+      final seen = <int?>[];
+      final asker = _Asker(
+        seen,
+        (context) => context.getInheritedValueOfExactType<int?>(),
+      );
+      final root =
+          owner.mountRoot(InheritedComponent<int?>(value: null, child: asker))
+              as InheritedElement<int?>;
+      expect(seen, [null]);
+      expect(root.dependents, isEmpty);
+
+      root.update(InheritedComponent<int?>(value: 1, child: asker));
+      owner.flush();
+      expect(seen, [null]);
+    });
+
+    test('an aspect asked of a plain one throws, as when it holds a value', () {
+      final owner = BuildOwner();
+      addTearDown(owner.dispose);
+      final root = owner.mountRoot(
+        const InheritedComponent<int?>(value: null, child: _S()),
+      );
+      final leaf = _B(const _S())..mount(root, 0);
+      expect(
+        () => leaf.dependOnInheritedValueOfExactType<int?>(aspect: 'a'),
+        throwsArgumentError,
+      );
     });
   });
 
