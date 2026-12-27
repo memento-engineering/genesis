@@ -714,14 +714,17 @@ void main() {
     });
   });
 
-  test('the library exports exactly four names of state_notifier', () {
+  test('the library exports exactly seven names of state_notifier', () {
     final source = File('lib/genesis_tree.dart').readAsStringSync();
     final shown = RegExp(
       r"export 'package:state_notifier/state_notifier\.dart'\s+show([^;]*);",
     ).firstMatch(source);
     expect(shown, isNotNull);
     expect(shown!.group(1)!.split(',').map((name) => name.trim()), [
+      'DependencyNotFoundException',
       'ErrorListener',
+      'Locator',
+      'LocatorMixin',
       'RemoveListener',
       'StateNotifier',
       'StateNotifierListenerError',
