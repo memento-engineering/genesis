@@ -247,6 +247,38 @@ void main() {
       ]);
     });
 
+    test('a new map that holds an equal list does not, one that holds another '
+        'list does', () {
+      final seen = <Map<String, List<int>>>[];
+      final selecting = _Selecting(
+        (context) => seen.add(
+          context.select<_Foo, Map<String, List<int>>>(
+            (foo) => {
+              'parts': [foo.a, 0],
+            },
+          ),
+        ),
+      );
+      final tree = _Tree(selecting, _Foo(1, 1));
+
+      tree.show(_Foo(1, 2));
+      expect(seen, [
+        {
+          'parts': [1, 0],
+        },
+      ]);
+
+      tree.show(_Foo(2, 2));
+      expect(seen, [
+        {
+          'parts': [1, 0],
+        },
+        {
+          'parts': [2, 0],
+        },
+      ]);
+    });
+
     test('a change of any of the parts one build selected does', () {
       final selecting = _Selecting((context) {
         context
