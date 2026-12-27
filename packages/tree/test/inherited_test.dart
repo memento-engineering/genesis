@@ -326,6 +326,59 @@ void main() {
       expect(got, [null]);
     });
 
+    test('a held value that becomes null is read as null, and a value that '
+        'returns is read again', () {
+      final owner = BuildOwner();
+      addTearDown(owner.dispose);
+      final seen = <int?>[];
+      final asker = _Asker(
+        seen,
+        (context) => context.dependOnInheritedValueOfExactType<int?>(),
+      );
+      InheritedComponent<int?> beneathAnOuterValue(int? value) =>
+          InheritedComponent<int?>(
+            value: 9,
+            child: InheritedComponent<int?>(value: value, child: asker),
+          );
+      final root = owner.mountRoot(beneathAnOuterValue(1));
+      expect(seen, [1]);
+
+      root.update(beneathAnOuterValue(null));
+      owner.flush();
+      expect(seen, [1, null]);
+
+      root.update(beneathAnOuterValue(2));
+      owner.flush();
+      expect(seen, [1, null, 2]);
+    });
+
+    test('watch and read of a non-nullable type throw beneath one, and the '
+        'error says that the nearest holds no value', () {
+      final owner = BuildOwner();
+      addTearDown(owner.dispose);
+      final errors = <String>[];
+      final asker = _Asker([], (context) {
+        for (final verb in [context.watch<int>, context.read<int>]) {
+          try {
+            verb();
+          } on StateError catch (error) {
+            errors.add(error.message);
+          }
+        }
+        return null;
+      });
+      owner.mountRoot(
+        Provider<int>.value(
+          value: 1,
+          child: InheritedComponent<int?>(value: null, child: asker),
+        ),
+      );
+      expect(errors, [
+        allOf(startsWith('watch<int>()'), contains('the nearest one holds no')),
+        allOf(startsWith('read<int>()'), contains('the nearest one holds no')),
+      ]);
+    });
+
     test('a lookup without a dependency gives null and is not rebuilt', () {
       final owner = BuildOwner();
       addTearDown(owner.dispose);
