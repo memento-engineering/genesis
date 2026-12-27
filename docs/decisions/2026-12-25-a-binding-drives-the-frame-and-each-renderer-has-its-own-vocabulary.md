@@ -16,7 +16,8 @@ register:
   updates:
     - "a37-one-stage-per-treeowner-multi-component-render-surfaces"
   obsoleted-by: null
-  updated-by: []
+  updated-by:
+    - a-watch-that-finds-no-provider-does-only-the-spine-lookup
   bead: "genesis-5vo"
   legacy-id: null
 ---
