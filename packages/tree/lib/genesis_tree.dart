@@ -47,7 +47,6 @@ export 'src/inherited.dart';
 export 'src/inherited_provider.dart'
     hide ProviderSelection, runInInitStatePhase;
 export 'src/key.dart';
-export 'src/lifecycle_provider.dart';
 export 'src/multi_child.dart';
 export 'src/provider.dart';
 export 'src/proxy_provider.dart';
@@ -55,6 +54,5 @@ export 'src/single_child.dart';
 export 'src/state_notifier_provider.dart';
 export 'src/stateful.dart';
 export 'src/stateless.dart';
-export 'src/tree_lifecycle_participant.dart';
 export 'src/tree_lifecycle_phase.dart';
 export 'src/watch.dart';

@@ -6,14 +6,17 @@ import 'package:test/test.dart';
 import 'src/fixtures.dart';
 import 'src/recording_build_owner.dart';
 
-final class _Participant with TreeLifecycleParticipant {
-  _Participant(this.name, this.log);
-  final String name;
+/// A notifier the tree drives, which logs its first and its last call.
+class _Located extends StateNotifier<String> with LocatorMixin {
+  _Located(super.name, this.log);
   final List<String> log;
   @override
-  void initState(TreeSnapshotReader reader) => log.add('init $name');
+  void initState() => log.add('init $state');
   @override
-  void dispose() => log.add('dispose $name');
+  void dispose() {
+    log.add('dispose $state');
+    super.dispose();
+  }
 }
 
 class _Watcher extends StatelessComponent {
@@ -239,49 +242,40 @@ void main() {
     });
   });
 
-  group('a LifecycleProvider', () {
-    Component watcher() =>
-        _Watcher((context) => context.watch<_Participant>().name);
+  test('a StateNotifierProvider that refused a switch from create to value is '
+      'dropped, and builds again when it is given create', () {
+    var made = 0;
+    Component watcher() => _Watcher((context) => context.watch<String>());
+    Component creates() => StateNotifierProvider<_Located, String>(
+      create: (_) => _Located('made ${++made}', log),
+      child: watcher(),
+    );
+    mount(creates());
+    expect(shown(), ['made 1']);
 
-    test('that refused a switch from create to value is dropped, and builds '
-        'again when it is given create', () {
-      var made = 0;
-      Component creates() => LifecycleProvider<_Participant>(
-        create: () => _Participant('made ${++made}', log),
+    final adopted = _Located('adopted', log);
+    host.show(
+      StateNotifierProvider<_Located, String>.value(
+        value: adopted,
         child: watcher(),
-      );
-      mount(creates());
-      host.show(
-        LifecycleProvider<_Participant>.value(
-          _Participant('adopted', log),
-          child: watcher(),
-        ),
-      );
-      owner.flush();
-      expectRefused();
-      expect(log, ['init made 1', 'dispose made 1']);
+      ),
+    );
+    owner.flush();
+    expectRefused();
+    // The notifier it had created is disposed, and the refused one is not.
+    expect(log, ['init made 1', 'dispose made 1']);
 
-      host.show(creates());
-      owner.flush();
-      expect(shown(), ['made 2']);
-      expect(log.last, 'init made 2');
-    });
-
-    test('that is given another participant is dropped and mounted '
-        'fresh', () {
-      Component adopts(_Participant participant) =>
-          LifecycleProvider<_Participant>.value(participant, child: watcher());
-      mount(adopts(_Participant('first', log)));
-      final second = _Participant('second', log);
-      host.show(adopts(second));
-      owner.flush();
-      expectRefused();
-
-      host.show(adopts(second));
-      owner.flush();
-      expect(shown(), ['second']);
-      // The tree disposes no participant it adopted.
-      expect(log, ['init first', 'init second']);
-    });
+    host.show(creates());
+    owner.flush();
+    expect(shown(), ['made 2']);
+    owner.unmountRoot();
+    expect(log, [
+      'init made 1',
+      'dispose made 1',
+      'init made 2',
+      'dispose made 2',
+    ]);
+    expect(adopted.mounted, isTrue);
+    adopted.dispose();
   });
 }

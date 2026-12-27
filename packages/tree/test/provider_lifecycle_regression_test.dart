@@ -81,11 +81,15 @@ class _LoggedState extends State<_Logged> {
   void dispose() => component.log.add('dispose ${component.name}');
 }
 
-class _Participant with TreeLifecycleParticipant {
-  _Participant(this.log);
+/// A notifier the tree drives, which logs its disposal.
+class _Located extends StateNotifier<int> with LocatorMixin {
+  _Located(this.log) : super(0);
   final List<String> log;
   @override
-  void dispose() => log.add('dispose participant');
+  void dispose() {
+    log.add('dispose notifier');
+    super.dispose();
+  }
 }
 
 void main() {
@@ -438,16 +442,17 @@ void main() {
     expect(log, ['v1 disposed=false']);
   });
 
-  test('a failed mount disposes a LifecycleProvider participant after the '
-      'states beneath it', () {
+  test('a failed mount disposes a created LocatorMixin notifier exactly once, '
+      'after the states beneath it', () {
     final log = <String>[];
+    final owner = BuildOwner();
     expect(
-      () => BuildOwner().mountRoot(
+      () => owner.mountRoot(
         Node(
           'root',
           children: [
-            LifecycleProvider<_Participant>(
-              create: () => _Participant(log),
+            StateNotifierProvider<_Located, int>(
+              create: (_) => _Located(log),
               child: Node('n', children: [_Logged('s', log)]),
             ),
             const _InitBomb(),
@@ -456,7 +461,9 @@ void main() {
       ),
       throwsA(isA<StateError>().having((e) => e.message, 'message', 'bomb')),
     );
-    expect(log, ['init s', 'dispose s', 'dispose participant']);
+    expect(log, ['init s', 'dispose s', 'dispose notifier']);
+    owner.dispose();
+    expect(log, ['init s', 'dispose s', 'dispose notifier']);
   });
 
   test('replaced values of chained proxies are disposed inner before '

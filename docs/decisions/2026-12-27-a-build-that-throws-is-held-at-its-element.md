@@ -19,7 +19,7 @@ register:
     - "packages/tree/lib/src/hook_component.dart"
     - "packages/tree/lib/src/inherited.dart"
     - "packages/tree/lib/src/inherited_provider.dart"
-    - "packages/tree/lib/src/lifecycle_provider.dart"
+    - "packages/tree/lib/src/state_notifier_provider.dart"
     - "packages/tree/lib/src/single_child.dart"
     - "packages/tree/lib/src/stateful.dart"
   obsoletes: []
@@ -110,17 +110,15 @@ state.** Its old parent has let it go, and nobody takes it before the flush
 ends.
 
 **D9. A provider that is given a kind it refuses is dropped by the holder
-above it and made fresh.** The refusal is thrown before the provider takes the
-new configuration, so it leaves the provider and does not count as an error
-of the provider's own build. The next ordinary rebuild of that holder mounts a
+above it and made fresh.** The refusal is thrown from a lifecycle hook of the
+provider, so by D2 it leaves the provider and does not count as an error of
+the provider's own build. The next ordinary rebuild of that holder mounts a
 new provider.
 
 ### Which calls were the agent's
 
 * One report for all the duplicate keys of one finalize.
 * The pass of D5 in a root mount.
-* The two refusals of the lifecycle provider moving together, before it takes
-  the new configuration.
 * The three readings under "Three readings beyond the approved list".
 * The reading of the entry on selected parts, below.
 

@@ -8,9 +8,11 @@
 //   input as null.
 //
 // Every declaration site is covered: the `ProviderBuildContext` extension on
-// `BuildContext` (also through the `HookBuildContext` wrapper), and the
-// lifecycle participant readers `TreeSnapshotReader.read` and
-// `TreeWatchingReader.watch`.
+// `BuildContext` (also through the `HookBuildContext` wrapper), and the two
+// verbs of a notifier, `LocatorMixin.read` and the `watch` given to `update`.
+// For an absent non-nullable type these two throw
+// `DependencyNotFoundException`, where the verbs of the context throw the
+// StateError of D1.
 import 'package:genesis_tree/genesis_tree.dart';
 import 'package:test/test.dart';
 
@@ -140,57 +142,57 @@ TypeMatcher<StateError> _missNaming(String verb, String type) =>
       ),
     );
 
-final class _Participant with TreeLifecycleParticipant {
-  _Participant({required this.onInit, required this.onDependencies});
+/// Runs a lookup in each hook the provider drives and records its outcome: the
+/// returned value, or the [DependencyNotFoundException]. Any other error fails
+/// the mount.
+final class _Located extends StateNotifier<int> with LocatorMixin {
+  _Located({this.onInit, this.onUpdate}) : super(0);
 
-  final Object? Function(TreeSnapshotReader reader) onInit;
-  final Object? Function(TreeWatchingReader reader) onDependencies;
-  final List<Object?> snapshots = [];
+  final Object? Function(Locator read)? onInit;
+  final Object? Function(Locator watch)? onUpdate;
+  final List<Object?> reads = [];
   final List<Object?> watched = [];
 
   @override
-  void initState(TreeSnapshotReader reader) {
-    try {
-      snapshots.add(onInit(reader));
-    } on StateError catch (error) {
-      snapshots.add(error);
-    }
-  }
+  void initState() => _record(onInit, read, reads);
 
   @override
-  void didChangeDependencies(
-    TreeWatchingReader reader,
-    TreeDependencyScope scope,
+  void update(Locator watch) => _record(onUpdate, watch, watched);
+
+  static void _record(
+    Object? Function(Locator locator)? lookup,
+    Locator locator,
+    List<Object?> outcomes,
   ) {
+    if (lookup == null) return;
     try {
-      watched.add(onDependencies(reader));
-    } on StateError catch (error) {
-      watched.add(error);
+      outcomes.add(lookup(locator));
+    } on DependencyNotFoundException<Object?> catch (error) {
+      outcomes.add(error);
     }
   }
 }
 
-_Participant _mountParticipant({
-  required Object? Function(TreeSnapshotReader reader) onInit,
-  required Object? Function(TreeWatchingReader reader) onDependencies,
+/// Mounts a provider that creates a [_Located], optionally under a `_Config`
+/// provider, and returns the notifier.
+_Located _mountLocated({
+  Object? Function(Locator read)? onInit,
+  Object? Function(Locator watch)? onUpdate,
   _Config? provided,
 }) {
-  final participant = _Participant(
-    onInit: onInit,
-    onDependencies: onDependencies,
-  );
+  final notifier = _Located(onInit: onInit, onUpdate: onUpdate);
   final owner = BuildOwner();
   addTearDown(owner.dispose);
-  final lifecycle = LifecycleProvider<_Participant>.value(
-    participant,
+  final provider = StateNotifierProvider<_Located, int>(
+    create: (_) => notifier,
     child: const _Leaf(),
   );
   owner.mountRoot(
     provided == null
-        ? lifecycle
-        : Provider<_Config>.value(value: provided, child: lifecycle),
+        ? provider
+        : Provider<_Config>.value(value: provided, child: provider),
   );
-  return participant;
+  return notifier;
 }
 
 void main() {
@@ -335,67 +337,47 @@ void main() {
     });
   });
 
-  group('lifecycle readers (D1/D2)', () {
-    test('TreeSnapshotReader.read: present, both type arguments', () {
-      final participant = _mountParticipant(
-        onInit: (reader) => [
-          reader.read<_Config>().name,
-          reader.read<_Config?>()?.name,
-        ],
-        onDependencies: (reader) => null,
+  group('the lookups of a LocatorMixin notifier (D1/D2)', () {
+    test('LocatorMixin.read: present, both type arguments', () {
+      final notifier = _mountLocated(
+        onInit: (read) => [read<_Config>().name, read<_Config?>()?.name],
         provided: const _Config('a'),
       );
-      expect(participant.snapshots, [
+      expect(notifier.reads, [
         ['a', 'a'],
       ]);
     });
 
-    test('TreeSnapshotReader.read: absent + non-nullable throws naming the '
-        'type and the requesting element', () {
-      final participant = _mountParticipant(
-        onInit: (reader) => reader.read<_Absent>(),
-        onDependencies: (reader) => null,
-      );
-      expect(participant.snapshots, [_missNaming('read', '_Absent')]);
+    test('LocatorMixin.read: absent + non-nullable throws a '
+        'DependencyNotFoundException of the type', () {
+      final notifier = _mountLocated(onInit: (read) => read<_Absent>());
+      expect(notifier.reads, [isA<DependencyNotFoundException<_Absent>>()]);
     });
 
-    test('TreeSnapshotReader.read: absent + nullable returns null', () {
-      final participant = _mountParticipant(
-        onInit: (reader) => reader.read<_Absent?>(),
-        onDependencies: (reader) => null,
-      );
-      expect(participant.snapshots, [null]);
+    test('LocatorMixin.read: absent + nullable returns null', () {
+      final notifier = _mountLocated(onInit: (read) => read<_Absent?>());
+      expect(notifier.reads, [null]);
     });
 
-    test('TreeWatchingReader.watch: present, both type arguments', () {
-      final participant = _mountParticipant(
-        onInit: (reader) => null,
-        onDependencies: (reader) => [
-          reader.watch<_Config>().name,
-          reader.watch<_Config?>()?.name,
-        ],
+    test('the watch given to update: present, both type arguments', () {
+      final notifier = _mountLocated(
+        onUpdate: (watch) => [watch<_Config>().name, watch<_Config?>()?.name],
         provided: const _Config('a'),
       );
-      expect(participant.watched, [
+      expect(notifier.watched, [
         ['a', 'a'],
       ]);
     });
 
-    test('TreeWatchingReader.watch: absent + non-nullable throws naming the '
-        'type and the requesting element', () {
-      final participant = _mountParticipant(
-        onInit: (reader) => null,
-        onDependencies: (reader) => reader.watch<_Absent>(),
-      );
-      expect(participant.watched, [_missNaming('watch', '_Absent')]);
+    test('the watch given to update: absent + non-nullable throws a '
+        'DependencyNotFoundException of the type', () {
+      final notifier = _mountLocated(onUpdate: (watch) => watch<_Absent>());
+      expect(notifier.watched, [isA<DependencyNotFoundException<_Absent>>()]);
     });
 
-    test('TreeWatchingReader.watch: absent + nullable returns null', () {
-      final participant = _mountParticipant(
-        onInit: (reader) => null,
-        onDependencies: (reader) => reader.watch<_Absent?>(),
-      );
-      expect(participant.watched, [null]);
+    test('the watch given to update: absent + nullable returns null', () {
+      final notifier = _mountLocated(onUpdate: (watch) => watch<_Absent?>());
+      expect(notifier.watched, [null]);
     });
   });
 
