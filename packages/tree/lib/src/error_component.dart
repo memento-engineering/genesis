@@ -4,18 +4,21 @@ import 'component.dart';
 import 'element.dart';
 import 'error_details.dart';
 
-/// Stands where a build failed.
+/// Stands where a build failed and no renderer says what else to show.
 ///
 /// The counterpart of Flutter's `ErrorWidget`. An element that composes one
-/// child puts it in the place of that child when its own build throws, and
-/// when an error rises to it from beneath. The error is reported to
+/// child puts a stand-in in the place of that child when its own build throws,
+/// and when an error rises to it from beneath. The renderer above chooses it,
+/// through `RenderOwner.buildErrorComponent`. It is an [ErrorComponent] where
+/// no renderer is above, where the renderer does not override that method, and
+/// where a stand-in fails itself. The error is reported to
 /// `BuildOwner.reportError` as well.
 ///
 /// It is replaced at the next ordinary rebuild of the element above it: when
 /// that element is marked, or is given another component. Nothing rebuilds
 /// that element because its build failed.
 ///
-/// It has no child and shows nothing, under every renderer.
+/// It has no child and shows nothing.
 class ErrorComponent extends Component {
   /// Creates the stand-in for what threw the error of [details].
   const ErrorComponent(this.details, {super.key});

@@ -1,6 +1,7 @@
 // What stands in place of a subtree whose build threw: what the renderer
 // above it says, or an ErrorComponent.
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:genesis_tree/data.dart';
 import 'package:genesis_tree/genesis_tree.dart';
@@ -132,6 +133,32 @@ class _Says implements Exception {
   @override
   String toString() => text;
 }
+
+String _source(String path) {
+  final file = File(path);
+  if (!file.existsSync()) {
+    fail('$path not found: run dart test from packages/tree/');
+  }
+  return file.readAsStringSync();
+}
+
+/// The doc comment directly above the line of [path] that starts with
+/// [declaration], as one line without its markers.
+String _docAbove(String path, String declaration) {
+  final lines = const LineSplitter().convert(_source(path));
+  final at = lines.indexWhere((line) => line.startsWith(declaration));
+  expect(at, isNonNegative, reason: '$declaration in $path');
+  var first = at;
+  while (first > 0 && lines[first - 1].startsWith('///')) {
+    first--;
+  }
+  return _folded([
+    for (final line in lines.sublist(first, at)) line.substring(3),
+  ]);
+}
+
+String _folded(Iterable<String> lines) =>
+    lines.join(' ').replaceAll(RegExp(r'\s+'), ' ').trim();
 
 Never _throw(String message) => throw StateError(message);
 
@@ -621,6 +648,52 @@ void main() {
       elementOf<_Part>().markNeedsRebuild();
       binding.pump();
       expect(roots, ['top']);
+    });
+  });
+
+  group('the shipped prose says what stands in place of a failed part:', () {
+    Matcher says(List<String> phrases, {List<String> not = const []}) => allOf([
+      for (final phrase in phrases) contains(phrase),
+      for (final phrase in not) isNot(contains(phrase)),
+    ]);
+
+    test('the doc of DataPainter', () {
+      expect(
+        _docAbove('lib/src/data_renderer.dart', 'abstract class DataPainter'),
+        says(
+          [
+            'error-<n>',
+            'message',
+            'context',
+            'a second datum at the top',
+            'its painter is not told',
+          ],
+          not: ['which has no data', 'costs no document its paint'],
+        ),
+      );
+    });
+
+    test('the doc of ErrorComponent', () {
+      expect(
+        _docAbove('lib/src/error_component.dart', 'class ErrorComponent'),
+        says(['buildErrorComponent'], not: ['under every renderer']),
+      );
+    });
+
+    test('the README', () {
+      const heading = '## When a build throws';
+      final lines = const LineSplitter().convert(_source('README.md'));
+      final section = lines
+          .skipWhile((line) => line != heading)
+          .skip(1)
+          .takeWhile((line) => !line.startsWith('## '));
+      expect(
+        _folded(section),
+        says(
+          ['error-<n>', 'line of text', 'ErrorComponent'],
+          not: ['under every renderer'],
+        ),
+      );
     });
   });
 

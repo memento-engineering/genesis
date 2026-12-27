@@ -129,10 +129,9 @@ class ObjectKey extends Key {
 /// One key names one place. A key used at two places in the tree at once is a
 /// defect, and `BuildOwner.reportError` receives a `StateError` that names
 /// them, in release too. When a parent places a key that another place holds
-/// in the same flush, its build throws that error, and an `ErrorComponent`
-/// stands where the error is held. When the first place was never built
-/// again, the end of the flush finds the key at both, and nothing is put in
-/// place.
+/// in the same flush, its build throws that error, and a stand-in is put where
+/// the error is held. When the first place was never built again, the end of
+/// the flush finds the key at both, and nothing is put in place.
 ///
 /// When the build at a new place fails, the parent the element was taken from
 /// gets it back in the same flush, with its state. An element that was still

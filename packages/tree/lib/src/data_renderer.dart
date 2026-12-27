@@ -328,9 +328,15 @@ DiagnosticsProperty _valueProperty(Object? value) {
 /// A painter is not told when its document mounts or unmounts. It keeps what
 /// it was last given.
 ///
-/// A build that throws costs no document its paint. The element that failed
-/// shows an `ErrorComponent`, which has no data, so a document with a failed
-/// part is painted without the data of that part.
+/// A document with a part whose build threw is painted in the same frame. The
+/// failed part reaches the painter as a [Node] named `error-<n>` with the
+/// fields `message` and `context`, a datum like any other. There is one
+/// exception. Where the failed part stands beside the datum at the top of the
+/// document, its error node is a second datum at the top: the paint is refused
+/// and reported until that part builds again.
+///
+/// An error that rises above a document is held by an element above it. The
+/// document is dropped, and its painter is not told, as for any unmount.
 abstract class DataPainter {
   /// Creates a painter.
   const DataPainter();

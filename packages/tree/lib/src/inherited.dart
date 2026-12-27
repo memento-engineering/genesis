@@ -54,7 +54,7 @@ class InheritedComponent<T> extends Component {
 /// [Element.dependencyChanged] when the value changes.
 ///
 /// It holds an error that rises from beneath it, as every element with one
-/// child does that shows nothing itself: an `ErrorComponent` takes the place
+/// child does that shows nothing itself: a stand-in takes the place
 /// of its child, and the error is reported. An error of
 /// [InheritedComponent.updateShouldNotify] leaves this element, for the one
 /// above it.

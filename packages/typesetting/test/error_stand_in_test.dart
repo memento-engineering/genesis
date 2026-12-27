@@ -1,4 +1,6 @@
 // What a stage shows in place of a part whose build threw.
+import 'dart:io';
+
 import 'package:genesis_tree/genesis_tree.dart';
 import 'package:genesis_typesetting/genesis_typesetting.dart';
 import 'package:test/test.dart';
@@ -66,6 +68,30 @@ void main() {
   test('only the first line of an exception is shown', () {
     final stage = show([_Part((_) => throw StateError('one\ntwo'))]);
     expect(_rows(stage), ['${owner.errors.single.context}: Bad state: one']);
+  });
+
+  test('the README says so', () {
+    final file = File('README.md');
+    if (!file.existsSync()) {
+      fail('README.md not found: run dart test from packages/typesetting/');
+    }
+    String folded(String text) => text.replaceAll(RegExp(r'\s+'), ' ').trim();
+    final readme = file.readAsStringSync();
+    final paragraph = readme
+        .split(RegExp(r'\n\s*\n'))
+        .map(folded)
+        .singleWhere(
+          (text) => text.startsWith('A component whose build throws'),
+        );
+    expect(
+      paragraph,
+      allOf(
+        contains('one line of text'),
+        contains('context'),
+        contains('message'),
+      ),
+    );
+    expect(folded(readme), isNot(contains('which draws nothing')));
   });
 
   test('a report without a context is the message alone', () {
