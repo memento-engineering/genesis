@@ -34,6 +34,7 @@ export 'src/element.dart'
         mountOrderOf,
         parentOf,
         unmountRecursively;
+export 'src/error_component.dart';
 export 'src/error_details.dart';
 export 'src/hook_component.dart';
 export 'src/inherited.dart';

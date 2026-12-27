@@ -28,7 +28,7 @@ final class TreeErrorDetails with Diagnosticable {
   final String library;
 
   /// What the tree was doing when it caught the error, such as
-  /// `building Counter`, or null when there is nothing to say.
+  /// `building Counter#4`, or null when there is nothing to say.
   final String? context;
 
   /// The element the error came from and those above it, nearest first, each
@@ -77,12 +77,16 @@ final class TreeErrorDetails with Diagnosticable {
 
   /// The report as text: what was thrown, the [context], the [elements] one
   /// to a line, then the [stack]. A part that is null or empty is left out.
+  /// The line of the context starts with `while`, once.
   @override
   String toString() {
     final context = this.context ?? '';
     return [
       exception.toString(),
-      if (context.isNotEmpty) 'while $context',
+      if (context.startsWith('while '))
+        context
+      else if (context.isNotEmpty)
+        'while $context',
       for (final element in elements)
         if (element.isNotEmpty) 'in $element',
       (stack?.toString() ?? '').trimRight(),

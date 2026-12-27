@@ -72,6 +72,14 @@ void main() {
     });
   });
 
+  test('writes the word while once when the context starts with it', () {
+    const details = TreeErrorDetails(
+      exception: 'broken',
+      context: 'while rebuilding dirty elements',
+    );
+    expect(details.toString(), 'broken\nwhile rebuilding dirty elements');
+  });
+
   test('leaves an empty part out of the text', () {
     const details = TreeErrorDetails(
       exception: 'broken',
