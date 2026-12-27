@@ -90,8 +90,8 @@ abstract class Element with Diagnosticable, DiagnosticableTree {
   ///
   /// [T] may be a nullable type. The match stays exact, so `X?` resolves an
   /// `InheritedComponent<X?>` (the spelling the provider layer registers
-  /// under) and `X` an `InheritedComponent<X>`. Provided values are never
-  /// null, so a null result always means no such ancestor exists.
+  /// under) and `X` an `InheritedComponent<X>`. A null result means that no
+  /// such ancestor exists, or that the nearest one holds no value.
   T? dependOnInheritedValueOfExactType<T>({Object? aspect}) {
     _checkLookupAllowed('dependOnInheritedValueOfExactType<$T>()');
     final provider = _findInheritedProviderOfExactType<T>();
@@ -131,8 +131,8 @@ abstract class Element with Diagnosticable, DiagnosticableTree {
   ///
   /// [T] may be a nullable type. The match stays exact, so `X?` resolves an
   /// `InheritedComponent<X?>` (the spelling the provider layer registers
-  /// under) and `X` an `InheritedComponent<X>`. Provided values are never
-  /// null, so a null result always means no such ancestor exists.
+  /// under) and `X` an `InheritedComponent<X>`. A null result means that no
+  /// such ancestor exists, or that the nearest one holds no value.
   T? getInheritedValueOfExactType<T>() {
     _checkLookupAllowed('getInheritedValueOfExactType<$T>()');
     return _findInheritedProviderOfExactType<T>()?.getValueAs<T>();
@@ -153,8 +153,7 @@ abstract class Element with Diagnosticable, DiagnosticableTree {
   InheritedElementBase? _findInheritedProviderOfExactType<T>() {
     Element? ancestor = _parent;
     while (ancestor != null) {
-      if (ancestor is InheritedElementBase &&
-          ancestor.getValueAs<T>() != null) {
+      if (ancestor is InheritedElementBase && ancestor.providesExactType<T>()) {
         return ancestor;
       }
       ancestor = ancestor._parent;
@@ -1064,9 +1063,15 @@ abstract class InheritedElementBase extends Element {
   /// Forwards [component] to [Element].
   InheritedElementBase(super.component);
 
-  /// Returns this element's wrapped value as [T] if its exact value-type
-  /// equals [T]; null otherwise. Used by the parent-walk in
-  /// [Element.dependOnInheritedValueOfExactType].
+  /// Whether this element provides values of exact type [T].
+  ///
+  /// The parent walk of [Element.dependOnInheritedValueOfExactType] matches by
+  /// it, whether or not a value is held.
+  bool providesExactType<T>();
+
+  /// The provided value as [T], or null when this element holds none.
+  ///
+  /// It is also null when [providesExactType] is false for [T].
   T? getValueAs<T>();
 
   /// Registers [element] as a dependent. Idempotent (set-add).
