@@ -16,6 +16,10 @@ abstract class BuildableElement extends Element {
 
   Element? _child;
 
+  // True while the call of [build] runs, and not while the child it returned
+  // is reconciled.
+  bool _buildCallRunning = false;
+
   /// The mounted child element built by [build]. Exposed for testing.
   /// Do not use in production code.
   Element? get child => _child;
@@ -38,7 +42,14 @@ abstract class BuildableElement extends Element {
 
   @override
   void performRebuild() {
-    _child = updateChild(_child, build(context), 0);
+    final Component built;
+    _buildCallRunning = true;
+    try {
+      built = build(context);
+    } finally {
+      _buildCallRunning = false;
+    }
+    _child = updateChild(_child, built, 0);
   }
 
   @override
@@ -53,6 +64,14 @@ abstract class BuildableElement extends Element {
     super.forgetChild(child);
   }
 }
+
+/// Package-internal: whether the `build` call of [element] is running now.
+///
+/// False while its child is reconciled, and for every element that is not a
+/// [BuildableElement].
+@internal
+bool isBuildCallRunning(Element element) =>
+    element is BuildableElement && element._buildCallRunning;
 
 /// Legacy name for [BuildableElement].
 @Deprecated('Use BuildableElement instead.')

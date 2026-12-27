@@ -207,6 +207,12 @@ abstract class Element with Diagnosticable, DiagnosticableTree {
       _dirty = false;
       final owner = this.owner!;
       owner.elementRebuilding(this);
+      final dependencies = _dependencies;
+      if (dependencies != null) {
+        for (final provider in dependencies) {
+          provider.dependentRebuilding(this);
+        }
+      }
       final enclosing = _rebuilding;
       _rebuilding = true;
       final hadFailed = _buildFailed;
@@ -1012,6 +1018,11 @@ List<String> describeElementChain(Element element, Element? parent) {
   return chain;
 }
 
+/// Package-internal: whether the last build of [element] threw, so that it
+/// holds a component it has not built.
+@internal
+bool lastBuildFailed(Element element) => element._buildFailed;
+
 /// Package-internal: the error for a use, named [member], of [element] while
 /// it is inactive.
 @internal
@@ -1084,6 +1095,14 @@ abstract class InheritedElementBase extends Element {
   /// Removes [element] from this element's dependent set and clears the
   /// corresponding back-link in [element]'s dependency set.
   void removeDependent(Element element);
+
+  /// Package-internal: a dependent calls it when it begins a rebuild, before
+  /// its build runs, so that this element can drop what belongs to the last
+  /// build of [dependent].
+  ///
+  /// The dependency itself stays. Does nothing by default.
+  @internal
+  void dependentRebuilding(Element dependent) {}
 }
 
 /// Legacy name for [Element].
