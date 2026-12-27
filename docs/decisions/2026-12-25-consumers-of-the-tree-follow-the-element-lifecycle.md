@@ -17,7 +17,8 @@ register:
   updates:
     - "in-pass-frame-requests-buy-one-follow-up-for-work-left-over"
   obsoleted-by: null
-  updated-by: []
+  updated-by:
+    - a-step-that-throws-is-reported-and-buys-one-follow-up-frame
   bead: "genesis-ztf"
   legacy-id: null
 ---

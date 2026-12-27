@@ -16,7 +16,8 @@ register:
     - "adr-0001-foundations"
     - "release-mode-tree-invariants-throw-in-release"
   obsoleted-by: null
-  updated-by: []
+  updated-by:
+    - a-step-that-throws-is-reported-and-buys-one-follow-up-frame
   bead: "genesis-ztf"
   legacy-id: null
 ---

@@ -18,6 +18,7 @@ register:
   obsoleted-by: null
   updated-by:
     - a-document-tells-its-painter-what-changed
+    - a-step-that-throws-is-reported-and-buys-one-follow-up-frame
     - typesetting-split-build-calls-made-without-the-owner
   bead: "genesis-5vo"
   legacy-id: null

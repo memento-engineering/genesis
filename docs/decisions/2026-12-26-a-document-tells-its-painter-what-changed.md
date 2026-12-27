@@ -18,7 +18,8 @@ register:
     - "the-data-renderer-ships-in-genesis-tree-with-sequence"
     - "render-tree-and-binding-build-calls-made-without-the-owner"
   obsoleted-by: null
-  updated-by: []
+  updated-by:
+    - a-step-that-throws-is-reported-and-buys-one-follow-up-frame
   bead: "genesis-26p"
   legacy-id: null
 ---
