@@ -20,6 +20,7 @@ export 'src/build_context.dart' hide createBuildContext, createTreeContext;
 export 'src/build_owner.dart';
 export 'src/buildable_element.dart';
 export 'src/component.dart';
+export 'src/consumer.dart';
 export 'src/element.dart'
     hide
         InheritedBranchBase,
