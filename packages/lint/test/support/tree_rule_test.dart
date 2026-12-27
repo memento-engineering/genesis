@@ -2,8 +2,11 @@ import 'package:analyzer_testing/analysis_rule/analysis_rule.dart';
 
 void main() {}
 
-/// Shared analyzer fixture with synthetic `genesis_foundation` and
-/// `genesis_tree` packages shaped like the published ones.
+/// Shared analyzer fixture with synthetic `genesis_foundation`,
+/// `state_notifier` and `genesis_tree` packages shaped like the published ones.
+///
+/// The package `lookalike` declares members of the same names, which no rule
+/// may match.
 abstract class TreeRuleTest extends AnalysisRuleTest {
   @override
   void setUp() {
@@ -30,8 +33,31 @@ final class EffectLeafMarker {
 
 const effectLeaf = EffectLeafMarker();
 ''');
+    newPackage('state_notifier').addFile('lib/state_notifier.dart', r'''
+typedef Locator = T Function<T>();
+
+abstract class StateNotifier<T> {
+  StateNotifier(this.state);
+
+  T state;
+}
+
+mixin LocatorMixin {
+  Locator _locator = <T>() => throw 0;
+
+  Locator get read => _locator;
+
+  set read(Locator read) => _locator = read;
+
+  void initState() {}
+
+  void update(Locator watch) {}
+}
+''');
     newPackage('genesis_tree').addFile('lib/genesis_tree.dart', r'''
 export 'package:genesis_foundation/genesis_foundation.dart';
+export 'package:state_notifier/state_notifier.dart'
+    show Locator, LocatorMixin, StateNotifier;
 
 abstract class BuildContext {
   bool get mounted;
@@ -45,10 +71,6 @@ abstract class HookBuildContext implements BuildContext {}
 extension ProviderBuildContext on BuildContext {
   T watch<T>() => throw 0;
   T read<T>() => throw 0;
-}
-
-abstract interface class TreeSnapshotReader {
-  T read<T>();
 }
 
 abstract class Component {
@@ -96,7 +118,58 @@ abstract class SingleChildState<T extends StatefulComponent> extends State<T> {
   Component build(BuildContext context) => throw 0;
 }
 
+abstract class InheritedProvider<T> extends Component {
+  const InheritedProvider({this.child});
+
+  final Component? child;
+
+  InheritedProviderState<T, InheritedProvider<T>> createState();
+}
+
+abstract class InheritedProviderState<T, P extends InheritedProvider<T>> {
+  BuildContext get context => throw 0;
+
+  void initState() {}
+
+  void didChangeDependencies() {}
+
+  Component buildWithChild(BuildContext context, Component child) => child;
+}
+
+abstract class Provider<T> extends InheritedProvider<T> {
+  const Provider({super.child});
+
+  static T of<T>(BuildContext context, {bool listen = true}) => throw 0;
+}
+
 abstract class Element {}
+''');
+    newPackage('lookalike').addFile('lib/lookalike.dart', r'''
+import 'package:genesis_tree/genesis_tree.dart' show BuildContext, Component;
+
+typedef Lookup = T Function<T>();
+
+class Reader {
+  T read<T>() => throw 0;
+}
+
+mixin LocatorMixin {
+  Lookup get read => throw 0;
+}
+
+class Cache {
+  Lookup get read => throw 0;
+}
+
+abstract class Provider {
+  static T of<T>(BuildContext context, {bool listen = true}) => throw 0;
+}
+
+abstract class InheritedProviderState {
+  void initState() {}
+
+  Component buildWithChild(BuildContext context, Component child) => child;
+}
 ''');
     super.setUp();
     _extendMockAsyncLibrary();
