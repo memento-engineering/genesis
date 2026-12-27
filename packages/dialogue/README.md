@@ -86,12 +86,14 @@ Rejection lives at the layer that owns the invariant:
 ## Reconcile by key
 
 `DialogueSurface.apply` builds the new keyed `Component` tree and calls
-`rootElement.update(newRootSeed)`. The root id is `"root"` (a stable key) with
+`rootElement.update(newRootComponent)`. The root id is `"root"` (a stable key) with
 an unchanged type, so `canUpdate` holds, the root updates in place, and its
 children reconcile by key. Whole-tree re-emission therefore becomes an
 identity-preserving patch: kept ids keep their `Element` instances (reordered
 at their new index, deep into moved subtrees), a prop-changed id keeps its
 instance with the new component, removed ids unmount, inserted ids mount fresh.
+When the update leaves an element waiting for a rebuild, the removed ids are out
+of the tree at once and unmount in the flush that does that rebuild.
 
 **Honest limit (the reconcile fast path).** The reconcile fast path skips
 only on `identical()` components. Freshly *deserialized* components are never

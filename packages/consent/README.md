@@ -35,8 +35,9 @@ switch (outcome) {
 
 Drive emissions through `router.mount` / `router.apply` (not the surface's
 directly): the router keeps the ledger the hit-test needs — the ids ever seen,
-and the current id→type map — which dialogue's surface does not track. A
-renderer can still share the surface's `BuildOwner` to draw the same tree.
+and the current id→type map — which dialogue's surface does not track. A tree
+that holds a renderer's root, such as a terminal stage, is painted by the frames
+of a `TreeBinding`: give the surface one with `DialogueSurface(binding: …)`.
 
 ## The three gates
 

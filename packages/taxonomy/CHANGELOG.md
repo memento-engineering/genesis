@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Docs: the README no longer names a class of the retired `genesis_perception` package; no API changes.
+
 ## 0.2.0-dev.1
 - **Breaking:** generated registries and runtime factories now use `Component`; migrate `SeedFactoryFn` to `ComponentFactoryFn` and `buildSeedTree(...)` to `buildComponentTree(...)`. Deprecated aliases/forwarders remain, and catalog/wire fields are unchanged.
 

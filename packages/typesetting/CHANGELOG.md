@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+- **Breaking:** a `Stage` is painted by the frames of a `TreeBinding` and no longer drives the frame itself. Mounting one on a bare `BuildOwner` throws a `StateError`. Write `TreeBinding().attachRoot(Stage(...))` in place of `BuildOwner().mountRoot(Stage(...))`, or `TreeBinding(owner: owner)` for an owner you made; read the `StageElement` from `binding.rootElement`; run a frame at once with `binding.pump()` in place of `owner.flush()`; take the tree down with `binding.dispose()`. Frame 0 is still painted when `attachRoot` returns.
+- **Breaking:** when frame 0 throws, the error leaves `attachRoot` and the stage stays mounted; the mount used to be undone. **Migration:** call `binding.detachRoot()` or `binding.dispose()` in the `catch` to take the tree down.
+- **Breaking:** `StageBinding` is gone, and so is the `binding` getter of an element. The surface and its records stay on `StageElement` (`grid`, `encoder`, `frames`, `flushCount`). To ask for a repaint or a relayout, call `markNeedsPaint()` or `markNeedsLayout()` on the `RenderRegion`.
+- **Breaking:** this library no longer has a `RenderComponent` and a `RenderElement` of its own. Import both from `package:genesis_tree/rendering.dart`. A `RenderComponent` now also implements `createRenderObject`, and `updateRenderObject` when it has configuration to copy. A rebuild no longer repaints by itself: `updateRenderObject` calls `markNeedsPaint()` on the region, and `markNeedsLayout()` when the flow may change.
+- **Breaking:** elements hold no geometry and do not paint. `rect`, `flowHeight`, `layout`, `performLayout`, `paint`, `paintSubtree`, `clearRect`, `markNeedsPaint` and `markNeedsLayout` moved from `RenderElement` to the new `RenderRegion`; `renderParent` is now `parent`, and `renderChildren` is now `regions`. A custom render element moves its layout and paint to a subclass of `RenderRegion`, which its component returns from `createRenderObject`.
+- **Breaking:** `renderScopeFor`, `RenderParentLink`, `attachRenderParent`, `adoptRenderChild`, `dropRenderChild` and `attachBinding` are gone. A render element finds the region above it by itself. A custom container passes its child components straight to `updateChildren`, first in `mount` after `super.mount` and then in `performRebuild`, overrides `forgetChild` to drop a child from the list it holds, and no longer unmounts its children in `unmount`.
+- **Breaking:** the children that `visitChildren` gives for a `StageElement` or a `BoxElement` are the elements of its child components, with no `InheritedElement` around each. Code that walks the element tree drops the step that looked through that wrapper.
+- **Breaking:** the deprecated names `RenderSeed`, `RenderBranch`, `StageBranch`, `BoxBranch` and `TextBranch` are gone. Write `RenderComponent`, `RenderElement`, `StageElement`, `BoxElement` and `TextElement`.
+- **Breaking:** a `Stage` inside another `Stage` throws a `StateError` in every build mode; it was an assertion. Use a `Box` for a region inside a stage.
+- Add `RenderRegion`, the base of every render object of this library, with `RenderStage`, `RenderBox` and `RenderText`, which `Stage`, `Box` and `Text` create.
+- Add `StageRenderOwner`, which holds the render tree, the grid and the frame records of one stage.
+- Add support for several stages in one tree: one `TreeBinding` serves them all, and each writes to its own sink and keeps its own frame records.
+- Add support for `GlobalKey`: a `Box`, a `Text` or a component above one that moves to another parent keeps its element and its region, and the cells it left are cleared.
+
 ## 0.2.0-dev.2
 
 - Fix: a repaint, relayout or rebuild requested while a frame is being produced (from a build, layout, paint, the output sink, or onFrame) now gets exactly one follow-up frame instead of waiting for an unrelated request; a frame pass that throws propagates its error, schedules nothing further, and leaves unpainted elements and a pending relayout queued for the next requested frame.

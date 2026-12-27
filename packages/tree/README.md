@@ -299,7 +299,8 @@ in a build method.
 ## Status
 
 Pre-1.0. The spine (`Component`/`Element`/`BuildContext`/`BuildOwner`/keyed reconcile)
-is stable in shape; the composition layer is **experimental** and may change.
+is stable in shape; the composition layer, `TreeBinding`, the render tree and the
+data renderer are **experimental** and may change.
 
 ## License
 
