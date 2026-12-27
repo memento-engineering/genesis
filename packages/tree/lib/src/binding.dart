@@ -35,6 +35,10 @@ import 'render_tree.dart';
 /// frame: nothing is retried by itself, and what the frame left is served
 /// by the next frame that is asked for. See [pump].
 ///
+/// The errors the tree caught during [pump], [attachRoot], [detachRoot] or
+/// [dispose] are delivered to [BuildOwner.reportError] as the last thing that
+/// call does, and not by the owner in the middle of it.
+///
 /// ```dart
 /// final binding = TreeBinding();
 /// binding.attachRoot(const App());
@@ -116,6 +120,12 @@ class TreeBinding {
   /// throws, nothing stays mounted and the error is rethrown. When the mount
   /// succeeds and the first frame throws, the root stays attached and the
   /// error is rethrown.
+  ///
+  /// The errors the tree caught during the mount are delivered with those of
+  /// the first frame, when that frame is over. An override of
+  /// [BuildOwner.reportError] that throws is an error of that frame, so the
+  /// root stays attached. A mount that throws delivers nothing, and what was
+  /// reported during it is dropped.
   void attachRoot(Component root) {
     _checkNotDisposed('attachRoot');
     if (_root != null) {
@@ -134,6 +144,8 @@ class TreeBinding {
     final marksBefore = _marks.length;
     var mounted = false;
     _building = true;
+    // The first frame delivers what is reported during the mount.
+    owner.holdsReports = true;
     try {
       _root = owner.mountRoot(
         _BindingScope(value: _BindingRef(this), child: root),
@@ -148,6 +160,7 @@ class TreeBinding {
       rethrow;
     } finally {
       _building = false;
+      owner.holdsReports = false;
       // No frame follows a mount that threw. The owner waits for a flush
       // before it announces again, so one it announced to gets its frame.
       if (!mounted && _ownerAnnounced) {
@@ -161,35 +174,65 @@ class TreeBinding {
   /// Takes the tree down: every element is unmounted, and every renderer in
   /// it has unregistered when this returns.
   ///
-  /// Does nothing when no root is attached. Every unmount runs even when a
-  /// `State.dispose` throws; the first error is rethrown.
+  /// Does nothing to the tree when no root is attached. Every unmount runs
+  /// even when a `State.dispose` throws; the first error is rethrown.
+  ///
+  /// The errors the tree caught are delivered to [BuildOwner.reportError]
+  /// last, when the tree is down and before an error is rethrown. When an
+  /// override throws and no disposal did, its error is the one that is thrown.
   void detachRoot() {
     _checkNotRunning('detachRoot');
-    if (_root == null) return;
-    _detaching = true;
-    try {
-      owner.unmountRoot();
-    } finally {
-      _detaching = false;
-      _root = null;
-    }
+    // The owner may have another driver by now.
+    if (_disposed) return;
+    _takeDown();
   }
 
   /// Takes the tree down and gives the owner's [BuildOwner.onNeedsFlush]
   /// back. A frame that is still scheduled does not run.
   ///
   /// The binding is disposed even when taking the tree down throws; that
-  /// error is rethrown.
+  /// error is rethrown. The errors the tree caught are delivered last, as
+  /// [detachRoot] describes. A second call does nothing.
   void dispose() {
     if (_disposed) return;
     _checkNotRunning('dispose');
+    _takeDown(disposing: true);
+  }
+
+  // Unmounts the root, if there is one, and delivers the reports when that is
+  // over. When [disposing], the binding is disposed before they are delivered.
+  void _takeDown({bool disposing = false}) {
+    Object? firstError;
+    StackTrace? firstStackTrace;
+    void keep(Object error, StackTrace stackTrace) {
+      firstError ??= error;
+      firstStackTrace ??= stackTrace;
+    }
+
+    _detaching = true;
+    owner.holdsReports = true;
     try {
-      detachRoot();
+      if (_root != null) {
+        try {
+          owner.unmountRoot();
+        } catch (error, stackTrace) {
+          keep(error, stackTrace);
+        }
+        _root = null;
+      }
+      if (disposing) {
+        _disposed = true;
+        _frameScheduled = false;
+        _marks.clear();
+        if (owner.onNeedsFlush == _ownerNeedsFlush) owner.onNeedsFlush = null;
+      }
+      owner.deliverReports('the tree is being taken down', keep);
     } finally {
-      _disposed = true;
-      _frameScheduled = false;
-      _marks.clear();
-      if (owner.onNeedsFlush == _ownerNeedsFlush) owner.onNeedsFlush = null;
+      _detaching = false;
+      owner.holdsReports = false;
+    }
+    if (firstError != null) {
+      Error.throwWithStackTrace(firstError!, firstStackTrace!);
     }
   }
 
@@ -297,6 +340,13 @@ class TreeBinding {
   /// - A change held with [deferMark] in a frame that throws, in any of its
   ///   steps, is delivered inside that frame and asks for no frame.
   ///
+  /// The errors the tree caught are delivered to [BuildOwner.reportError]
+  /// last, after the paint step, also in a frame that throws. An override may
+  /// mark elements: they build in the next frame, which this one schedules
+  /// when it does not throw. When an override throws, the reports that are
+  /// left are still delivered, and this is a frame that threw: it rethrows
+  /// its own first error if it had one, or else the override's.
+  ///
   /// A frame that did not throw and leaves a build or a paint owed schedules
   /// the next one.
   ///
@@ -308,6 +358,7 @@ class TreeBinding {
     _frameScheduled = false;
     _frameRequested = false;
     _inFrame = true;
+    owner.holdsReports = true;
     Object? firstError;
     StackTrace? firstStackTrace;
     void keep(Object error, StackTrace stackTrace) {
@@ -373,8 +424,12 @@ class TreeBinding {
       // threw runs here, inside the frame, so that it asks for no frame
       // either: a painter that writes a notifier and throws does not loop.
       if (firstError != null) _runMarks(keep);
+      owner.deliverReports('a frame is running', keep);
+      // The same holds for a mark that arrived during the delivery.
+      if (firstError != null) _runMarks(keep);
     } finally {
       _inFrame = false;
+      owner.holdsReports = false;
     }
     if (firstError != null) {
       // Nothing is retried by itself. The owner announces once and then
