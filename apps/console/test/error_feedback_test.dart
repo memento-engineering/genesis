@@ -1,5 +1,6 @@
 // An error the tree reports to the console's owner reaches the model as a
 // thrown one does, and the REPL prints it the same way.
+import 'dart:async';
 import 'dart:io';
 
 import 'package:genai_primitives/genai_primitives.dart';
@@ -167,7 +168,7 @@ void main() {
   });
 
   test('an apply that throws feeds back its error and then the report of the '
-      'frame that follows it, in one result', () async {
+      'frames that follow it, in one result', () async {
     final llm = _FakeLlmClient([
       _render('Apples'),
       _render('Pears'),
@@ -176,7 +177,20 @@ void main() {
     final agent = agentWith(llm);
     expect(await agent.ask('show'), isA<AgentRendered>());
 
-    reportInNextFrame(['reported']);
+    sink.onFrame = () {
+      // The press asks for a second frame. The error has left the apply by then.
+      reportInNextFrame(['reported']);
+      unawaited(
+        console.route(
+          ActionEvent(
+            name: 'press',
+            surfaceId: console.surfaceId!,
+            sourceComponentId: 'c1',
+            payload: const {},
+          ),
+        ),
+      );
+    };
     owner.throwOnce = StateError('thrown');
     expect(await agent.ask('relabel'), isA<AgentSaid>());
     expect(_results(llm.received[2]), [
