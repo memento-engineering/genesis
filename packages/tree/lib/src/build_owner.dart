@@ -36,10 +36,12 @@ class BuildOwner {
 
   // Parents before children; elements of one depth in the order they
   // mounted.
-  final SplayTreeSet<Element> _dirtyElements = SplayTreeSet((a, b) {
+  static int _buildOrder(Element a, Element b) {
     final d = a.depth.compareTo(b.depth);
     return d != 0 ? d : mountOrderOf(a).compareTo(mountOrderOf(b));
-  });
+  }
+
+  final SplayTreeSet<Element> _dirtyElements = SplayTreeSet(_buildOrder);
 
   // The roots of the subtrees that parents dropped and nobody has taken.
   final Set<Element> _inactiveElements = {};
@@ -55,7 +57,9 @@ class BuildOwner {
 
   // Parents a child was taken from before they rebuilt, with the key that
   // was taken. A record stays until its parent rebuilds or leaves the tree.
-  // One that is still there at a finalize is settled by [_settleMovedKeys].
+  // [_settleRobbedParents] gives such a parent its child back when nobody
+  // holds it, and a record that is still there at a finalize is settled by
+  // [_settleMovedKeys].
   final List<_MovedKey> _robbed = [];
 
   // Elements whose key went to a new element of another type, which is the
@@ -67,8 +71,8 @@ class BuildOwner {
   /// when a reconcile made outside a flush drops an element, which only a
   /// flush unmounts. Outside a flush it is called once, for the first such
   /// work, and not again until a [flush] has started or a [finalizeTree] has
-  /// left nothing owed; so a mark made after a flush that threw is announced
-  /// again, even a mark on an element that was dirty already.
+  /// left nothing owed; so a mark made after a flush is announced again, even
+  /// a mark on an element that was dirty already.
   ///
   /// Inside the build pass of a flush it is also called on the
   /// empty→non-empty edge of the dirty set, for work that pass drains itself.
@@ -88,6 +92,9 @@ class BuildOwner {
   /// tree it did not watch flushes once itself. A driver that was called and
   /// then gave up the flush it scheduled assigns its callback again, or it
   /// is not called for the marks that follow.
+  ///
+  /// Nothing is announced because a build failed: it is not tried again. A
+  /// callback that throws while an element builds is an error of that build.
   ///
   /// A callback must not call [flush] itself: schedule it, for example in a
   /// microtask. [flush] refuses to run inside another flush.
@@ -129,29 +136,26 @@ class BuildOwner {
   // True while finalizeTree() unmounts.
   bool _finalizing = false;
 
+  // Whether the lists that [flush] returned do not tell all that was rebuilt:
+  // an error reached the flush loop, so a reconcile stopped part way, or a
+  // parent was built outside a flush to get its child back.
+  bool _listsLost = false;
+
+  /// Package-internal: whether what was rebuilt since the last call is more
+  /// than the lists [flush] returned tell. A driver that keeps something for
+  /// each rebuilt element then makes all of it again.
+  @internal
+  bool takeListsLost() {
+    final lost = _listsLost;
+    _listsLost = false;
+    return lost;
+  }
+
   // How many Element.rebuild calls are on the stack.
   int _rebuildDepth = 0;
 
   // True while unmountRoot() deactivates the tree.
   bool _deactivatingRoot = false;
-
-  // Parents that were filed for rebuild because they declare a keyed child
-  // and hold none. When such a rebuild takes a child from another parent,
-  // two parents declare one key, and giving each a child in turn would
-  // never end. So the parent it took from is given a child again only after
-  // something other than such a rebuild has changed the tree.
-  final Set<Element> _healing = Set.identity();
-  int _healDepth = 0;
-  bool _markingChildless = false;
-
-  // Whether an element was marked or updated, other than to give a parent
-  // its child back, since moved keys were last settled.
-  bool _changedSinceSettle = false;
-
-  // Elements whose build is to be finished, filed during a build pass. They
-  // build after it, in a pass of their own, so that parents still build
-  // before children.
-  final List<Element> _retries = [];
 
   // True while a failed mountRoot() takes down what it mounted.
   bool _unwinding = false;
@@ -233,6 +237,12 @@ class BuildOwner {
   /// Override it to keep, show or send the report. The default hands the
   /// error to the current zone as uncaught, which ends a process whose zones
   /// handle no errors.
+  ///
+  /// A build that throws is one of them. The element that was building holds
+  /// it when it has one child and shows nothing itself, and shows an
+  /// `ErrorComponent` with the same report; an error that no element holds is
+  /// caught by [flush], and nothing is put in its place. So is a [GlobalKey]
+  /// found at two places when the tree is finalized.
   ///
   /// It is called once for each report, in the order the errors were caught,
   /// when the outermost call that is running has done its work: [flush],
@@ -375,8 +385,9 @@ class BuildOwner {
   /// Throws [StateError], in release too, when another active element placed
   /// the same key in the reconcile now running and has not dropped it, and
   /// when [parent] placed it already in the rebuild it is running: one key
-  /// names one place in the tree. Beneath a build that threw and has not been
-  /// finished, a second place is not refused here: the finalize decides.
+  /// names one place in the tree. Beneath an element that an error left before
+  /// its children were all reconciled, a second place is not refused here: the
+  /// finalize decides.
   @internal
   void placeGlobalKey(
     GlobalKey key,
@@ -390,9 +401,9 @@ class BuildOwner {
         duplicate = reconciling;
       } else {
         // One of the two places may be on its way out: beneath an element
-        // whose build threw, the tree is not yet what its components say.
-        // Then the key moves, and the finalize that follows the finished
-        // build finds a key that is still at two places.
+        // that an error left part way, the tree is not yet what its components
+        // say. Then the key moves, and a finalize that follows the next build
+        // of that element finds a key that is still at two places.
         duplicate = prior.active && !mayBeStalePlaces(prior, parent);
       }
       if (duplicate) throw _duplicateGlobalKey(key, prior, parent);
@@ -417,7 +428,7 @@ class BuildOwner {
     for (final record in _robbed) {
       if (identical(record.element, parent) && record.key == key) return;
     }
-    _robbed.add(_MovedKey(parent, key)..byHeal = _healDepth > 0);
+    _robbed.add(_MovedKey(parent, key));
   }
 
   /// Package-internal: [element] holds [key], and a new element of another
@@ -615,24 +626,33 @@ class BuildOwner {
   /// (a direct [Element.update]), when the disposals that reconcile caused
   /// must have run before the next flush.
   ///
-  /// It ends a reconcile, so it waits for one that is not over: while an
-  /// element is still dirty it does nothing, and the [flush] that builds that
-  /// element unmounts what was dropped. A rebuild that is owed may be the one
-  /// that takes a dropped element by its [GlobalKey], or the one that lets go
-  /// of a value a provider replaced.
+  /// It runs builds first: a parent that lost a child to another parent by its
+  /// [GlobalKey] is built when that other place has let the child go again, as
+  /// it does when its build fails, and takes the child back with its state. An
+  /// error of such a build is held or reported, as in a [flush].
   ///
-  /// Throws [StateError], in release too, when a [GlobalKey] is left at two
-  /// places in the tree: a parent lost its keyed child to another parent and
-  /// did not rebuild, so it still declares the key. Also throws [StateError]
-  /// when called while an element is building or from a disposal it is
-  /// running.
+  /// It ends a reconcile, so it waits for one that is not over: while an
+  /// element is still dirty it builds only those parents and unmounts nothing,
+  /// and the [flush] that builds that element unmounts what was dropped. A
+  /// rebuild that is owed may be the one that takes a dropped element by its
+  /// [GlobalKey], or the one that lets go of a value a provider replaced.
+  ///
+  /// A [GlobalKey] that is left at two places in the tree is reported and not
+  /// thrown, in release too: a parent lost its keyed child to another parent
+  /// and did not rebuild, so it still declares the key. All the keys found
+  /// make one report, which names the two places of each. It is not reported
+  /// again while it stays at those places.
+  ///
+  /// Throws [StateError] when called while an element is building or from a
+  /// disposal it is running.
   ///
   /// The errors the tree caught are delivered to [reportError] last, also
-  /// when this did nothing else because an element is still dirty, and before
-  /// an error is rethrown.
+  /// when nothing was unmounted because an element is still dirty. Only an
+  /// error that an override of it throws leaves this call.
   void finalizeTree() {
     _checkNotRunning('finalizeTree', allowAfterBuildPass: true);
     _runAndDeliver('dropped elements are being unmounted', () {
+      _settleRobbedParents();
       if (!_buildsOwed) _finalize();
     });
   }
@@ -697,61 +717,31 @@ class BuildOwner {
       _finalizing = false;
     }
 
-    // Only an [onNeedsFlush] callback throws here.
-    Object? firstError;
-    StackTrace? firstStackTrace;
-    void keepFirst(Object error, StackTrace stackTrace) {
-      firstError ??= error;
-      firstStackTrace ??= stackTrace;
-    }
-
-    final duplicates = _settleMovedKeys(keepFirst);
+    _settleMovedKeys();
     _globalKeyPlacements.clear();
     // Nothing is owed that this did not do, unless a disposal marked an
     // element dirty.
     if (!_buildsOwed) _flushAnnounced = false;
-
-    if (firstError != null) {
-      // The duplicates found are not marked as reported: the next finalize
-      // finds them again.
-      Error.throwWithStackTrace(firstError!, firstStackTrace!);
-    }
-    if (duplicates.isNotEmpty) {
-      for (final found in duplicates) {
-        found.record.reportedAt = found.secondPlace;
-      }
-      throw _duplicateGlobalKeys(duplicates);
-    }
   }
 
-  // Settles what was recorded about keys that moved, and returns every key
-  // found at two places that has not been reported at that second place yet.
+  // Settles what was recorded about keys that moved, and files one report for
+  // every key found at two places that has not been reported at that second
+  // place yet.
   //
   // A record whose element sits under a build that failed is left alone: the
   // element holds a component an ancestor was replacing when it threw, and
-  // that ancestor finishes when what failed beneath it builds again (see
-  // [retryFailedBuild]).
-  List<_Duplicate> _settleMovedKeys(
-    void Function(Object error, StackTrace stackTrace) onError,
-  ) {
+  // what the ancestor declares now is decided when it is built again.
+  void _settleMovedKeys() {
     final duplicates = <_Duplicate>[];
     final childless = <Element>[];
-    if (_changedSinceSettle) {
-      _changedSinceSettle = false;
-      for (final record in _robbed) {
-        record.byHeal = false;
-      }
-    }
     _robbed.removeWhere((record) {
       final parent = record.element;
       if (!parent.active) return true;
       if (buildFailedAtOrAbove(parent)) return false;
       final holder = _globalKeyElements[record.key];
       if (holder == null || !holder.active) {
-        // Whoever took the child has let it go again. The parent still
-        // declares it and holds none: a rebuild gives it one. When the taker
-        // was itself such a rebuild, that waits for the tree to change.
-        if (record.byHeal) return false;
+        // Whoever took the child has let it go again, and the parent did not
+        // get it back. It still declares the child and holds none.
         childless.add(parent);
         return true;
       }
@@ -779,21 +769,18 @@ class BuildOwner {
       }
       return false;
     });
-    _healing.removeWhere((element) => !element.active);
-    for (final parent in childless) {
-      _healing.add(parent);
-      _markingChildless = true;
-      try {
-        parent.markNeedsRebuild();
-      } catch (error, stackTrace) {
-        // The announcement threw. The parent is filed all the same, and the
-        // others are still owed their mark.
-        onError(error, stackTrace);
-      } finally {
-        _markingChildless = false;
-      }
+    // After the walk: a mark made in it would hide another key of the same
+    // parent.
+    childless.forEach(markBuildFailed);
+    if (duplicates.isEmpty) return;
+    for (final found in duplicates) {
+      found.record.reportedAt = found.secondPlace;
     }
-    return duplicates;
+    _fileCaught(
+      'finalizing the tree',
+      _duplicateGlobalKeys(duplicates),
+      StackTrace.current,
+    );
   }
 
   StateError _duplicateGlobalKeys(List<_Duplicate> duplicates) {
@@ -812,51 +799,6 @@ class BuildOwner {
     return StateError(
       '${error.message} Also at two places: ${others.join(', ')}.',
     );
-  }
-
-  // A build pass, or a reconcile made outside one, threw part way. A parent
-  // whose child was taken by a place that has let it go again is filed for
-  // rebuild, so that the next flush gives it its child back while that child
-  // still has its state. Nothing is announced: a driver that catches the
-  // error flushes again.
-  void _passThrew() {
-    for (final record in _robbed) {
-      final parent = record.element;
-      if (!parent.active || parent.dirty) continue;
-      final holder = _globalKeyElements[record.key];
-      if (holder == null || !holder.active) {
-        _healing.add(parent);
-        markDirtyUnscheduled(parent);
-        _dirtyElements.add(parent);
-      }
-    }
-  }
-
-  /// Package-internal: [element] was replacing its component when a build
-  /// beneath it threw, and that build has now returned. It is filed for
-  /// rebuild so that it finishes: until it does, the children it had not
-  /// reached hold components it was about to replace.
-  @internal
-  void retryFailedBuild(Element element) {
-    if (!element.active) return;
-    if (_builtThisPass != null) {
-      // It is above what the running pass has built already.
-      if (!_retries.contains(element)) _retries.add(element);
-      return;
-    }
-    if (!element.dirty) markDirtyUnscheduled(element);
-    _dirtyElements.add(element);
-    _announceFlushOwed();
-  }
-
-  // Files the builds that the pass left to be finished.
-  void _fileRetries() {
-    for (final element in _retries) {
-      if (!element.active) continue;
-      if (!element.dirty) markDirtyUnscheduled(element);
-      _dirtyElements.add(element);
-    }
-    _retries.clear();
   }
 
   /// Package-internal: the element that held [key] before an element of
@@ -897,25 +839,10 @@ class BuildOwner {
       return true;
     }());
     _rebuildDepth++;
-    final healing = _healing.remove(element);
-    if (healing) _healDepth++;
-    // An update made outside a build pass changes the tree as a mark does.
-    if (_rebuildDepth == 1 && _builtThisPass == null && !healing) {
-      _changedSinceSettle = true;
-    }
     try {
       build();
-    } catch (_) {
-      // The outermost rebuild of a reconcile made outside a build pass.
-      if (_rebuildDepth == 1 &&
-          _builtThisPass == null &&
-          _mountRecord == null) {
-        _passThrew();
-      }
-      rethrow;
     } finally {
       _rebuildDepth--;
-      if (healing) _healDepth--;
       // A reconcile made outside a flush ends with its outermost rebuild:
       // what it placed is settled, and the next one starts clean.
       if (_rebuildDepth == 0 && !_flushing && _mountRecord == null) {
@@ -943,11 +870,20 @@ class BuildOwner {
 
   /// Mounts [component] as the root element of this owner's tree.
   ///
-  /// When the mount throws, nothing stays mounted: every element the mount
-  /// had already attached is deactivated and unmounted, children before
-  /// parents, so each `State.dispose` that is owed runs once and each value a
-  /// provider created is disposed. The original error then propagates unchanged, with its
-  /// original stack trace, and this owner holds no root: [unmountRoot] and
+  /// An error of a build is held where it was thrown, by the nearest element
+  /// that has one child and shows nothing itself: an `ErrorComponent` stands
+  /// in the place of that child, the error is reported, and this returns. The
+  /// root is such an element when it is a stateless or a stateful component,
+  /// a hook component, an inherited one, a provider or a `Nest`.
+  ///
+  /// The mount throws when an error reaches the root with no such element on
+  /// its way: from a hook of the root itself, such as `State.initState`, or,
+  /// under a root that has many children or that is rendered, from a hook of
+  /// one of them. Then nothing stays mounted: every element the mount had
+  /// already attached is deactivated and unmounted, children before parents,
+  /// so each `State.dispose` that is owed runs once and each value a provider
+  /// created is disposed. The original error then propagates unchanged, with
+  /// its original stack trace, and this owner holds no root: [unmountRoot] and
   /// [dispose] do nothing, and a later [mountRoot] is accepted.
   ///
   /// An error thrown by a teardown during that unwind is dropped, so the
@@ -955,10 +891,9 @@ class BuildOwner {
   /// is left as that teardown left it, as it would be under [unmountRoot].
   ///
   /// A mount made outside a flush also ends as a flush does, as
-  /// [finalizeTree] describes. A [GlobalKey] that the mounted tree uses at
-  /// two places therefore throws here, and the mount is unwound like any
-  /// other that throws. A disposal that throws there does not fail the mount:
-  /// its error is reported and the root stays mounted.
+  /// [finalizeTree] describes. A [GlobalKey] that the mounted tree uses at two
+  /// places, and a disposal that throws there, do not fail the mount: each is
+  /// reported and the root stays mounted.
   ///
   /// The errors the tree caught are delivered to [reportError] last, when the
   /// root is mounted. A mount that fails delivers nothing, and drops the
@@ -994,19 +929,15 @@ class BuildOwner {
     // A root mount is not a flush, so it finishes its own work: what it
     // dropped is unmounted, what it placed is settled, and a key it left at
     // two places is reported, now. A mount that left an element dirty leaves
-    // that to the flush it owes.
+    // that to the flush it owes, and so does a parent that is built here to
+    // get its child back.
     if (enclosing == null &&
         !_flushing &&
         !_finalizing &&
         _rebuildDepth == 0 &&
         !_buildsOwed) {
-      try {
-        _finalize();
-      } catch (error, stackTrace) {
-        _unwindFailedMount(record, deferredBefore);
-        _reports.length = reportsBefore;
-        Error.throwWithStackTrace(error, stackTrace);
-      }
+      _settleRobbedParents();
+      if (!_buildsOwed) _finalize();
     }
     _root = element;
     if (outermost) _deliverMountReports();
@@ -1130,7 +1061,6 @@ class BuildOwner {
       'building. Parents build before children, so a dirty descendant is '
       'always built; any other element may not be visited in this flush pass.',
     );
-    if (!_markingChildless) _changedSinceSettle = true;
     _enqueue(element);
   }
 
@@ -1149,8 +1079,9 @@ class BuildOwner {
   /// backends.
   ///
   /// A drained element is included iff it was still active and dirty when
-  /// drained. A element that was force-rebuilt earlier by an update cascade
-  /// (the update cascade clears its dirty flag) is drained but excluded — it
+  /// drained, also when its build threw. An element that was force-rebuilt
+  /// earlier by an update cascade (which clears its dirty flag) is drained but
+  /// excluded — it
   /// was not rebuilt by this call. An element that its parent dropped leaves
   /// the dirty set and is not built.
   /// Branches dirtied mid-flush are rebuilt in the same pass and included —
@@ -1162,22 +1093,39 @@ class BuildOwner {
   /// another parent takes by its [GlobalKey] may build once more at its new
   /// position.
   ///
-  /// When the build pass is over, [finalizeTree] unmounts every element that
-  /// was dropped and not taken again. That runs outside the pass, so a
-  /// `dispose` that marks an element dirty is accepted, and that element
-  /// builds in the next flush. When the build pass throws, the elements it
-  /// dropped stay inactive, and the elements it did not reach stay dirty,
-  /// until the next [flush]; [onNeedsFlush] is not called for them, so a
-  /// driver that catches the error flushes again itself.
+  /// A flush always finishes: every dirty element is built and what was
+  /// dropped is unmounted, whatever a build throws. An error of a build is
+  /// reported. The element that was building holds it when it has one child
+  /// and shows nothing itself, and shows an `ErrorComponent`; an error of a
+  /// hook, such as `State.initState`, is held by the nearest such element
+  /// above. An error that no element holds, such as one of a
+  /// `State.didChangeDependencies` that runs because a watched value changed,
+  /// is caught here: nothing is put in place, the element is listed among
+  /// those rebuilt, and the drain goes on.
+  ///
+  /// Nothing is built again because its build failed. It is built at its next
+  /// ordinary rebuild.
+  ///
+  /// When the dirty set is empty, a parent that lost a child to another parent
+  /// by its [GlobalKey] gets it back, with its state, when that other place
+  /// has let it go again. It is built once more for that, and listed. This
+  /// happens once in a flush. A keyed child that nobody has by then is
+  /// unmounted.
+  ///
+  /// When the build pass is over, every element that was dropped and not taken
+  /// again is unmounted, as [finalizeTree] describes. That runs outside the
+  /// pass, so a `dispose` that marks an element dirty is accepted, and that
+  /// element builds in the next flush.
   ///
   /// The errors the tree caught are delivered to [reportError] last, when
-  /// nothing is building and what was dropped is unmounted, and before an
-  /// error is rethrown. When an error was filed during this flush, what was
+  /// nothing is building and what was dropped is unmounted. When an error was
+  /// filed during this flush, what was
   /// marked during it is announced once, and not at all when the flush before
   /// it did the same; see [onNeedsFlush].
   ///
-  /// Throws [StateError] when called while an element is building or while
-  /// another flush runs: a flush cannot be nested.
+  /// It throws only for a call at the wrong time and for an error of an
+  /// override of [reportError]: [StateError] when called while an element is
+  /// building or while another flush runs, because a flush cannot be nested.
   List<Element> flush() {
     _checkNotRunning('flush');
     _holdsAnnouncements = _followsReport;
@@ -1228,51 +1176,19 @@ class BuildOwner {
   }
 
   List<Element> _flush() {
-    final rebuilt = <Element>[];
+    // In the order they were built, each once.
+    final rebuilt = <Element>{};
     _flushing = true;
     _flushAnnounced = false;
     // Left by a reconcile made outside a flush that threw.
     _globalKeyPlacements.clear();
-    final builtThisPass = _builtThisPass = <Element>{};
+    _builtThisPass = <Element>{};
     try {
       try {
-        var retried = false;
-        while (true) {
-          if (_retries.isNotEmpty) {
-            // A build that failed earlier has returned, so the elements
-            // above it finish theirs, before anything else beneath them is
-            // built: what they held may be about to leave the tree. They sit
-            // above what this pass built, so they get a pass of their own,
-            // which starts as a flush does. It ends: each such pass needs a
-            // failed build that returned.
-            _globalKeyPlacements.clear();
-            builtThisPass.clear();
-            _fileRetries();
-            retried = true;
-          }
-          if (_dirtyElements.isEmpty) break;
-          final element = _dirtyElements.first;
-          _dirtyElements.remove(element);
-          // Recorded BEFORE the rebuild: a element that re-dirties itself
-          // during its own build must trip the guard at the call site, not
-          // queue a second build of the same element.
-          builtThisPass.add(element);
-          final willRebuild = element.active && element.dirty;
-          element.rebuild();
-          // An element that builds in two passes of one flush is listed
-          // once.
-          if (willRebuild && !(retried && rebuilt.contains(element))) {
-            rebuilt.add(element);
-          }
+        while (_dirtyElements.isNotEmpty) {
+          _buildNextDirty(rebuilt);
         }
-      } catch (_) {
-        // The pass did not finish. What it placed is placed again by the
-        // next one; what it recorded about a key that moved is settled by
-        // the finalize that follows a good build.
-        _globalKeyPlacements.clear();
-        _fileRetries();
-        _passThrew();
-        rethrow;
+        _settleRobbedParents(rebuilt);
       } finally {
         _builtThisPass = null;
       }
@@ -1280,8 +1196,100 @@ class BuildOwner {
     } finally {
       _flushing = false;
     }
-    return rebuilt;
+    return List.of(rebuilt);
   }
+
+  // Takes the first element out of the dirty set, builds it, and adds it to
+  // [rebuilt] when it did wait for a build.
+  void _buildNextDirty(Set<Element> rebuilt) {
+    final element = _dirtyElements.first;
+    _dirtyElements.remove(element);
+    // Recorded BEFORE the rebuild: a element that re-dirties itself during its
+    // own build must trip the guard at the call site, not queue a second build
+    // of the same element.
+    _builtThisPass!.add(element);
+    if (element.active && element.dirty) rebuilt.add(element);
+    _rebuildAndReport(element);
+  }
+
+  // Builds [element]. An error that nothing beneath it held, and that it did
+  // not hold itself, is reported: nothing is put in place, and the element is
+  // built again at its next ordinary rebuild.
+  void _rebuildAndReport(Element element, {bool force = false}) {
+    try {
+      element.rebuild(force: force);
+    } catch (error, stackTrace) {
+      _listsLost = true;
+      _fileCaught(
+        'while rebuilding dirty elements',
+        error,
+        stackTrace,
+        describeElementChain(element, parentOf(element)),
+      );
+    }
+  }
+
+  // Gives every parent that was robbed of a keyed child its child back, when
+  // the place that took it has let it go again. The child is inactive then
+  // and still has its state, so the parent takes it as any other parent would.
+  //
+  // Which parents build is decided once, here, and not again when one of them
+  // is robbed anew: two parents that each declare a key, and are each robbed
+  // by the other's subtree, would take turns without end.
+  //
+  // With [rebuilt], as in a flush, whatever is dirty by then builds too, in
+  // the order of the dirty set, and what is built is added to it. Without it,
+  // as outside a flush, only the robbed parents build.
+  void _settleRobbedParents([Set<Element>? rebuilt]) {
+    final pending = <Element>{
+      for (final record in _robbed)
+        if (record.element.active && !_isHeld(record.key)) record.element,
+    };
+    if (pending.isEmpty) return;
+    // A pass of its own, which starts as a flush does.
+    _globalKeyPlacements.clear();
+    _builtThisPass?.clear();
+    while (true) {
+      Element? parent;
+      for (final candidate in pending) {
+        // One that is out of the tree waits: a parent that builds may take it
+        // back.
+        if (!candidate.active) continue;
+        if (parent == null || _buildOrder(candidate, parent) < 0) {
+          parent = candidate;
+        }
+      }
+      if (rebuilt != null &&
+          _dirtyElements.isNotEmpty &&
+          (parent == null || _buildOrder(_dirtyElements.first, parent) < 0)) {
+        _buildNextDirty(rebuilt);
+        continue;
+      }
+      if (parent == null) return;
+      pending.remove(parent);
+      // It may have been built since, or another place may hold its key.
+      if (!_robbed.any(
+        (record) => identical(record.element, parent) && !_isHeld(record.key),
+      )) {
+        continue;
+      }
+      if (rebuilt != null) {
+        // When it is dirty too, this is the build it waits for.
+        _dirtyElements.remove(parent);
+        _builtThisPass!.add(parent);
+        rebuilt.add(parent);
+      } else {
+        _listsLost = true;
+      }
+      _rebuildAndReport(parent, force: true);
+    }
+  }
+
+  // Whether an element in the tree holds [key]: the registered one, or one
+  // that an element of another type displaced.
+  bool _isHeld(GlobalKey key) =>
+      (_globalKeyElements[key]?.active ?? false) ||
+      _displaced.any((record) => record.key == key && record.element.active);
 
   /// Takes the current root and its whole tree down, if there is one: every
   /// element is deactivated, then unmounted, children before parents. Nothing
@@ -1342,10 +1350,6 @@ final class _MovedKey {
 
   // The second place this key was last reported at, or null.
   Element? reportedAt;
-
-  // Made while a parent that held no child for a key it declares was
-  // rebuilt to get one, and nothing else has changed the tree since.
-  bool byHeal = false;
 }
 
 // A key found at two places at a finalize.

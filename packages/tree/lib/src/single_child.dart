@@ -24,6 +24,7 @@ library;
 import 'package:meta/meta.dart';
 
 import 'element.dart';
+import 'holding_element.dart';
 import 'key.dart';
 import 'component.dart';
 import 'stateful.dart';
@@ -275,16 +276,19 @@ class Nest extends Component implements SingleChildComponent {
 ///
 /// `NestElement` carries [SingleChildElementMixin] so a `Nest` used as a link in
 /// an enclosing `Nest` takes its leaf from the injected downstream.
-class NestElement extends Element with SingleChildElementMixin {
+///
+/// It holds an error like every element with one child that shows nothing
+/// itself: a chain without a leaf, and an error that rises from the chain, put
+/// an `ErrorComponent` in the place of the whole chain and are reported.
+class NestElement extends Element
+    with SingleChildElementMixin, HoldingElementMixin {
   /// Creates the element for [component].
   NestElement(Nest super.component);
-
-  Element? _head;
 
   /// The head of the mounted chain (the outermost link's hook element, or the
   /// leaf's element when [Nest.children] is empty). Exposed for testing.
   /// Do not use in production code.
-  Element? get head => _head;
+  Element? get head => heldChild;
 
   Nest get _nest => component as Nest;
 
@@ -295,7 +299,9 @@ class NestElement extends Element with SingleChildElementMixin {
   }
 
   @override
-  void performRebuild() {
+  void performRebuild() => rebuildChild(_describeChain);
+
+  Component _describeChain() {
     // Fold innermost-out: wrap the leaf, then each child from the last up, so
     // children.first ends up outermost. The hooks are fresh every build (the
     // downstream-change propagation guarantee) and reference the user seeds
@@ -305,7 +311,7 @@ class NestElement extends Element with SingleChildElementMixin {
     for (var i = children.length - 1; i >= 0; i--) {
       acc = _NestHook(children[i], acc);
     }
-    _head = updateChild(_head, acc, 0);
+    return acc;
   }
 
   // The leaf at the bottom of this chain: the injected downstream when this
@@ -321,18 +327,6 @@ class NestElement extends Element with SingleChildElementMixin {
       );
     }
     return own;
-  }
-
-  @override
-  void visitChildren(void Function(Element child) visitor) {
-    final head = _head;
-    if (head != null) visitor(head);
-  }
-
-  @override
-  void forgetChild(Element child) {
-    if (identical(_head, child)) _head = null;
-    super.forgetChild(child);
   }
 }
 
@@ -373,10 +367,11 @@ class _NestHook extends Component {
 /// setter, it forces that child to rebuild when only the downstream changed —
 /// the node instance is reused across a chain rebuild, so reconciliation would
 /// otherwise skip it and the new downstream would never reach the leaf.
-class _NestHookElement extends Element {
+class _NestHookElement extends Element with HoldingElementMixin {
   _NestHookElement(_NestHook super.component);
 
-  Element? _child;
+  // Whether the update that runs brought another downstream to the same node.
+  bool _downstreamChanged = false;
 
   _NestHook get _hookComponent => component as _NestHook;
 
@@ -390,38 +385,36 @@ class _NestHookElement extends Element {
   }
 
   @override
-  void performRebuild() {
-    _child = updateChild(_child, _hookComponent.node, 0);
+  void performRebuild() => rebuildChild(() => _hookComponent.node);
+
+  @override
+  Element? reconcileChild(Element? child, Component built) {
+    final reconciled = super.reconcileChild(child, built);
+    // The node instance is reused across a chain rebuild, so its updateChild
+    // takes the identical-config fast path and does not rebuild it. When only
+    // the injected downstream changed, force the wrapped node to rebuild so it
+    // re-reads the new downstream — nested's `visitChildren(markNeedsBuild)`,
+    // done synchronously to match the update cascade. A node that was mounted
+    // just now has read it already.
+    if (_downstreamChanged && child != null && identical(reconciled, child)) {
+      child.rebuild(force: true);
+    }
+    return reconciled;
   }
 
   @override
   void update(Component newComponent) {
     final old = _hookComponent;
-    super.update(newComponent);
-    final now = _hookComponent;
-    // performRebuild (run by super.update) reconciles the wrapped node. The
-    // node instance is reused across a chain rebuild, so its updateChild takes
-    // the identical-config fast path and does not rebuild it. When only the
-    // injected downstream changed, force the wrapped node to rebuild so it
-    // re-reads the new downstream — nested's `visitChildren(markNeedsBuild)`,
-    // done synchronously to match the update cascade. A node that itself
-    // changed was already rebuilt by performRebuild, so skip the force.
-    if (identical(old.node, now.node) &&
-        !identical(old.injected, now.injected)) {
-      _child?.rebuild(force: true);
+    // A node that itself changed is rebuilt by the reconcile.
+    _downstreamChanged =
+        newComponent is _NestHook &&
+        identical(old.node, newComponent.node) &&
+        !identical(old.injected, newComponent.injected);
+    try {
+      super.update(newComponent);
+    } finally {
+      _downstreamChanged = false;
     }
-  }
-
-  @override
-  void visitChildren(void Function(Element child) visitor) {
-    final child = _child;
-    if (child != null) visitor(child);
-  }
-
-  @override
-  void forgetChild(Element child) {
-    if (identical(_child, child)) _child = null;
-    super.forgetChild(child);
   }
 }
 

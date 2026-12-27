@@ -6,19 +6,22 @@ import 'package:meta/meta.dart';
 import 'build_context.dart';
 import 'component.dart';
 import 'element.dart';
+import 'holding_element.dart';
 
 /// A element that composes by building a single child [Component] — the
 /// ComponentElement analogue. Defines the rebuild hook as re-running [build],
 /// so a config update re-runs the builder.
-abstract class BuildableElement extends Element {
+///
+/// It holds an error that [build] throws, and one that rises from beneath it:
+/// its child is dropped, an `ErrorComponent` stands in its place, and the
+/// error is reported to `BuildOwner.reportError`.
+abstract class BuildableElement extends Element with HoldingElementMixin {
   /// Forwards [component] to [Element].
   BuildableElement(super.component);
 
-  Element? _child;
-
   /// The mounted child element built by [build]. Exposed for testing.
   /// Do not use in production code.
-  Element? get child => _child;
+  Element? get child => heldChild;
 
   /// Builds the child configuration. [context] is this element's capability
   /// handle — never the element itself.
@@ -37,21 +40,7 @@ abstract class BuildableElement extends Element {
   }
 
   @override
-  void performRebuild() {
-    _child = updateChild(_child, build(context), 0);
-  }
-
-  @override
-  void visitChildren(void Function(Element child) visitor) {
-    final child = _child;
-    if (child != null) visitor(child);
-  }
-
-  @override
-  void forgetChild(Element child) {
-    if (identical(_child, child)) _child = null;
-    super.forgetChild(child);
-  }
+  void performRebuild() => rebuildChild(() => build(context));
 }
 
 /// Legacy name for [BuildableElement].

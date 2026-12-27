@@ -249,6 +249,7 @@ void main() {
         'duplicate keys included', () async {
       var frames = 0;
       var errors = 0;
+      final uncaught = <Object>[];
       final endless = <String>[];
       for (var seed = 0; seed < 1500; seed++) {
         final random = Random(seed);
@@ -304,14 +305,16 @@ void main() {
             owner.limit = before + 40;
             await pumpEventQueue(times: 60);
             frames += owner.flushes - before;
+            errors += owner.takeErrors().length;
             if (owner.flushes - before >= 40) {
               endless.add('seed $seed, step $step');
             }
           }
-        }, (_, _) => errors++);
-        runZonedGuarded(binding.dispose, (_, _) {});
+        }, (error, _) => uncaught.add(error));
+        runZonedGuarded(binding.dispose, (error, _) => uncaught.add(error));
       }
       expect(endless, isEmpty);
+      expect(uncaught, isEmpty);
       // The arrangements did build, and did fail.
       expect(frames, greaterThan(1500));
       expect(errors, greaterThan(1500));
@@ -426,7 +429,7 @@ void main() {
       binding.deferMark(() => ran++);
       expect(
         () => binding.attachRoot(
-          _Probe(onBuild: (_) => throw StateError('mount')),
+          _Probe(onInit: (_) => throw StateError('mount')),
         ),
         throwsStateError,
       );
@@ -477,15 +480,23 @@ void main() {
       expect(owner.needsFlush, isFalse);
     });
 
-    test('a mark error is reported beside a build error, which is thrown, and '
-        'both steps ran', () {
+    test('a mark error is reported beside a build error, and the sibling of '
+        'the failed build is painted', () async {
       late _ProbeState state;
+      late _ProbeState shown;
       var fail = false;
       var paints = 0;
       binding.attachRoot(
         _Group(
           children: [
-            _Surface(onPaint: (_) => paints++),
+            _Probe(
+              onInit: (s) => shown = s,
+              // Another key mounts a new surface, which paints.
+              onBuild: (_) => _Group(
+                key: ValueKey<bool>(fail),
+                children: [_Surface(onPaint: (_) => paints++)],
+              ),
+            ),
             _Probe(
               onInit: (s) => state = s,
               onBuild: (_) => fail ? throw StateError('build') : const _Leaf(),
@@ -493,14 +504,21 @@ void main() {
           ],
         ),
       );
+      expect(paints, 1);
       fail = true;
       final before = owner.flushes;
       state.mark();
+      shown.mark();
       binding.deferMark(() => throw ArgumentError('mark'));
 
-      expect(binding.pump, throwsStateError);
+      expect(reportedBy(binding, binding.pump), [
+        isArgumentError,
+        isStateError,
+      ]);
+      expect(paints, 2);
+      await pumpEventQueue();
       expect(owner.flushes - before, 1);
-      expect(owner.takeErrors().single.exception, isArgumentError);
+      expect(owner.needsFlush, isFalse);
 
       fail = false;
       state.mark();
@@ -559,8 +577,8 @@ void main() {
       expect(seen, [0, 2, 3]);
     });
 
-    test('written by a build that then throws reaches its watcher in the '
-        'next frame that is asked for', () async {
+    test('written by a build that then throws reaches its watcher in the one '
+        'follow-up frame', () async {
       final counter = _Counter();
       final seen = <int>[];
       late _ProbeState state;
@@ -586,14 +604,10 @@ void main() {
       fail = true;
       state.mark();
       final before = owner.flushes;
-      expect(binding.pump, throwsStateError);
-      await pumpEventQueue();
-      // The watcher is marked, and no frame came by itself.
+      expect(reportedBy(binding, binding.pump), [isStateError]);
       expect(seen, [0]);
-      expect(owner.needsFlush, isTrue);
       expect(owner.flushes - before, 1);
 
-      binding.scheduleFrame();
       await pumpEventQueue();
       expect(seen, [0, 1]);
       expect(owner.needsFlush, isFalse);

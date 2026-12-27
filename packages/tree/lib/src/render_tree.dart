@@ -487,8 +487,9 @@ abstract class RenderOwner {
   /// Marks the children of every render object in the tree as out of date,
   /// so the next [flush] makes every list again.
   ///
-  /// The binding calls it in the first frame that builds after a build that
-  /// threw, because the list of what that build rebuilt is lost. A driver
+  /// The binding calls it in a frame in which an error of a build was held by
+  /// no element, because a reconcile then stopped part way and the list of what
+  /// was rebuilt does not tell all of it. A driver
   /// calls it after it reconciled the tree outside a frame, with a direct
   /// `Element.update` of an element that is not a render element. Outside a
   /// frame the call schedules one.

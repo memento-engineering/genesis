@@ -1,0 +1,133 @@
+// What a provider that refuses a new configuration costs, and how it comes
+// back.
+import 'package:genesis_tree/genesis_tree.dart';
+import 'package:test/test.dart';
+
+import 'src/fixtures.dart';
+import 'src/recording_build_owner.dart';
+
+final class _Participant with TreeLifecycleParticipant {
+  _Participant(this.name, this.log);
+  final String name;
+  final List<String> log;
+  @override
+  void initState(TreeSnapshotReader reader) => log.add('init $name');
+  @override
+  void dispose() => log.add('dispose $name');
+}
+
+class _Watcher extends StatelessComponent {
+  const _Watcher(this.read);
+  final String Function(BuildContext context) read;
+  @override
+  Component build(BuildContext context) => Leaf(read(context));
+}
+
+void main() {
+  late RecordingBuildOwner owner;
+  late List<String> log;
+  late HostState host;
+  late Element root;
+
+  setUp(() {
+    owner = RecordingBuildOwner();
+    log = [];
+  });
+  tearDown(() {
+    owner.dispose();
+    expect(owner.errors, isEmpty, reason: 'reports that no test took');
+  });
+
+  void mount(Component initial) =>
+      root = owner.mountRoot(Host(initial, (state) => host = state));
+
+  List<String> shown() => [
+    for (final e in elementsWhere(root, (e) => e.component is Leaf))
+      (e.component as Leaf).tag,
+  ];
+
+  void expectRefused() {
+    final report = owner.takeErrors().single;
+    expect(report.exception, isStateError);
+    expect(report.context, 'building Host#${root.elementId}');
+    Element? child;
+    root.visitChildren((element) => child = element);
+    expect(child!.component, isA<ErrorComponent>());
+    expect(owner.needsFlush, isFalse);
+  }
+
+  test('a Provider that refused a switch from create to value is dropped, '
+      'and builds again when it is given create', () {
+    var made = 0;
+    Component creates() => Provider<String>(
+      create: (_) => 'made ${++made}',
+      dispose: (value) => log.add('dispose $value'),
+      child: _Watcher((context) => context.watch<String>()),
+    );
+    mount(creates());
+    expect(shown(), ['made 1']);
+
+    host.show(
+      Provider<String>.value(
+        value: 'adopted',
+        child: _Watcher((context) => context.watch<String>()),
+      ),
+    );
+    owner.flush();
+    expectRefused();
+    // The value it had created is disposed, once.
+    expect(log, ['dispose made 1']);
+
+    host.show(creates());
+    owner.flush();
+    expect(shown(), ['made 2']);
+    owner.unmountRoot();
+    expect(log, ['dispose made 1', 'dispose made 2']);
+  });
+
+  group('a LifecycleProvider', () {
+    Component watcher() =>
+        _Watcher((context) => context.watch<_Participant>().name);
+
+    test('that refused a switch from create to value is dropped, and builds '
+        'again when it is given create', () {
+      var made = 0;
+      Component creates() => LifecycleProvider<_Participant>(
+        create: () => _Participant('made ${++made}', log),
+        child: watcher(),
+      );
+      mount(creates());
+      host.show(
+        LifecycleProvider<_Participant>.value(
+          _Participant('adopted', log),
+          child: watcher(),
+        ),
+      );
+      owner.flush();
+      expectRefused();
+      expect(log, ['init made 1', 'dispose made 1']);
+
+      host.show(creates());
+      owner.flush();
+      expect(shown(), ['made 2']);
+      expect(log.last, 'init made 2');
+    });
+
+    test('that is given another participant is dropped and mounted '
+        'fresh', () {
+      Component adopts(_Participant participant) =>
+          LifecycleProvider<_Participant>.value(participant, child: watcher());
+      mount(adopts(_Participant('first', log)));
+      final second = _Participant('second', log);
+      host.show(adopts(second));
+      owner.flush();
+      expectRefused();
+
+      host.show(adopts(second));
+      owner.flush();
+      expect(shown(), ['second']);
+      // The tree disposes no participant it adopted.
+      expect(log, ['init first', 'init second']);
+    });
+  });
+}

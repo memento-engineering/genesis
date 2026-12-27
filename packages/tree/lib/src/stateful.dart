@@ -157,10 +157,16 @@ class StatefulElement extends BuildableElement {
       }
       if (_needsDidChangeDependencies) {
         _needsDidChangeDependencies = false;
-        lifecyclePhaseGuard.runInPhase<void>(
-          TreeLifecyclePhase.didChangeDependencies,
-          _state.didChangeDependencies,
-        );
+        try {
+          lifecyclePhaseGuard.runInPhase<void>(
+            TreeLifecyclePhase.didChangeDependencies,
+            _state.didChangeDependencies,
+          );
+        } catch (_) {
+          // Owed until it returns.
+          _needsDidChangeDependencies = true;
+          rethrow;
+        }
       }
       super.performRebuild();
     });

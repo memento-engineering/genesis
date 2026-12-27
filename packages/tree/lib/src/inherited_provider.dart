@@ -11,6 +11,7 @@ import 'build_owner.dart';
 import 'component.dart';
 import 'element.dart';
 import 'error_details.dart';
+import 'holding_element.dart';
 import 'key.dart';
 import 'single_child.dart';
 import 'tree_lifecycle_phase.dart';
@@ -102,6 +103,15 @@ abstract class InheritedProvider<T> extends Component
 ///
 /// A provider that a [GlobalKey] moves keeps its state and its value. When it
 /// had watched something, [didChangeDependencies] runs at the new place too.
+///
+/// **When one throws.** An error of [initState], [didUpdateComponent] or
+/// [didChangeDependencies] leaves the provider: the nearest element above that
+/// has one child and shows nothing itself holds it, and drops the provider
+/// with what is between the two. When the provider was built only because a
+/// value it watched changed, the error is reported, the provider stays, and
+/// the hook runs again at its next rebuild. An error of [buildWithChild] is
+/// held by the provider, which stays with its value: an `ErrorComponent`
+/// stands in place of what it describes.
 ///
 /// **When a change takes effect.** A change made inside [initState],
 /// [didUpdateComponent], [didChangeDependencies] or [buildWithChild] takes
@@ -223,8 +233,7 @@ abstract class InheritedProviderState<T, P extends InheritedProvider<T>> {
   ///
   /// Never called with null, and called once for each time a value was held.
   /// A value that is held again, or waits to be, when its disposal is due is
-  /// left alone. When a flush throws, the disposals it owes wait for the next
-  /// flush that finishes.
+  /// left alone. A build that throws in the flush delays none.
   @protected
   void disposeValue(T value) {}
 
@@ -244,7 +253,7 @@ abstract class InheritedProviderState<T, P extends InheritedProvider<T>> {
 /// value takes effect and when a value is disposed. A provider extends the
 /// component and the state, never this class.
 final class InheritedProviderElement<T> extends InheritedElementBase
-    with SingleChildElementMixin {
+    with SingleChildElementMixin, HoldingElementMixin {
   /// Creates the element and its state for [component].
   InheritedProviderElement(InheritedProvider<T> component) : super(component) {
     _state = component.createState();
@@ -254,7 +263,6 @@ final class InheritedProviderElement<T> extends InheritedElementBase
   late final InheritedProviderState<T, InheritedProvider<T>> _state;
 
   final Set<Element> _dependents = {};
-  Element? _child;
   TreeBinding? _binding;
 
   InheritedProvider<T> get _typed => component as InheritedProvider<T>;
@@ -273,8 +281,8 @@ final class InheritedProviderElement<T> extends InheritedElementBase
   // dispose when the flush has ended.
   final Set<T> _owedDisposal = Set.identity();
 
-  // True while the hooks of a rebuild of this element run, and not while its
-  // child is reconciled. The phase of the owner's guard does not say whose
+  // True while the hooks of a rebuild of this element run and while it
+  // describes its child, and not while that child is reconciled. The phase of the owner's guard does not say whose
   // hook is running.
   bool _hooksRunning = false;
 
@@ -468,19 +476,24 @@ final class InheritedProviderElement<T> extends InheritedElementBase
     owner!.lifecyclePhaseGuard.runInPhase<void>(
       TreeLifecyclePhase.building,
       () {
-        final Component built;
-        _hooksRunning = true;
-        try {
-          built = _runHooks();
-        } finally {
-          _hooksRunning = false;
-        }
-        _child = updateChild(_child, built, 0);
+        // What a hook throws leaves this element. What describes the child is
+        // held here, like an error from beneath.
+        _whileHooksRun(_runHooks);
+        rebuildChild(() => _whileHooksRun(_describeChild));
       },
     );
   }
 
-  Component _runHooks() {
+  R _whileHooksRun<R>(R Function() work) {
+    _hooksRunning = true;
+    try {
+      return work();
+    } finally {
+      _hooksRunning = false;
+    }
+  }
+
+  void _runHooks() {
     final guard = owner!.lifecyclePhaseGuard;
     if (_changeWaits) _take(_waiting);
     if (_firstBuild) {
@@ -500,6 +513,9 @@ final class InheritedProviderElement<T> extends InheritedElementBase
       // After the call: one that throws is owed again.
       _owesDidChangeDependencies = false;
     }
+  }
+
+  Component _describeChild() {
     final child = injectedChild ?? _typed.child;
     if (child == null) {
       throw StateError(
@@ -516,18 +532,6 @@ final class InheritedProviderElement<T> extends InheritedElementBase
     super.activate();
     _binding = TreeBinding.above(this);
     markNeedsRebuild();
-  }
-
-  @override
-  void visitChildren(void Function(Element child) visitor) {
-    final child = _child;
-    if (child != null) visitor(child);
-  }
-
-  @override
-  void forgetChild(Element child) {
-    if (identical(_child, child)) _child = null;
-    super.forgetChild(child);
   }
 
   @override
