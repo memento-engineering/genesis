@@ -282,8 +282,8 @@ final class InheritedProviderElement<T> extends InheritedElementBase
   final Set<T> _owedDisposal = Set.identity();
 
   // True while the hooks of a rebuild of this element run and while it
-  // describes its child, and not while that child is reconciled. The phase of the owner's guard does not say whose
-  // hook is running.
+  // describes its child, and not while that child is reconciled. The phase of
+  // the owner's guard does not say whose hook is running.
   bool _hooksRunning = false;
 
   // True from the start of the state's dispose on.
@@ -324,8 +324,9 @@ final class InheritedProviderElement<T> extends InheritedElementBase
     _changeWaits = false;
     _waiting = null;
     // Each of these may announce a flush, and the callback of the driver may
-    // throw. The value is held by now, so a retry finds nothing to change and
-    // tells nobody: everyone is told here, and the first error leaves last.
+    // throw. The value is held by now, so the next rebuild finds nothing to
+    // change and tells nobody: everyone is told here, and the first error
+    // leaves last.
     Object? firstError;
     StackTrace? firstStackTrace;
     void attempt(VoidCallback work) {
@@ -462,8 +463,8 @@ final class InheritedProviderElement<T> extends InheritedElementBase
   @override
   void update(Component newComponent) {
     // One that is pending still is what a rebuild that failed did not hand
-    // over. The same configuration given again, as when a parent retries a
-    // build that failed, is no change.
+    // over. The same configuration given again, as when a reconcile does not
+    // skip an element whose last rebuild failed, is no change.
     if (!identical(component, newComponent) &&
         Component.canUpdate(component, newComponent)) {
       _oldComponent ??= _typed;
