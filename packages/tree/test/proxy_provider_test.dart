@@ -881,74 +881,100 @@ void main() {
 
   group('a proxy is one element', () {
     const child = _Leaf();
-    _Derived derive(List<int> values) => _Derived(values);
-    final proxies = <Component>[
-      ProxyProvider<_Source1, _Derived>(
-        update: (_, v1, _) => derive([v1.value]),
+    const sources = [
+      Provider<_Source1>.value(value: _Source1(1)),
+      Provider<_Source2>.value(value: _Source2(2)),
+      Provider<_Source3>.value(value: _Source3(3)),
+      Provider<_Source4>.value(value: _Source4(4)),
+      Provider<_Source5>.value(value: _Source5(5)),
+      Provider<_Source6>.value(value: _Source6(6)),
+    ];
+    late List<_Derived> created;
+    late List<_Derived?> previous;
+    late List<_Derived> disposed;
+    setUp(() {
+      created = [];
+      previous = [];
+      disposed = [];
+    });
+
+    _Derived create(BuildContext _) {
+      final value = _Derived(const [-1]);
+      created.add(value);
+      return value;
+    }
+
+    // An absent input reads as 0.
+    _Derived derive(List<Object?> inputs, _Derived? last) {
+      previous.add(last);
+      return _Derived([
+        for (final input in inputs)
+          switch (input) {
+            _Source1(:final value) ||
+            _Source2(:final value) ||
+            _Source3(:final value) ||
+            _Source4(:final value) ||
+            _Source5(:final value) ||
+            _Source6(:final value) => value,
+            _ => 0,
+          },
+      ]);
+    }
+
+    // The proxy of each arity, over the first of these inputs.
+    List<Component> proxiesOf<T1, T2, T3, T4, T5, T6>() => [
+      ProxyProvider<T1, _Derived>(
+        create: create,
+        update: (_, v1, last) => derive([v1], last),
+        dispose: disposed.add,
         child: child,
       ),
-      ProxyProvider2<_Source1, _Source2, _Derived>(
-        update: (_, v1, v2, _) => derive([v1.value, v2.value]),
+      ProxyProvider2<T1, T2, _Derived>(
+        create: create,
+        update: (_, v1, v2, last) => derive([v1, v2], last),
+        dispose: disposed.add,
         child: child,
       ),
-      ProxyProvider3<_Source1, _Source2, _Source3, _Derived>(
-        update: (_, v1, v2, v3, _) => derive([v1.value, v2.value, v3.value]),
+      ProxyProvider3<T1, T2, T3, _Derived>(
+        create: create,
+        update: (_, v1, v2, v3, last) => derive([v1, v2, v3], last),
+        dispose: disposed.add,
         child: child,
       ),
-      ProxyProvider4<_Source1, _Source2, _Source3, _Source4, _Derived>(
-        update: (_, v1, v2, v3, v4, _) =>
-            derive([v1.value, v2.value, v3.value, v4.value]),
+      ProxyProvider4<T1, T2, T3, T4, _Derived>(
+        create: create,
+        update: (_, v1, v2, v3, v4, last) => derive([v1, v2, v3, v4], last),
+        dispose: disposed.add,
         child: child,
       ),
-      ProxyProvider5<
-        _Source1,
-        _Source2,
-        _Source3,
-        _Source4,
-        _Source5,
-        _Derived
-      >(
-        update: (_, v1, v2, v3, v4, v5, _) =>
-            derive([v1.value, v2.value, v3.value, v4.value, v5.value]),
+      ProxyProvider5<T1, T2, T3, T4, T5, _Derived>(
+        create: create,
+        update: (_, v1, v2, v3, v4, v5, last) =>
+            derive([v1, v2, v3, v4, v5], last),
+        dispose: disposed.add,
         child: child,
       ),
-      ProxyProvider6<
-        _Source1,
-        _Source2,
-        _Source3,
-        _Source4,
-        _Source5,
-        _Source6,
-        _Derived
-      >(
-        update: (_, v1, v2, v3, v4, v5, v6, _) => derive([
-          v1.value,
-          v2.value,
-          v3.value,
-          v4.value,
-          v5.value,
-          v6.value,
-        ]),
+      ProxyProvider6<T1, T2, T3, T4, T5, T6, _Derived>(
+        create: create,
+        update: (_, v1, v2, v3, v4, v5, v6, last) =>
+            derive([v1, v2, v3, v4, v5, v6], last),
+        dispose: disposed.add,
         child: child,
       ),
     ];
 
-    // Mounts [proxy] beneath the first [inputs] sources, and returns what it
-    // provides after checking the elements around it.
-    List<int>? valuesOf(Component proxy, {required int inputs}) {
-      const sources = [
-        Provider<_Source1>.value(value: _Source1(1)),
-        Provider<_Source2>.value(value: _Source2(2)),
-        Provider<_Source3>.value(value: _Source3(3)),
-        Provider<_Source4>.value(value: _Source4(4)),
-        Provider<_Source5>.value(value: _Source5(5)),
-        Provider<_Source6>.value(value: _Source6(6)),
+    // Mounts [proxy] beneath the first [inputs] sources, less the one numbered
+    // [without]. Checks the elements around it, unmounts the tree, and returns
+    // what the proxy provided.
+    _Derived? provided(Component proxy, {required int inputs, int? without}) {
+      final links = [
+        for (var i = 1; i <= inputs; i++)
+          if (i != without) sources[i - 1],
       ];
       final parent = Node('parent', children: [proxy]);
-      final root = _owner().mountRoot(
-        inputs == 0
-            ? parent
-            : Nest(children: sources.sublist(0, inputs), child: parent),
+      final owner = _owner();
+      final root = owner.mountRoot(
+        links.isEmpty ? parent : Nest(children: links, child: parent),
       );
       final parentElement =
           elementsWhere(root, (e) => e is NodeElement).single as NodeElement;
@@ -958,7 +984,9 @@ void main() {
       final children = <Element>[];
       proxyElement.visitChildren(children.add);
       expect(children, [isA<_LeafElement>()]);
-      return children.single.context.read<_Derived?>()?.values;
+      final value = children.single.context.read<_Derived?>();
+      owner.unmountRoot();
+      return value;
     }
 
     test('ProxyProvider0', () {
@@ -971,18 +999,65 @@ void main() {
             },
             child: child,
           );
-      expect(valuesOf(proxy(_Derived(const [0])), inputs: 0), [0]);
-      expect(valuesOf(proxy(null), inputs: 0), isNull);
+      final value = _Derived(const [0]);
+      expect(provided(proxy(value), inputs: 0), same(value));
+      expect(provided(proxy(null), inputs: 0), isNull);
       expect(log, [null, null]);
     });
 
-    for (final (index, proxy) in proxies.indexed) {
-      final arity = index + 1;
-      test('ProxyProvider${arity == 1 ? '' : arity}', () {
-        expect(valuesOf(proxy, inputs: arity), [
-          for (var i = 1; i <= arity; i++) i,
-        ]);
-        expect(valuesOf(proxy, inputs: arity - 1), isNull);
+    for (var arity = 1; arity <= 6; arity++) {
+      final name = 'ProxyProvider${arity == 1 ? '' : arity}';
+
+      test(name, () {
+        final proxies =
+            proxiesOf<
+              _Source1,
+              _Source2,
+              _Source3,
+              _Source4,
+              _Source5,
+              _Source6
+            >();
+        final proxy = proxies[arity - 1];
+        final value = provided(proxy, inputs: arity)!;
+        expect(value.values, [for (var i = 1; i <= arity; i++) i]);
+        expect(previous, [same(created.single)]);
+        expect(disposed, [same(created.single), same(value)]);
+
+        for (var without = 1; without <= arity; without++) {
+          created.clear();
+          previous.clear();
+          disposed.clear();
+          expect(
+            provided(proxy, inputs: arity, without: without),
+            isNull,
+            reason: 'input $without is required',
+          );
+          expect(previous, isEmpty);
+          expect(disposed, [same(created.single)]);
+        }
+      });
+
+      test('$name, which passes an absent nullable input as null', () {
+        final proxies =
+            proxiesOf<
+              _Source1?,
+              _Source2?,
+              _Source3?,
+              _Source4?,
+              _Source5?,
+              _Source6?
+            >();
+        for (var without = 1; without <= arity; without++) {
+          final value = provided(
+            proxies[arity - 1],
+            inputs: arity,
+            without: without,
+          );
+          expect(value?.values, [
+            for (var i = 1; i <= arity; i++) i == without ? 0 : i,
+          ]);
+        }
       });
     }
   });
@@ -1300,6 +1375,110 @@ void main() {
       expect(seen, [same(first), null, same(created.last)]);
       expect(first.disposals, 1);
       expect(created.last.disposals, 0);
+    });
+
+    test('is made again by the create of the configuration the proxy has '
+        'then', () {
+      ProxyProvider<_Config, _Service?> link(String name) =>
+          proxy((_, last) => last, create: (_) => _Service(name));
+      mount(const _Config('a'), link('mount'));
+      show(null, link('lost'));
+      final current = link('current');
+      show(null, current);
+      show(const _Config('b'), current);
+      expect(previous, [_Service('mount'), _Service('current')]);
+      expect(seen.last, _Service('current'));
+    });
+
+    test('of a ProxyProvider0 goes to the first update, is disposed at once '
+        'when that returns another, and is made only once', () {
+      final liveInBuild = <bool>[];
+      final link = ProxyProvider0<_Service?>(
+        create: make,
+        update: (context, last) {
+          previous.add(last);
+          final config = context.watch<_Config>();
+          return config.enabled ? _Service(config.name) : null;
+        },
+        dispose: (service) => service!.dispose(),
+        child: _ServiceWatch((_, service) {
+          seen.add(service);
+          liveInBuild.add(created.single.live);
+        }),
+      );
+      mount(const _Config('a'), link);
+      expect(previous, [same(created.single)]);
+      expect(liveInBuild, [false]);
+
+      show(const _Config('off', enabled: false), link);
+      show(const _Config('b'), link);
+      expect(created, hasLength(1));
+      expect(previous, [same(created.single), _Service('a'), null]);
+      expect(seen, [_Service('a'), null, _Service('b')]);
+      expect(created.single.disposals, 1);
+    });
+
+    // Shows [config] in a flush in which the driver throws once: at the first
+    // announcement made while [when] holds.
+    void showWithFailingDriver(
+      _Config? config,
+      Component child, {
+      required bool Function() when,
+    }) {
+      var throws = true;
+      owner.onNeedsFlush = () {
+        if (!throws || !when()) return;
+        throws = false;
+        throw const _Boom();
+      };
+      host.show(_under(config, child));
+      expect(owner.flush, throwsA(isA<_Boom>()));
+    }
+
+    test('is made again also when telling of the loss threw', () {
+      late State<_ServiceWatch> watcher;
+      final link = ProxyProvider<_Config, _Service?>(
+        create: make,
+        update: (_, _, last) {
+          previous.add(last);
+          return last;
+        },
+        dispose: (service) => service!.dispose(),
+        child: _ServiceWatch((state, service) {
+          watcher = state;
+          seen.add(service);
+        }),
+      );
+      mount(const _Config('a'), link);
+
+      // The value is gone by the time its watcher is marked.
+      showWithFailingDriver(
+        null,
+        link,
+        when: () => watcher.context.read<_Service?>() == null,
+      );
+      show(const _Config('b'), link);
+      expect(created, hasLength(2));
+      expect(previous, [same(created.first), same(created.last)]);
+      expect(seen.last, same(created.last));
+      expect([for (final service in created) service.disposals], [1, 0]);
+    });
+
+    test('is disposed also when telling of the value that replaced it '
+        'threw', () {
+      final link = proxy((config, _) => _Service(config.name));
+      mount(null, link);
+
+      showWithFailingDriver(
+        const _Config('a'),
+        link,
+        when: () => previous.isNotEmpty,
+      );
+      expect(created.single.disposals, 1);
+
+      owner.flush();
+      expect(seen.last, _Service('a'));
+      expect(created.single.disposals, 1);
     });
 
     test('comes from a create that cannot watch at mount', () {
