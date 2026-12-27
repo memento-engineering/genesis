@@ -39,9 +39,11 @@ between.)
    `melos run format`.
 2. **The scrub gate:** nothing the archive ships or pub.dev renders carries
    internal references — no ADR/register numbers, no spike/evidence names, no
-   sibling-repo domain nouns. Covers `README.md`, `CHANGELOG.md`, all `lib/`
-   doc comments, and `example/`. `test/` and `tool/` are not shipped, because
-   each package's `.pubignore` keeps them out; the scrub also
+   bead ids (`genesis-4xu`), no register entries (`genesis#<slug>`), no paths
+   under `docs/design` or `docs/decisions`, no sibling-repo domain nouns.
+   Covers `README.md`, `CHANGELOG.md`, all `lib/` doc comments, and `example/`.
+   `test/` and `tool/` are not shipped, because each package's `.pubignore`
+   keeps them out; the scrub also
    refuses a package that would ship them. The pattern and its one exemption
    (`A2UI`) live in `tool/publish_scrub.txt`. The publish guard's `scrub` check
    refuses a tag whose package carries a hit, and CI's `Publish scrub` step runs
