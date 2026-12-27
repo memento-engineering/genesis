@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:collection';
 
 import 'package:meta/meta.dart';
 
 import 'component.dart';
 import 'element.dart';
+import 'error_details.dart';
 import 'key.dart';
 import 'tree_lifecycle_phase.dart';
 
@@ -17,6 +19,12 @@ typedef VoidCallback = void Function();
 /// dropped it: the set of inactive elements, which [finalizeTree] unmounts at
 /// the end of each [flush], and the registry of [GlobalKey]s, through which
 /// another parent takes an inactive element before that happens.
+///
+/// An error the tree catches is reported to its owner: the owner keeps the
+/// report and hands it to [reportError] when the outermost call that is
+/// running, [flush], [mountRoot], [finalizeTree] or [unmountRoot], has done
+/// its work and is about to return or to rethrow. Under a `TreeBinding` that
+/// call is the binding's.
 class BuildOwner {
   /// Creates a build owner and composes its existing flush marker into the
   /// shared lifecycle phase guard.
@@ -131,9 +139,9 @@ class BuildOwner {
   @internal
   bool get hasRoot => _root != null;
 
-  /// Package-internal: whether this owner is building, flushing, unmounting
-  /// or taking its tree down, so that [flush] and [unmountRoot] would refuse
-  /// a call made now.
+  /// Package-internal: whether this owner is building, flushing, unmounting,
+  /// taking its tree down or delivering reports, so that [flush] and
+  /// [unmountRoot] would refuse a call made now.
   @internal
   bool get isRunning =>
       _builtThisPass != null ||
@@ -142,7 +150,8 @@ class BuildOwner {
       _deactivatingRoot ||
       _unwinding ||
       _finalizing ||
-      _flushing;
+      _flushing ||
+      _delivering != null;
 
   // Non-null only during a flush pass: every element this pass has begun
   // building. Enforced in release, not just debug — the drain loop is
@@ -170,6 +179,107 @@ class BuildOwner {
   /// Package-internal: the next value of the owner's mount counter.
   @internal
   int issueMountOrder() => _nextMountOrder++;
+
+  // --- Reports of caught errors ----------------------------------------------
+
+  // The reports that wait for the call that is running to end.
+  final List<TreeErrorDetails> _reports = [];
+
+  // While reports are delivered: what the call that delivers them does, as a
+  // refused call names it.
+  String? _delivering;
+
+  /// Package-internal: whether a driver delivers the reports itself, when a
+  /// call of its own is over. While it is true no call on this owner delivers.
+  @internal
+  bool holdsReports = false;
+
+  /// Receives one error that the tree caught.
+  ///
+  /// Override it to keep, show or send the report. The default hands the
+  /// error to the current zone as uncaught, which ends a process whose zones
+  /// handle no errors.
+  ///
+  /// It is called once for each report, in the order the errors were caught,
+  /// when the outermost call that is running has done its work: [flush],
+  /// [mountRoot], [finalizeTree] or [unmountRoot], or the call of the
+  /// `TreeBinding` that drives this owner. It is called also when that call
+  /// is about to rethrow an error. A [mountRoot] that fails to mount drops
+  /// what was reported during it, because the tree it describes is gone.
+  ///
+  /// Nothing is building then. An override may read the tree and mark
+  /// elements, as with `setState`; what it marks is built by the next flush.
+  /// The call that delivers is still running, so a [flush] or an
+  /// [unmountRoot] made from here throws [StateError].
+  ///
+  /// When an override throws, the reports that are left are still delivered.
+  /// Then one error leaves the call: the one the call was about to rethrow,
+  /// or else the first an override threw. Any other is dropped.
+  void reportError(TreeErrorDetails details) {
+    Zone.current.handleUncaughtError(
+      details.exception,
+      details.stack ?? StackTrace.empty,
+    );
+  }
+
+  /// Package-internal: keeps [details] until the outermost call that is
+  /// running delivers it to [reportError]. One that is filed outside any call
+  /// waits for the next call that delivers.
+  @internal
+  void fileError(TreeErrorDetails details) => _reports.add(details);
+
+  /// Package-internal: hands every report to [reportError], in the order they
+  /// were filed, those filed meanwhile included. What an override throws goes
+  /// to [onError], and the reports after it are still delivered.
+  ///
+  /// [running] says what the call that delivers does, for the error of a call
+  /// that is refused meanwhile.
+  @internal
+  void deliverReports(
+    String running,
+    void Function(Object error, StackTrace stackTrace) onError,
+  ) {
+    _delivering = running;
+    try {
+      while (_reports.isNotEmpty) {
+        final details = _reports.removeAt(0);
+        try {
+          reportError(details);
+        } catch (error, stackTrace) {
+          onError(error, stackTrace);
+        }
+      }
+    } finally {
+      _delivering = null;
+    }
+  }
+
+  // Whether a call made now is the one that delivers when it is over.
+  bool get _isOutermostCall => !isRunning && !holdsReports;
+
+  // Runs the [work] of an entry point, then delivers the reports when no
+  // other call does. An error of the work goes before one of an override.
+  T _runAndDeliver<T>(String running, T Function() work) {
+    if (!_isOutermostCall) return work();
+    Object? firstError;
+    StackTrace? firstStackTrace;
+    void keepFirst(Object error, StackTrace stackTrace) {
+      firstError ??= error;
+      firstStackTrace ??= stackTrace;
+    }
+
+    late final T result;
+    try {
+      result = work();
+    } catch (error, stackTrace) {
+      keepFirst(error, stackTrace);
+    }
+    deliverReports(running, keepFirst);
+    if (firstError != null) {
+      Error.throwWithStackTrace(firstError!, firstStackTrace!);
+    }
+    return result;
+  }
 
   // --- Global keys -----------------------------------------------------------
 
@@ -407,6 +517,8 @@ class BuildOwner {
       running = 'dropped elements are being unmounted';
     } else if (_flushing && !allowAfterBuildPass) {
       running = 'a flush is running';
+    } else if (_delivering != null && !allowAfterBuildPass) {
+      running = _delivering;
     } else {
       running = null;
     }
@@ -443,10 +555,15 @@ class BuildOwner {
   /// did not rebuild, so it still declares the key. Also throws [StateError]
   /// when called while an element is building or from a disposal it is
   /// running.
+  ///
+  /// The errors the tree caught are delivered to [reportError] last, also
+  /// when this did nothing else because an element is still dirty, and before
+  /// an error is rethrown.
   void finalizeTree() {
     _checkNotRunning('finalizeTree', allowAfterBuildPass: true);
-    if (_buildsOwed) return;
-    _finalize();
+    _runAndDeliver('dropped elements are being unmounted', () {
+      if (!_buildsOwed) _finalize();
+    });
   }
 
   // Whether an element in the tree still waits for a build. The dirty set
@@ -745,6 +862,14 @@ class BuildOwner {
   /// two places therefore throws here, and the mount is unwound like any
   /// other that throws.
   ///
+  /// The errors the tree caught are delivered to [reportError] last, when the
+  /// root is mounted. A mount that fails delivers nothing, and drops the
+  /// reports of what it had mounted. When an override of [reportError]
+  /// throws, the reports that are left are still delivered, and then this is
+  /// a mount that throws: the tree is taken down as described above, and the
+  /// first error an override threw propagates. Under a `TreeBinding` the
+  /// first frame delivers, and not the mount.
+  ///
   /// Throws [StateError] when [flush], [finalizeTree] or [unmountRoot] is
   /// called from a build this mount runs.
   Element mountRoot(Component component) {
@@ -752,6 +877,8 @@ class BuildOwner {
       _root == null,
       'mountRoot called with an existing root; call unmountRoot() first',
     );
+    final outermost = _isOutermostCall;
+    final reportsBefore = _reports.length;
     final element = component.createElement();
     element.owner = this;
     final enclosing = _mountRecord;
@@ -762,6 +889,7 @@ class BuildOwner {
     } catch (error, stackTrace) {
       _mountRecord = enclosing;
       _unwindFailedMount(record, deferredBefore);
+      _reports.length = reportsBefore;
       Error.throwWithStackTrace(error, stackTrace);
     }
     _mountRecord = enclosing;
@@ -778,11 +906,39 @@ class BuildOwner {
         _finalize();
       } catch (error, stackTrace) {
         _unwindFailedMount(record, deferredBefore);
+        _reports.length = reportsBefore;
         Error.throwWithStackTrace(error, stackTrace);
       }
     }
     _root = element;
+    if (outermost) _deliverMountReports();
     return element;
+  }
+
+  // Delivers the reports of a [mountRoot] that succeeded. When an override
+  // throws, that mount is one that throws, so it leaves nothing mounted.
+  void _deliverMountReports() {
+    Object? firstError;
+    StackTrace? firstStackTrace;
+    deliverReports('the root is being mounted', (error, stackTrace) {
+      firstError ??= error;
+      firstStackTrace ??= stackTrace;
+    });
+    if (firstError == null) return;
+    final wasUnwinding = _unwinding;
+    _unwinding = true;
+    try {
+      // From the root and not from the mount record: an override may have
+      // mounted more by a direct update.
+      _takeRootDown();
+    } catch (_) {
+      // The caller is owed the error of the override.
+    } finally {
+      _unwinding = wasUnwinding;
+      // They describe a tree that is gone.
+      _reports.clear();
+    }
+    Error.throwWithStackTrace(firstError!, firstStackTrace!);
   }
 
   // Unmounts what a failed [mountRoot] left mounted. Only the unreachable
@@ -916,10 +1072,18 @@ class BuildOwner {
   /// until the next [flush]; [onNeedsFlush] is not called for them, so a
   /// driver that catches the error flushes again itself.
   ///
+  /// The errors the tree caught are delivered to [reportError] last, when
+  /// nothing is building and what was dropped is unmounted, and before an
+  /// error is rethrown.
+  ///
   /// Throws [StateError] when called while an element is building or while
   /// another flush runs: a flush cannot be nested.
   List<Element> flush() {
     _checkNotRunning('flush');
+    return _runAndDeliver('a flush is running', _flush);
+  }
+
+  List<Element> _flush() {
     final rebuilt = <Element>[];
     _flushing = true;
     _flushAnnounced = false;
@@ -981,10 +1145,18 @@ class BuildOwner {
   /// `deactivate` or a `dispose` throws: the first error is rethrown once the
   /// whole tree is down.
   ///
+  /// The errors the tree caught are delivered to [reportError] last, when the
+  /// tree is down, also when there was no root, and before an error is
+  /// rethrown.
+  ///
   /// Throws [StateError] when called while an element is building, while a
   /// flush runs, or from a disposal.
   void unmountRoot() {
     _checkNotRunning('unmountRoot');
+    _runAndDeliver('the tree is being taken down', _takeRootDown);
+  }
+
+  void _takeRootDown() {
     final root = _root;
     _root = null;
     Object? deactivateError;
@@ -1011,7 +1183,7 @@ class BuildOwner {
     }
   }
 
-  /// Unmounts the root and clears the dirty set.
+  /// Unmounts the root, as [unmountRoot] does, and clears the dirty set.
   void dispose() {
     unmountRoot();
     _dirtyElements.clear();
