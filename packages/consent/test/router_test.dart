@@ -11,6 +11,14 @@ import 'package:test/test.dart';
 import 'src/consent_fixture.g.dart';
 import 'src/consent_fixtures.dart';
 
+/// Keeps every error the tree reports to it.
+class _RecordingBuildOwner extends BuildOwner {
+  final errors = <TreeErrorDetails>[];
+
+  @override
+  void reportError(TreeErrorDetails details) => errors.add(details);
+}
+
 // --- emissions -------------------------------------------------------------
 
 /// v1 surface: root node + two stateful counters (A from 0, B from 100).
@@ -486,10 +494,14 @@ void main() {
     });
   });
 
-  test('an apply that threw in a disposal, after the tree took the message, '
-      'leaves the router routing on that message', () {
+  test('an apply whose disposal throws leaves the router routing on that '
+      'message', () {
+    final owner = _RecordingBuildOwner();
     final router = ConsentRouter(
-      surface: DialogueSurface(registry: _registryWithThrowingDispose()),
+      surface: DialogueSurface(
+        registry: _registryWithThrowingDispose(),
+        owner: owner,
+      ),
       catalog: catalog,
     );
     final root = router.mount(
@@ -498,15 +510,14 @@ void main() {
       }),
     );
     final a = findByKey(root, 'a')!;
+    router.apply(
+      _form({
+        'c': {'component': 'counter', 'label': 'c', 'start': 0},
+      }),
+    );
     expect(
-      () => router.apply(
-        _form({
-          'c': {'component': 'counter', 'label': 'c', 'start': 0},
-        }),
-      ),
-      throwsA(
-        isA<StateError>().having((e) => e.message, 'message', 'dispose boom'),
-      ),
+      owner.errors.single.exception,
+      isA<StateError>().having((e) => e.message, 'message', 'dispose boom'),
     );
     expect(findByKey(root, 'c')!.mounted, isTrue);
     expect(findByKey(root, 'a'), isNull);

@@ -2,6 +2,8 @@
 import 'package:test/test.dart';
 import 'package:genesis_tree/genesis_tree.dart';
 
+import 'src/recording_build_owner.dart';
+
 class _S extends Component {
   const _S({this.tag = '', super.key});
   final String tag;
@@ -268,7 +270,7 @@ void main() {
   });
 
   group('the inactive interval', () {
-    late BuildOwner owner;
+    late RecordingBuildOwner owner;
     late List<String> log;
     late _SwitchState switcher;
 
@@ -284,7 +286,7 @@ void main() {
     }
 
     setUp(() {
-      owner = BuildOwner();
+      owner = RecordingBuildOwner();
       log = [];
     });
     tearDown(() => owner.dispose());
@@ -461,8 +463,8 @@ void main() {
       expect(log, ['deactivate a', 'dispose a']);
     });
 
-    test('every unmount that is owed runs when one dispose throws, and the '
-        'first error is rethrown', () {
+    test('every unmount that is owed runs when one dispose throws, and its '
+        'error is reported', () {
       mount(
         _Logged(
           'a',
@@ -477,9 +479,10 @@ void main() {
       );
 
       switcher.show(null);
+      owner.flush();
       expect(
-        owner.flush,
-        throwsA(isA<StateError>().having((e) => e.message, 'm', 'dispose b')),
+        owner.takeErrors().single.exception,
+        isA<StateError>().having((e) => e.message, 'm', 'dispose b'),
       );
       expect(log, [
         'deactivate a',

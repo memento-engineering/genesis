@@ -2,6 +2,7 @@ import 'package:genesis_tree/genesis_tree.dart';
 import 'package:test/test.dart';
 
 import 'src/fixtures.dart';
+import 'src/recording_build_owner.dart';
 
 /// Throws from its build while [fails] is set; [repair] rebuilds it alone.
 class _Gate extends StatefulComponent {
@@ -139,12 +140,12 @@ void main() {
       expect(owner.flush, _throwsNaming(k));
     });
 
-    test('a key at two places is reported by a later flush when a dispose '
-        'threw in the flush that found it ($type)', () {
+    test('a key at two places is thrown by the flush whose dispose throws '
+        'too ($type)', () {
       final k = GlobalKey();
       late HostState b;
       late HostState c;
-      final owner = BuildOwner();
+      final owner = RecordingBuildOwner();
       owner.mountRoot(
         Node(
           'r',
@@ -161,8 +162,13 @@ void main() {
 
       b.show(shown(k));
       c.show(const Leaf('c'));
-      expect(owner.flush, _throwsMessage('dispose'));
       expect(owner.flush, _throwsNaming(k));
+      expect(
+        owner.takeErrors().single.exception,
+        isA<StateError>().having((e) => e.message, 'message', 'dispose'),
+      );
+      expect(owner.flush, returnsNormally);
+      expect(owner.errors, isEmpty);
     });
 
     test('a key that leaves a reported second place for a third in one flush '

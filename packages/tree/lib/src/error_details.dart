@@ -31,8 +31,9 @@ final class TreeErrorDetails with Diagnosticable {
   /// `building Counter`, or null when there is nothing to say.
   final String? context;
 
-  /// The element that was building and those above it, nearest first, each as
-  /// its short description.
+  /// The element the error came from and those above it, nearest first, each
+  /// as its short description, such as `Panel#2`. Empty when no element is
+  /// concerned.
   ///
   /// Whoever files the report puts at most twelve in it. This class neither
   /// cuts nor checks the list.

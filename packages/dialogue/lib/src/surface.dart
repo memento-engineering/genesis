@@ -82,8 +82,9 @@ final class DialogueSurface {
   ///
   /// It changes when the tree has taken a message, which is before [apply]
   /// unmounts what that message removed. A caller that keeps its own record
-  /// of the applied message reads this when [apply] throws: a disposal that
-  /// throws leaves the tree on the new message.
+  /// of the applied message reads this when [apply] throws: an error thrown
+  /// once the tree has the message, such as that of a [GlobalKey] left at two
+  /// places, leaves the tree on the new message.
   UpdateComponents? get appliedMessage => _appliedMessage;
   UpdateComponents? _appliedMessage;
 
@@ -151,8 +152,11 @@ final class DialogueSurface {
   ///
   /// When the update throws part way, what it had already removed is
   /// unmounted before the error propagates, and [appliedMessage] keeps the
-  /// earlier message. When a disposal throws after the tree took the
-  /// message, the error propagates with [appliedMessage] on the new one.
+  /// earlier message.
+  ///
+  /// When the disposal of a removed component throws, this returns with
+  /// [appliedMessage] on the new message, and the caller's owner has the report,
+  /// through [BuildOwner.reportError].
   ///
   /// Honest limit (the reconcile fast path): the fast path skips only on
   /// `identical()` seeds, and freshly *deserialized* seeds are never
@@ -188,7 +192,8 @@ final class DialogueSurface {
       root.update(newRootComponent);
     } catch (_) {
       // Nothing takes this update up again, so what it removed before it
-      // threw is unmounted now. The update's own error is the one reported.
+      // threw is unmounted now. The update's own error is the one thrown;
+      // those of the disposals are reported to the owner.
       try {
         owner.finalizeTree();
       } catch (_) {}

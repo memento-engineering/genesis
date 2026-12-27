@@ -3,6 +3,7 @@ import 'package:genesis_tree/rendering.dart';
 import 'package:test/test.dart';
 
 import 'src/painting_render_owner.dart';
+import 'src/recording_build_owner.dart';
 
 /// Runs [hook] at the named point of a state's life.
 class _Probe extends StatefulComponent {
@@ -158,12 +159,19 @@ void main() {
     });
 
     test('dispose gives onNeedsFlush back when a State.dispose throws', () {
-      final binding = TreeBinding()
+      final owner = RecordingBuildOwner();
+      final binding = TreeBinding(owner: owner)
         ..attachRoot(_Probe(onDispose: () => throw StateError('dispose')));
+      final root = binding.rootElement!;
 
-      expect(binding.dispose, throwsStateError);
+      binding.dispose();
 
-      expect(binding.owner.onNeedsFlush, isNull);
+      expect(
+        owner.errors.single.exception,
+        isA<StateError>().having((e) => e.message, 'message', 'dispose'),
+      );
+      expect(root.mounted, isFalse);
+      expect(owner.onNeedsFlush, isNull);
     });
 
     test('attachRoot from a State.dispose of detachRoot leaves nothing '

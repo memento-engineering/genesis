@@ -12,7 +12,8 @@ register:
   obsoletes: []
   updates: []
   obsoleted-by: null
-  updated-by: []
+  updated-by:
+    - an-error-at-unmount-is-reported-and-every-unmount-still-runs
   bead: null
   legacy-id: "A29"
 ---
