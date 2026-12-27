@@ -572,4 +572,68 @@ void main() {
       ]);
     });
   });
+
+  group('a provider of a nullable type', () {
+    test('that created null: the nullable watch gives null, the other throws '
+        'an error that names both causes, and dispose is not called', () {
+      final outcomes = <Object?>[];
+      final disposed = <_Config?>[];
+      final owner = BuildOwner();
+      owner.mountRoot(
+        Provider<_Config?>(
+          create: (_) => null,
+          dispose: disposed.add,
+          child: _Probe(
+            (context) => context.watch<_Config?>(),
+            outcomes,
+            key: const ValueKey<String>('nullable'),
+          ),
+        ),
+      );
+      owner.unmountRoot();
+      owner.mountRoot(
+        Provider<_Config?>(
+          create: (_) => null,
+          dispose: disposed.add,
+          child: _Probe((context) => context.watch<_Config>(), outcomes),
+        ),
+      );
+      owner.unmountRoot();
+
+      expect(outcomes, [
+        null,
+        isA<StateError>().having(
+          (error) => error.message,
+          'message',
+          allOf(
+            contains('found no provider of _Config'),
+            contains('holds no value'),
+            contains('watch<_Config?>()'),
+          ),
+        ),
+      ]);
+      expect(disposed, isEmpty);
+    });
+
+    test('that holds a value is found by both spellings', () {
+      final outcomes = <Object?>[];
+      final owner = BuildOwner();
+      addTearDown(owner.dispose);
+      owner.mountRoot(
+        Provider<_Config?>(
+          create: (_) => const _Config('held'),
+          child: _Probe(
+            (context) => [
+              context.watch<_Config>().name,
+              context.watch<_Config?>()?.name,
+            ],
+            outcomes,
+          ),
+        ),
+      );
+      expect(outcomes, [
+        ['held', 'held'],
+      ]);
+    });
+  });
 }

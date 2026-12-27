@@ -681,10 +681,10 @@ void main() {
       );
       expect(values, ['owned']);
 
-      // The kind flip throws INSIDE the attached provider's rebuild frame.
-      // The mount-only guard ([_ProviderElement._mountBuild]) must keep the
-      // unwind out of this path: disposing here would leave the element
-      // attached over a dead value AND double-dispose at the real unmount.
+      // The kind flip throws in a hook of a provider that is mounted. The
+      // element stays in the tree with the value it holds: disposing here
+      // would leave it attached over a dead value AND double-dispose at the
+      // real unmount.
       host.swap(
         () => Provider<_Value>.value(
           value: const _Value('adopted'),
@@ -1064,6 +1064,190 @@ void main() {
 
       expect(errors, hasLength(1));
       expect(errors.single.name, 'aspect');
+    });
+  });
+
+  group('one element on the public base', () {
+    // A host whose description a test swaps, and its owner.
+    ({BuildOwner owner, _HostState host, Element root}) mountHost(
+      Component Function() describe,
+    ) {
+      late _HostState host;
+      final owner = BuildOwner();
+      addTearDown(owner.dispose);
+      final root = owner.mountRoot(
+        _Host(onCreate: (state) => host = state, describe: describe),
+      );
+      return (owner: owner, host: host, root: root);
+    }
+
+    List<Element> childrenOf(Element element) {
+      final children = <Element>[];
+      element.visitChildren(children.add);
+      return children;
+    }
+
+    for (final (kind, provider) in <(String, Provider<_Value>)>[
+      (
+        'created',
+        Provider<_Value>(
+          create: (_) => const _Value('v'),
+          child: const _Leaf(),
+        ),
+      ),
+      (
+        'adopted',
+        const Provider<_Value>.value(value: _Value('v'), child: _Leaf()),
+      ),
+    ]) {
+      test('exactly one element stands between the parent and the child: '
+          '$kind', () {
+        final tree = mountHost(() => provider);
+        final between = childrenOf(tree.root).single;
+        expect(between.component, same(provider));
+        expect(between, isA<InheritedProviderElement<_Value>>());
+        expect(childrenOf(between).single, isA<_LeafElement>());
+      });
+    }
+
+    test('create runs once across updates, and dispose once, after the states '
+        'beneath, with the callback it was mounted with', () {
+      final events = <String>[];
+      Component Function() describe(String config) =>
+          () => Provider<_Value>(
+            create: (_) {
+              events.add('create $config');
+              return _Value(config);
+            },
+            dispose: (value) => events.add('$config disposes ${value.name}'),
+            child: _TeardownRead(events),
+          );
+      final tree = mountHost(describe('first'));
+
+      tree.host.swap(describe('second'));
+      tree.owner.flush();
+      expect(events, ['create first']);
+
+      tree.owner.unmountRoot();
+      expect(events, [
+        'create first',
+        'teardown read first',
+        'first disposes first',
+      ]);
+    });
+
+    test('an adopted value is disposed neither when it is replaced nor at '
+        'unmount', () {
+      final events = <String>[];
+      final first = _DisposeSpy(events);
+      final second = _DisposeSpy(events);
+      Component Function() adopting(_DisposeSpy spy) =>
+          () => Provider<_DisposeSpy>.value(value: spy, child: const _Leaf());
+      final tree = mountHost(adopting(first));
+
+      tree.host.swap(adopting(second));
+      tree.owner.flush();
+      tree.owner.unmountRoot();
+      expect(events, isEmpty);
+    });
+
+    test('an equal instance is read from then on and rebuilds nobody, and an '
+        'unequal one rebuilds the watcher', () {
+      final values = <String?>[];
+      final first = _Value(['a'].join());
+      final equal = _Value(['a'].join());
+      expect(equal, isNot(same(first)));
+      // The same child each time: only a dependency rebuilds it.
+      final child = _Watch(values);
+      Component Function() adopting(_Value value) =>
+          () => Provider<_Value>.value(value: value, child: child);
+      final tree = mountHost(adopting(first));
+      final watcher = childrenOf(childrenOf(tree.root).single).single;
+
+      tree.host.swap(adopting(equal));
+      tree.owner.flush();
+      expect(watcher.context.read<_Value>(), same(equal));
+      expect(values, ['a']);
+
+      tree.host.swap(adopting(const _Value('b')));
+      tree.owner.flush();
+      expect(values, ['a', 'b']);
+    });
+
+    for (final (name, from, into) in <(String, Component, Component)>[
+      (
+        'created to .value',
+        Provider<_Value?>(create: (_) => null, child: const _Leaf()),
+        const Provider<_Value?>.value(value: _Value('v'), child: _Leaf()),
+      ),
+      (
+        'created to .value(value: null)',
+        Provider<_Value?>(
+          create: (_) => const _Value('v'),
+          child: const _Leaf(),
+        ),
+        const Provider<_Value?>.value(value: null, child: _Leaf()),
+      ),
+      (
+        '.value to created',
+        const Provider<_Value?>.value(value: null, child: _Leaf()),
+        Provider<_Value?>(create: (_) => null, child: const _Leaf()),
+      ),
+    ]) {
+      test('an update from $name throws a StateError', () {
+        final tree = mountHost(() => from);
+        tree.host.swap(() => into);
+        expect(
+          tree.owner.flush,
+          throwsA(
+            isA<StateError>().having(
+              (error) => error.message,
+              'message',
+              contains('the provider kind is fixed'),
+            ),
+          ),
+        );
+      });
+    }
+
+    test('a null .value updated with null rebuilds no watcher', () {
+      final values = <String?>[];
+      final child = _Watch(values);
+      Component describe() =>
+          Provider<_Value?>.value(value: null, child: child);
+      final tree = mountHost(describe);
+      final provider = childrenOf(tree.root).single;
+      final before = provider.component;
+
+      tree.host.poke();
+      tree.owner.flush();
+      expect(provider.component, isNot(same(before)));
+      expect(values, [null]);
+    });
+
+    test('works standing alone and as a link of a Nest', () {
+      final alone = <Object?>[];
+      final linked = <Object?>[];
+      mountHost(
+        () => Provider<_Value>(
+          create: (_) => const _Value('v'),
+          child: Provider<_Other>.value(
+            value: const _Other('o'),
+            child: _WatchBoth(alone),
+          ),
+        ),
+      );
+      mountHost(
+        () => Nest(
+          children: [
+            Provider<_Value>(create: (_) => const _Value('v')),
+            const Provider<_Other>.value(value: _Other('o')),
+          ],
+          child: _WatchBoth(linked),
+        ),
+      );
+      expect(alone, ['v', 'o']);
+      expect(linked, ['v', 'o']);
     });
   });
 }
