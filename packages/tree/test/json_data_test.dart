@@ -6,6 +6,7 @@ import 'package:genesis_tree/data.dart';
 import 'package:genesis_tree/genesis_tree.dart';
 import 'package:test/test.dart';
 
+import 'src/recording_build_owner.dart';
 import 'src/recording_painter.dart';
 
 enum Colour { red, green }
@@ -155,12 +156,19 @@ class Mounted {
   String get text => _out.toString();
 }
 
-/// What a [JsonPainter] writes for a document that shows [component].
+/// What a [JsonPainter] writes for a document that shows [component]. Throws
+/// what the painter refuses it with.
 String writeComponent(Component component) {
   final out = StringBuffer();
-  final binding = TreeBinding();
+  final owner = RecordingBuildOwner();
+  final binding = TreeBinding(owner: owner);
   addTearDown(binding.dispose);
-  binding.attachRoot(Document(painter: JsonPainter(out), child: component));
+  throwReported(
+    owner,
+    () => binding.attachRoot(
+      Document(painter: JsonPainter(out), child: component),
+    ),
+  );
   return out.toString();
 }
 

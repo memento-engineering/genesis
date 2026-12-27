@@ -477,7 +477,8 @@ void main() {
       expect(owner.needsFlush, isFalse);
     });
 
-    test('a mark error comes before a build error, and both steps ran', () {
+    test('a mark error is reported beside a build error, which is thrown, and '
+        'both steps ran', () {
       late _ProbeState state;
       var fail = false;
       var paints = 0;
@@ -497,8 +498,9 @@ void main() {
       state.mark();
       binding.deferMark(() => throw ArgumentError('mark'));
 
-      expect(binding.pump, throwsArgumentError);
+      expect(binding.pump, throwsStateError);
       expect(owner.flushes - before, 1);
+      expect(owner.takeErrors().single.exception, isArgumentError);
 
       fail = false;
       state.mark();

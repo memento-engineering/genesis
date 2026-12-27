@@ -222,7 +222,7 @@ void main() {
       return _Painted(regions[i]);
     }
 
-    final binding = TreeBinding()
+    final binding = TreeBinding(owner: RecordingBuildOwner())
       ..attachRoot(
         Stage(
           width: 10,
@@ -251,7 +251,7 @@ void main() {
 
     a.set(1);
     c.set(1);
-    expect(binding.pump, throwsStateError);
+    expect(reportedBy(binding, binding.pump), [isA<StateError>()]);
     expect(order, ['a']);
     expect(records, hasLength(1));
 
@@ -269,7 +269,7 @@ void main() {
     final a = _Region('a');
     final b = _Region('b');
     final sink = RecordingSink();
-    final binding = TreeBinding()
+    final binding = TreeBinding(owner: RecordingBuildOwner())
       ..attachRoot(
         Stage(
           width: 12,
@@ -291,7 +291,7 @@ void main() {
     b.onPaint = () => order.add('b');
     a.markNeedsPaint();
     b.markNeedsPaint();
-    expect(binding.pump, throwsStateError);
+    expect(reportedBy(binding, binding.pump), [isA<StateError>()]);
     expect(order, ['a']);
 
     order.clear();

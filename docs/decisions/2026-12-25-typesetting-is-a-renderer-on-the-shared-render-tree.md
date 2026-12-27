@@ -21,6 +21,7 @@ register:
   obsoleted-by: null
   updated-by:
     - a-render-element-finds-its-render-parent-by-walking-up
+    - a-step-that-throws-is-reported-and-buys-one-follow-up-frame
   bead: "genesis-0pd"
   legacy-id: null
 ---

@@ -10,6 +10,27 @@ import 'package:genesis_tree/data.dart';
 import 'package:genesis_tree/genesis_tree.dart';
 import 'package:genesis_typesetting/genesis_typesetting.dart';
 
+/// A build owner that keeps every error the tree reports to it.
+class RecordingBuildOwner extends BuildOwner {
+  /// What was reported and not taken yet, in the order it arrived.
+  final errors = <TreeErrorDetails>[];
+
+  @override
+  void reportError(TreeErrorDetails details) => errors.add(details);
+}
+
+/// Runs [frame], and returns what was thrown in it and reported to the owner
+/// of [binding], a [RecordingBuildOwner], in the order it arrived.
+///
+/// What [frame] throws itself leaves this call, so a test that lists the
+/// reports also asserts that nothing was thrown.
+List<Object> reportedBy(TreeBinding binding, void Function() frame) {
+  final errors = (binding.owner as RecordingBuildOwner).errors;
+  final before = errors.length;
+  frame();
+  return [for (final report in errors.skip(before)) report.exception];
+}
+
 /// The adapter: maps a data [Node] (with [Field] leaves) into
 /// a [Box] of `name: value` [Text] lines — domain vocabulary composing
 /// render components, exactly as widgets compose RenderObjectWidgets.

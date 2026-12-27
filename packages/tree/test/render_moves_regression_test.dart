@@ -8,6 +8,7 @@ import 'package:genesis_tree/rendering.dart';
 import 'package:test/test.dart';
 
 import 'src/painting_render_owner.dart';
+import 'src/recording_build_owner.dart';
 
 /// Thrown on purpose by a component of this file.
 class Planned implements Exception {
@@ -315,8 +316,8 @@ class HostState extends State<Host> {
   Component build(BuildContext context) => _shown ?? component.initial;
 }
 
-(TreeBinding, HostState) mount(Component initial) {
-  final binding = TreeBinding();
+(TreeBinding, HostState) mount(Component initial, {BuildOwner? owner}) {
+  final binding = TreeBinding(owner: owner);
   late HostState host;
   binding.attachRoot(Host(initial, (state) => host = state));
   addTearDown(binding.dispose);
@@ -508,7 +509,8 @@ class Fuzz {
 /// how many frames the build threw.
 (int, int, int) run(int seed, {int steps = 14}) {
   final fuzz = Fuzz(seed);
-  final (binding, host) = mount(fuzz.tree());
+  final owner = RecordingBuildOwner();
+  final (binding, host) = mount(fuzz.tree(), owner: owner);
   var threw = 0;
   var good = 0;
   var failedBuilds = 0;
@@ -542,21 +544,28 @@ class Fuzz {
       for (final root in fuzz.made.keys.whereType<Root>())
         root: root.paints.length,
     };
-    var failed = true;
     var built = false;
     try {
       binding.pump();
-      good++;
-      failed = false;
       built = true;
-    } on Planned catch (error) {
+    } on Planned {
       threw++;
-      // The one trap that springs in the render step.
-      built = error.what == 'childrenChanged';
     } on StateError catch (error) {
       if (!error.message.contains('cannot stand beneath')) rethrow;
       threw++;
     }
+    // The one trap that springs in the render step. Each root may report one.
+    final reports = owner.takeErrors();
+    for (final report in reports) {
+      expect(
+        report.exception,
+        isA<Planned>().having((e) => e.what, 'what', 'childrenChanged'),
+        reason: reason,
+      );
+    }
+    final failed = !built || reports.isNotEmpty;
+    if (reports.isNotEmpty) threw++;
+    if (!failed) good++;
     if (failed) unsettled = true;
     if (!built) {
       failedBuilds++;

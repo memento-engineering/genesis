@@ -28,7 +28,7 @@ import 'stage_render_owner.dart';
 /// other components, and one binding serves any number of stages, each with
 /// its own sink. A stage cannot stand inside another stage: mounting one
 /// there throws a [StateError], and a stage that a `GlobalKey` moves there
-/// throws it from each frame and is not painted.
+/// is not painted: each frame reports the error to `BuildOwner.reportError`.
 ///
 /// Write-only: the stage emits diff payloads and nothing else. It does not
 /// clear the screen, park the cursor or query the terminal; screen setup and

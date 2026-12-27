@@ -2,6 +2,8 @@ import 'package:genesis_tree/genesis_tree.dart';
 import 'package:genesis_tree/rendering.dart';
 import 'package:test/test.dart';
 
+import 'src/recording_build_owner.dart';
+
 /// The root of a render tree of one object, painted by [owner].
 class _Surface extends RenderComponent {
   const _Surface(this.owner);
@@ -46,7 +48,7 @@ void main() {
   late _Painter owner;
 
   setUp(() {
-    binding = TreeBinding();
+    binding = TreeBinding(owner: RecordingBuildOwner());
     addTearDown(binding.dispose);
     owner = _Painter();
   });
@@ -98,7 +100,7 @@ void main() {
     owner.onNextPaint = (_) => throw error;
 
     owner.root!.markNeedsPaint();
-    expect(binding.pump, throwsA(same(error)));
+    expect(reportedBy(binding, binding.pump), [same(error)]);
     expect(owner.painted, hasLength(1));
     expect(owner.needsPaint, isFalse);
 

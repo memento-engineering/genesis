@@ -7,6 +7,7 @@ import 'package:genesis_tree/rendering.dart';
 import 'package:test/test.dart';
 
 import 'src/painting_render_owner.dart';
+import 'src/recording_build_owner.dart';
 import 'src/recording_painter.dart';
 
 enum Mode { idle, busy }
@@ -89,10 +90,16 @@ const painters = <PainterOn>[
 /// what it refused the document with.
 (String, StateError?) attempt(PainterOn painterOn, Component component) {
   final out = StringBuffer();
-  final binding = TreeBinding();
+  final owner = RecordingBuildOwner();
+  final binding = TreeBinding(owner: owner);
   StateError? refusal;
   try {
-    binding.attachRoot(Document(painter: painterOn(out), child: component));
+    throwReported(
+      owner,
+      () => binding.attachRoot(
+        Document(painter: painterOn(out), child: component),
+      ),
+    );
   } on StateError catch (error) {
     refusal = error;
   }
@@ -127,7 +134,8 @@ class LiveDocument {
     );
   }
 
-  final TreeBinding _binding = TreeBinding();
+  final RecordingBuildOwner _owner = RecordingBuildOwner();
+  late final TreeBinding _binding = TreeBinding(owner: _owner);
   final Handle _handle = Handle();
   final StringBuffer _out = StringBuffer();
 
@@ -143,7 +151,7 @@ class LiveDocument {
   void _show(void Function() frame) {
     _out.clear();
     try {
-      frame();
+      throwReported(_owner, frame);
       if (_out.isNotEmpty) last = '$_out';
     } on StateError catch (error) {
       last = 'refused: ${error.message}';
@@ -621,23 +629,21 @@ void main() {
   });
 
   group('XML', () {
-    test('an error of the sink reaches the caller, and the painter keeps '
+    test('an error of the sink is reported, and the painter keeps '
         'nothing of the document it could not write', () {
       final handle = Handle();
       var value = 0;
       final sink = BreakingSink();
-      final binding = TreeBinding();
+      final binding = TreeBinding(owner: RecordingBuildOwner());
       addTearDown(binding.dispose);
 
-      expect(
-        () => binding.attachRoot(
-          Document(
-            painter: XmlPainter(sink),
-            child: Host(handle, () => Node('n', children: [Field('a', value)])),
-          ),
+      void attach() => binding.attachRoot(
+        Document(
+          painter: XmlPainter(sink),
+          child: Host(handle, () => Node('n', children: [Field('a', value)])),
         ),
-        throwsFormatException,
       );
+      expect(reportedBy(binding, attach), [isFormatException]);
       sink.broken = false;
       handle.change(() => value = 1);
       binding.pump();

@@ -418,14 +418,19 @@ class History {
       var isBuilt = true;
       try {
         scene.pump();
-      } on PaintError {
-        count('throw around the painter');
       } on StateError catch (error) {
-        if (error.message == 'build') {
-          isBuilt = false;
-          count('throw in a build');
-        } else if (!error.message.contains('has two children named')) {
-          rethrow;
+        if (error.message != 'build') rethrow;
+        isBuilt = false;
+        count('throw in a build');
+      }
+      // Either painter may have thrown.
+      for (final report in scene.owner.takeErrors()) {
+        final error = report.exception;
+        if (error is PaintError) {
+          count('throw around the painter');
+        } else if (error is! StateError ||
+            !error.message.contains('has two children named')) {
+          fail('$reason: $report');
         }
       }
       for (final canvas in canvases) {

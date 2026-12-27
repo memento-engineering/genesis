@@ -223,7 +223,11 @@ abstract class RenderElement extends Element {
     _rootOwner = rootOwner;
     _binding = binding;
     object._owner = rootOwner;
-    rootOwner._attachRoot(this, binding.renderTreeNeedsFrame);
+    rootOwner._attachRoot(
+      this,
+      ({required forPaint}) =>
+          binding.renderTreeNeedsFrame(rootOwner, forPaint: forPaint),
+    );
     binding.addRenderOwner(rootOwner);
   }
 
@@ -406,7 +410,7 @@ abstract class RenderOwner {
   RenderOwner();
 
   RenderElement? _rootElement;
-  void Function()? _requestFrame;
+  void Function({required bool forPaint})? _requestFrame;
   bool _needsPaint = false;
   bool _allChildrenDirty = false;
 
@@ -430,7 +434,8 @@ abstract class RenderOwner {
   ///
   /// A renderer overrides it to note that its tree was built again, though
   /// perhaps nothing it shows changed. An override that throws does not stop
-  /// the step: the error is rethrown when the step is over.
+  /// the step: the error is rethrown when the step is over, and the binding
+  /// reports it.
   @protected
   void rebuiltBeneath(RenderObject above) {}
 
@@ -444,15 +449,15 @@ abstract class RenderOwner {
   void _markChildren(RenderElement element) {
     _dirtyChildren.add(element);
     // A tree that is being taken down owes no frame.
-    if (hasActiveRoot) _requestFrame?.call();
+    if (hasActiveRoot) _requestFrame?.call(forPaint: false);
   }
 
   // The tree has another shape: a children list changed.
   void _treeChanged() {
     _needsPaint = true;
-    // Asked for each time: a frame that threw schedules none, and the paint
-    // it left owed is served by the next frame that is asked for.
-    _requestFrame?.call();
+    // Asked for each time: a paint that a failed frame left owed gets no
+    // frame by itself, and is served by the next frame that is asked for.
+    _requestFrame?.call(forPaint: true);
   }
 
   /// Whether the tree changed since it was last painted and is there to
@@ -473,10 +478,10 @@ abstract class RenderOwner {
   @mustCallSuper
   void requestPaint(RenderObject object) {
     _needsPaint = true;
-    // Asked for each time: a frame that threw schedules none, and the paint
-    // it left owed is served by the next frame that is asked for. Inside a
-    // frame the binding looks again when the frame is over.
-    _requestFrame?.call();
+    // Asked for each time: a paint that a failed frame left owed gets no
+    // frame by itself, and is served by the next frame that is asked for.
+    // Inside a frame the binding looks again when the frame is over.
+    _requestFrame?.call(forPaint: true);
   }
 
   /// Marks the children of every render object in the tree as out of date,
@@ -489,7 +494,7 @@ abstract class RenderOwner {
   /// frame the call schedules one.
   void markAllChildrenDirty() {
     _allChildrenDirty = true;
-    _requestFrame?.call();
+    _requestFrame?.call(forPaint: false);
   }
 
   /// The render step: brings the children of every render object up to date
@@ -502,9 +507,11 @@ abstract class RenderOwner {
   /// that was rebuilt, and one that a render element beneath joined or left.
   ///
   /// Every list that is owed is made even when a
-  /// [RenderObject.childrenChanged] or a [rebuiltBeneath] throws; the first
-  /// error is rethrown when the step is over. A `childrenChanged` that threw
-  /// is called again in the next frame that is asked for.
+  /// [RenderObject.childrenChanged] or a [rebuiltBeneath] throws. The first
+  /// error is rethrown when the step is over, to the binding, which reports
+  /// it to `BuildOwner.reportError` and goes on with the next renderer. A
+  /// `childrenChanged` that threw is called again in the next frame that
+  /// runs, and asks for none by itself.
   @mustCallSuper
   void flush(List<Element> rebuilt) {
     final rootElement = _rootElement;
@@ -579,11 +586,15 @@ abstract class RenderOwner {
   ///
   /// The paint that was asked for is already cleared when it runs, so a paint
   /// asked for from inside it is owed to the next frame. An error it throws
-  /// leaves the frame, and the base does not ask for that paint again.
+  /// is reported to `BuildOwner.reportError`, nothing is drawn in its place,
+  /// and the base does not ask for that paint again.
   @protected
   void performPaint(RenderObject root);
 
-  void _attachRoot(RenderElement element, void Function() requestFrame) {
+  void _attachRoot(
+    RenderElement element,
+    void Function({required bool forPaint}) requestFrame,
+  ) {
     _rootElement = element;
     _requestFrame = requestFrame;
     // The frame that mounts the root paints it, and the owner is told of

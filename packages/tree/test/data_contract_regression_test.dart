@@ -6,6 +6,7 @@ import 'package:genesis_tree/genesis_tree.dart';
 import 'package:genesis_tree/rendering.dart';
 import 'package:test/test.dart';
 
+import 'src/recording_build_owner.dart';
 import 'src/recording_painter.dart';
 
 /// Shows what [builder] returns, and builds again when [Handle.rebuild] runs.
@@ -113,10 +114,12 @@ class TappedElement extends RenderElement {
   }
 }
 
+/// Mounts [component], and throws what a painter refuses it with.
 TreeBinding mount(Component component) {
-  final binding = TreeBinding();
+  final owner = RecordingBuildOwner();
+  final binding = TreeBinding(owner: owner);
   addTearDown(binding.dispose);
-  binding.attachRoot(component);
+  throwReported(owner, () => binding.attachRoot(component));
   return binding;
 }
 
@@ -214,21 +217,19 @@ void main() {
   group('XML', () {
     test('a tree that is refused writes nothing', () {
       final out = StringBuffer();
-      final binding = TreeBinding();
+      final binding = TreeBinding(owner: RecordingBuildOwner());
       addTearDown(binding.dispose);
 
-      expect(
-        () => binding.attachRoot(
-          Document(
-            painter: XmlPainter(out),
-            child: const Node(
-              'n',
-              children: [Field('ok', 1), Field('not ok', 2)],
-            ),
+      void attach() => binding.attachRoot(
+        Document(
+          painter: XmlPainter(out),
+          child: const Node(
+            'n',
+            children: [Field('ok', 1), Field('not ok', 2)],
           ),
         ),
-        throwsStateError,
       );
+      expect(reportedBy(binding, attach), [isStateError]);
       expect(out.toString(), isEmpty);
     });
 
@@ -255,21 +256,19 @@ void main() {
   group('JSON', () {
     test('a tree that is refused writes nothing', () {
       final out = StringBuffer();
-      final binding = TreeBinding();
+      final binding = TreeBinding(owner: RecordingBuildOwner());
       addTearDown(binding.dispose);
 
-      expect(
-        () => binding.attachRoot(
-          Document(
-            painter: JsonPainter(out),
-            child: const Node(
-              'n',
-              children: [Field('a', 1), Field('b', double.nan)],
-            ),
+      void attach() => binding.attachRoot(
+        Document(
+          painter: JsonPainter(out),
+          child: const Node(
+            'n',
+            children: [Field('a', 1), Field('b', double.nan)],
           ),
         ),
-        throwsStateError,
       );
+      expect(reportedBy(binding, attach), [isStateError]);
       expect(out.toString(), isEmpty);
     });
 
@@ -396,20 +395,18 @@ void main() {
       var value = 1;
       final painted = <Object?>[];
       final handle = Handle();
-      final binding = TreeBinding();
+      final binding = TreeBinding(owner: RecordingBuildOwner());
       addTearDown(binding.dispose);
-      expect(
-        () => binding.attachRoot(
-          Document(
-            painter: RecordingPainter((context) {
-              if (fail) throw StateError('painter');
-              painted.add((context.root! as RenderField).value);
-            }),
-            child: Host(handle, (_) => Field('a', value)),
-          ),
+      void attach() => binding.attachRoot(
+        Document(
+          painter: RecordingPainter((context) {
+            if (fail) throw StateError('painter');
+            painted.add((context.root! as RenderField).value);
+          }),
+          child: Host(handle, (_) => Field('a', value)),
         ),
-        throwsStateError,
       );
+      expect(reportedBy(binding, attach), [isStateError]);
 
       fail = false;
       value = 2;

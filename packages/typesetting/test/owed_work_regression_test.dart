@@ -218,19 +218,22 @@ void main() {
       final records = <FrameRecord>[];
       final a = _Region('a');
       final b = _Region('b')..onLayout = _throwOnce();
-      final binding = TreeBinding();
+      final binding = TreeBinding(owner: RecordingBuildOwner());
       addTearDown(binding.dispose);
       expect(
-        () => binding.attachRoot(
-          Stage(
-            width: 3,
-            height: 2,
-            sink: RecordingSink(),
-            onFrame: records.add,
-            children: [_Painted(a), _Painted(b)],
+        reportedBy(
+          binding,
+          () => binding.attachRoot(
+            Stage(
+              width: 3,
+              height: 2,
+              sink: RecordingSink(),
+              onFrame: records.add,
+              children: [_Painted(a), _Painted(b)],
+            ),
           ),
         ),
-        throwsStateError,
+        [isA<StateError>()],
       );
       final stage = binding.rootElement! as StageElement;
 
@@ -245,7 +248,7 @@ void main() {
     test('a relayout that threw is served by scheduleFrame', () async {
       final a = _Region('a1');
       final b = _Region('b1');
-      final binding = TreeBinding()
+      final binding = TreeBinding(owner: RecordingBuildOwner())
         ..attachRoot(
           Stage(
             width: 12,
@@ -261,7 +264,7 @@ void main() {
         ..text = 'a3'
         ..markNeedsPaint()
         ..markNeedsLayout();
-      expect(binding.pump, throwsStateError);
+      expect(reportedBy(binding, binding.pump), [isA<StateError>()]);
       await pumpEventQueue();
 
       binding.scheduleFrame();
@@ -275,7 +278,7 @@ void main() {
       final records = <FrameRecord>[];
       final a = _Region('a');
       final b = _Region('b');
-      final binding = TreeBinding()
+      final binding = TreeBinding(owner: RecordingBuildOwner())
         ..attachRoot(
           Stage(
             width: 3,
@@ -293,7 +296,7 @@ void main() {
       b
         ..text = 'B'
         ..markNeedsPaint();
-      expect(binding.pump, throwsStateError);
+      expect(reportedBy(binding, binding.pump), [isA<StateError>()]);
 
       for (var i = 0; i < 3; i++) {
         binding.scheduleFrame();
@@ -310,7 +313,7 @@ void main() {
         late _LiveState a;
         late _LiveState c;
         final region = _Region('a0');
-        final binding = TreeBinding()
+        final binding = TreeBinding(owner: RecordingBuildOwner())
           ..attachRoot(
             Stage(
               width: 10,
@@ -332,7 +335,7 @@ void main() {
         }
         a.set(1);
         c.set(1);
-        expect(binding.pump, throwsStateError);
+        expect(reportedBy(binding, binding.pump), [isA<StateError>()]);
 
         binding.scheduleFrame();
         await pumpEventQueue();
@@ -349,7 +352,7 @@ void main() {
       final b = _Region('b1');
       final sink = RecordingSink();
       final children = [_Painted(a), _Painted(b)];
-      final binding = TreeBinding()
+      final binding = TreeBinding(owner: RecordingBuildOwner())
         ..attachRoot(
           _Live(
             (s) => above = s,
@@ -363,7 +366,7 @@ void main() {
         ..text = 'a3'
         ..markNeedsPaint()
         ..markNeedsLayout();
-      expect(binding.pump, throwsStateError);
+      expect(reportedBy(binding, binding.pump), [isA<StateError>()]);
       await pumpEventQueue();
 
       above.set(1);
@@ -564,7 +567,7 @@ void main() {
     test('later siblings blanked by the paint of an ancestor, and not dirty '
         'themselves, are painted by the next frame asked for', () {
       final region = _Region('b');
-      final binding = TreeBinding()
+      final binding = TreeBinding(owner: RecordingBuildOwner())
         ..attachRoot(
           Stage(
             width: 4,
@@ -577,7 +580,7 @@ void main() {
       final stage = binding.rootElement! as StageElement;
       stage.region.markNeedsPaint();
       region.beforePaint = _throwOnce();
-      expect(binding.pump, throwsStateError);
+      expect(reportedBy(binding, binding.pump), [isA<StateError>()]);
 
       region.markNeedsPaint();
       binding
@@ -591,7 +594,7 @@ void main() {
         'relayout that serves it', () {
       final a = _Region('a')..rows = 2;
       final b = _Region('b');
-      final binding = TreeBinding()
+      final binding = TreeBinding(owner: RecordingBuildOwner())
         ..attachRoot(
           Stage(
             width: 4,
@@ -605,7 +608,7 @@ void main() {
         ..rows = 1
         ..markNeedsLayout();
       b.onLayout = _throwOnce();
-      expect(binding.pump, throwsStateError);
+      expect(reportedBy(binding, binding.pump), [isA<StateError>()]);
 
       binding
         ..pump()
@@ -659,12 +662,13 @@ void main() {
           _Hooked(region, [for (var i = 0; i < count; i++) Text('t$i')]),
         ],
       );
-      final binding = TreeBinding()..attachRoot(tree(1));
+      final binding = TreeBinding(owner: RecordingBuildOwner())
+        ..attachRoot(tree(1));
       addTearDown(binding.dispose);
       final stage = binding.rootElement! as StageElement;
       region.throwOnce = true;
       stage.update(tree(2));
-      expect(binding.pump, throwsStateError);
+      expect(reportedBy(binding, binding.pump), [isA<StateError>()]);
 
       for (var i = 0; i < 3; i++) {
         stage.update(tree(2)); // every region is rebuilt and marked
