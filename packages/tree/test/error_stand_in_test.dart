@@ -370,10 +370,16 @@ void main() {
         ),
       );
       final reports = owner.takeErrors();
-      expect(reports.first.exception, _stateError('build'));
+      // The part asks for one more stand-in, which fails too and is held above.
+      expect(reports.map((report) => report.exception), [
+        _stateError('build'),
+        _stateError('init'),
+        _stateError('init'),
+      ]);
+      expect(surface.asked, reports.take(2));
       expect(
         _childOf(elementOf<_StandInPart>()).component,
-        isA<ErrorComponent>(),
+        _errorComponentOf(reports.last),
       );
     });
   });

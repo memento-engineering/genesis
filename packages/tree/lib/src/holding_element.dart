@@ -19,9 +19,9 @@ import 'render_tree.dart';
 /// it again because of it. Its next ordinary rebuild drops the stand-in and
 /// mounts the child fresh.
 ///
-/// A renderer that throws instead of returning a stand-in, and a stand-in that
-/// cannot mount, are not held here: that error leaves the element as the error
-/// of a hook does.
+/// A renderer that throws instead of returning a stand-in is not held here:
+/// that error leaves the element as the error of a hook does. So does the
+/// error of a stand-in that cannot mount, after at most one more was tried.
 ///
 /// What the element runs outside [rebuildChild] is not held here. The hooks
 /// of a state are such calls: their error leaves the element, for the nearest
