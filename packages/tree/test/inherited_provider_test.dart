@@ -41,6 +41,9 @@ final class _Script {
   _Hook? onDependencies;
   void Function(_RecordingState state, _Recording old)? onUpdate;
   _Hook? onBuild;
+
+  /// What `buildWithChild` returns for the child it is given.
+  Component Function(Component child)? wrap;
   _Hook? onDispose;
   void Function(_RecordingState state, _Foo? value)? onDisposeValue;
   bool Function(_Foo? previous, _Foo? current)? notify;
@@ -97,7 +100,7 @@ final class _RecordingState extends InheritedProviderState<_Foo?, _Recording> {
   Component buildWithChild(BuildContext context, Component child) {
     _log.add('buildWithChild');
     _script.onBuild?.call(this);
-    return child;
+    return _script.wrap?.call(child) ?? child;
   }
 
   @override
@@ -111,6 +114,24 @@ final class _RecordingState extends InheritedProviderState<_Foo?, _Recording> {
     _log.add('dispose');
     _script.onDispose?.call(this);
   }
+}
+
+/// Provides [value], and keeps the default of `updateShouldNotify`.
+final class _Plain extends InheritedProvider<_Foo> {
+  const _Plain(this.value, {super.child});
+
+  final _Foo value;
+
+  @override
+  InheritedProviderState<_Foo, _Plain> createState() => _PlainState();
+}
+
+final class _PlainState extends InheritedProviderState<_Foo, _Plain> {
+  @override
+  void initState() => setValue(component.value);
+
+  @override
+  void didUpdateComponent(_Plain oldComponent) => setValue(component.value);
 }
 
 /// Watches `_Foo?`, records what each build read, and records its disposal.
@@ -437,6 +458,30 @@ void main() {
     });
   });
 
+  group('buildWithChild', () {
+    test('puts what it returns between the provider and its child, at mount '
+        'and in every rebuild', () {
+      var wrapper = 'first';
+      final script = _Script()
+        ..wrap = (child) => Node(wrapper, children: [child]);
+      final owner = _owner();
+      final root = owner.mountRoot(_Recording(script, child: const Leaf('x')));
+
+      // Everything beneath the provider, which is the root.
+      List<Element> beneath() =>
+          elementsWhere(root, (e) => !identical(e, root));
+      final mounted = beneath();
+      expect(mounted, [isA<NodeElement>(), isA<LeafElement>()]);
+      expect((mounted.first.component as Node).name, 'first');
+
+      wrapper = 'second';
+      script.state.context.markNeedsRebuild();
+      owner.flush();
+      expect(beneath(), [same(mounted.first), same(mounted.last)]);
+      expect((mounted.first.component as Node).name, 'second');
+    });
+  });
+
   group('a value set in initState', () {
     test("is read by the child's first build", () {
       final script = _Script()..onInit = (state) => state.set(_Foo('1'));
@@ -512,6 +557,26 @@ void main() {
         },
       );
 
+      test('the value that waits already, asked for again, is not disposed and '
+          'is delivered', () async {
+        final next = _Foo('2');
+        final script = _Script()..onInit = (state) => state.set(_Foo('1'));
+        final seen = <String?>[];
+        final driver = create();
+        driver.mount(_Recording(script, child: _Watcher(seen)));
+
+        script.state
+          ..set(next)
+          ..set(next);
+        expect(script.disposals, isEmpty);
+
+        await _microtasks();
+        driver.flush();
+        expect(seen, ['1', '2']);
+        expect(script.state.value, same(next));
+        expect(script.disposals, ['disposeValue 1']);
+      });
+
       test('the value already held discards the one that waits: that one is '
           'disposed at once and no dependent is rebuilt', () async {
         final held = _Foo('held');
@@ -585,6 +650,18 @@ void main() {
       });
     });
   }
+
+  test('a change from outside the hooks on a TreeBinding is delivered by a '
+      'pump that comes before any microtask', () {
+    final script = _Script()..onInit = (state) => state.set(_Foo('1'));
+    final seen = <String?>[];
+    final driver = _BindingDriver()
+      ..mount(_Recording(script, child: _Watcher(seen)));
+
+    script.state.set(_Foo('2'));
+    driver.flush();
+    expect(seen, ['1', '2']);
+  });
 
   group('a waiting change', () {
     test('is taken before the hooks of a rebuild made for another reason, and '
@@ -873,6 +950,54 @@ void main() {
       expect(script.disposals, ['disposeValue 1']);
     });
 
+    test('each of two replaced in one flush goes, also when the disposal of '
+        'both throws, and the owner gets one report for each', () {
+      final script = _Script()
+        ..onInit = ((state) => state.set(_Foo('1')))
+        ..onDisposeValue = (_, value) => throw _Boom('$value');
+      final owner = _ReportingOwner();
+      addTearDown(owner.dispose);
+      owner.mountRoot(_Recording(script, child: const Leaf('x')));
+      script.onBuild = (state) => state
+        ..set(_Foo('2'))
+        ..set(_Foo('3'));
+
+      script.state.context.markNeedsRebuild();
+      owner.flush();
+      expect(
+        script.disposals,
+        unorderedEquals(['disposeValue 1', 'disposeValue 2']),
+      );
+      expect([
+        for (final report in owner.reports) (report.exception as _Boom).where,
+      ], unorderedEquals(['1', '2']));
+      expect(script.state.value, _Foo('3'));
+    });
+
+    test('one held at unmount that a flush which threw still owes a disposal '
+        'goes once', () {
+      final value = _Foo('1');
+      final script = _Script()..onInit = (state) => state.set(value);
+      late HostState host;
+      final owner = _owner();
+      owner.mountRoot(
+        Host(
+          _Recording(script, child: const Leaf('x')),
+          (state) => host = state,
+        ),
+      );
+      script.onUpdate = (state, _) => state
+        ..clear()
+        ..set(value);
+
+      host.show(_Recording(script, config: 'b', child: const Bomb()));
+      expect(owner.flush, throwsStateError);
+      expect(script.disposals, isEmpty);
+
+      owner.unmountRoot();
+      expect(script.disposals, ['disposeValue 1']);
+    });
+
     test('at unmount: every state beneath, then dispose, then the value '
         'held', () {
       final script = _Script()
@@ -1011,6 +1136,84 @@ void main() {
       // One element has one State, and none was disposed.
       expect(_watcherElement(root), same(watcher));
       expect(states, isEmpty);
+    });
+
+    test('without an override of updateShouldNotify, nobody of an equal value '
+        'and everybody of an unequal one', () {
+      final equal = _Foo('1');
+      final seen = <String?>[];
+      final watcher = _Watcher(seen);
+      late HostState host;
+      final owner = _owner();
+      final root = owner.mountRoot(
+        Host(_Plain(_Foo('1'), child: watcher), (state) => host = state),
+      );
+
+      host.show(_Plain(equal, child: watcher));
+      owner.flush();
+      expect(seen, ['1']);
+      expect(_watcherElement(root).context.read<_Foo>(), same(equal));
+
+      host.show(_Plain(_Foo('2'), child: watcher));
+      owner.flush();
+      expect(seen, ['1', '2']);
+    });
+
+    test('everybody, also when marking the first of them throws', () {
+      final script = _Script()..onInit = (state) => state.set(_Foo('1'));
+      final first = <String?>[];
+      final second = <String?>[];
+      final child = Node('n', children: [_Watcher(first), _Watcher(second)]);
+      late HostState host;
+      final owner = _owner();
+      owner.mountRoot(
+        Host(_Recording(script, child: child), (state) => host = state),
+      );
+      final next = _Foo('2');
+      script.onUpdate = (state, _) => state.set(next);
+      host.show(_Recording(script, config: 'b', child: child));
+
+      var throws = true;
+      owner.onNeedsFlush = () {
+        if (!throws) return;
+        throws = false;
+        throw const _Boom('driver');
+      };
+      expect(owner.flush, throwsA(isA<_Boom>()));
+      expect(throws, isFalse);
+      expect(script.disposals, isEmpty);
+
+      owner.flush();
+      expect(first, ['1', '2']);
+      expect(second, ['1', '2']);
+      expect(script.disposals, ['disposeValue 1']);
+    });
+
+    test('everybody, also when announcing the disposal of the replaced value '
+        'throws', () {
+      final script = _Script()..onInit = (state) => state.set(_Foo('1'));
+      final seen = <String?>[];
+      final child = _Watcher(seen);
+      final owner = _owner();
+      final root = owner.mountRoot(_Recording(script, child: child));
+      final next = _Foo('2');
+      script.onUpdate = (state, _) => state.set(next);
+
+      var throws = true;
+      owner.onNeedsFlush = () {
+        if (!throws) return;
+        throws = false;
+        throw const _Boom('driver');
+      };
+      // Outside a flush the disposal is announced, before any mark.
+      expect(
+        () => root.update(_Recording(script, config: 'b', child: child)),
+        throwsA(isA<_Boom>()),
+      );
+
+      owner.flush();
+      expect(seen, ['1', '2']);
+      expect(script.disposals, ['disposeValue 1']);
     });
 
     test('nobody of clearValue or setValue(null) where none is held', () async {

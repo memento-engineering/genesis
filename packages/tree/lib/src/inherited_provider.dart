@@ -315,10 +315,28 @@ final class InheritedProviderElement<T> extends InheritedElementBase
     _held = next;
     _changeWaits = false;
     _waiting = null;
-    if (previous != null) _oweDisposal(previous);
-    if (!notify) return;
-    for (final dependent in List.of(_dependents)) {
-      dependent.dependencyChanged();
+    // Each of these may announce a flush, and the callback of the driver may
+    // throw. The value is held by now, so a retry finds nothing to change and
+    // tells nobody: everyone is told here, and the first error leaves last.
+    Object? firstError;
+    StackTrace? firstStackTrace;
+    void attempt(VoidCallback work) {
+      try {
+        work();
+      } catch (error, stackTrace) {
+        firstError ??= error;
+        firstStackTrace ??= stackTrace;
+      }
+    }
+
+    if (previous != null) attempt(() => _oweDisposal(previous));
+    if (notify) {
+      for (final dependent in List.of(_dependents)) {
+        attempt(dependent.dependencyChanged);
+      }
+    }
+    if (firstError != null) {
+      Error.throwWithStackTrace(firstError!, firstStackTrace!);
     }
   }
 
