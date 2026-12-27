@@ -10,7 +10,10 @@ library;
 export 'package:genesis_foundation/genesis_foundation.dart';
 export 'package:state_notifier/state_notifier.dart'
     show
+        DependencyNotFoundException,
         ErrorListener,
+        Locator,
+        LocatorMixin,
         RemoveListener,
         StateNotifier,
         StateNotifierListenerError;

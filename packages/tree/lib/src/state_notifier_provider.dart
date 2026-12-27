@@ -53,6 +53,57 @@ import 'single_child.dart';
 /// provider to a [StateNotifierProvider.value] one, or back, throws a
 /// [StateError]. Change the type or the key to remount instead.
 ///
+/// **A notifier that needs other values.** A notifier reaches what is provided
+/// above it by mixing in [LocatorMixin]:
+///
+/// ```dart
+/// class Chat extends StateNotifier<int> with LocatorMixin {
+///   Chat() : super(0);
+///
+///   Room? _room;
+///
+///   @override
+///   void update(Locator watch) {
+///     final room = watch<Room>();
+///     if (identical(room, _room)) return;
+///     _room?.leave();
+///     _room = room..join();
+///   }
+///
+///   void send(String text) {
+///     read<Outbox>().add(text);
+///     state++;
+///   }
+///
+///   @override
+///   void dispose() {
+///     _room?.leave();
+///     super.dispose();
+///   }
+/// }
+/// ```
+///
+/// The provider drives a notifier that `create` returned, in the order
+/// `create`, `initState()`, `update(watch)`, before the subtree is built. A
+/// state set in either call is what that build reads. `update` runs again when
+/// something it watched has changed, and not when only the parent rebuilt.
+///
+/// - `read` returns the nearest value and registers nothing. Use it in the
+///   notifier's methods and in its `initState()`.
+/// - `watch`, which `update` is given, returns the nearest value and binds the
+///   provider to it.
+///
+/// When no provider of the type is in scope, or the nearest one holds no
+/// value, both throw a [DependencyNotFoundException] for a non-nullable type
+/// argument and return null for a nullable one.
+///
+/// `read` throws a [StateError] inside `update`, and once the provider has left
+/// the tree, so in the notifier's `dispose` too. A `watch` that is kept and
+/// called after its `update` returned throws one as well. A notifier that must
+/// call something at its disposal takes it with `watch` in `update`, keeps it,
+/// replaces it when `update` runs again, and calls what it kept from `dispose`,
+/// as `Chat` does with its room.
+///
 /// **Delivery.** A change of state waits, and nothing happens in the tree
 /// inside the call that makes it, so a notifier may change while the tree is
 /// building. The change is delivered shortly after. In a tree mounted by a
@@ -78,6 +129,11 @@ final class StateNotifierProvider<
   /// has a listener is provided by something else and would be disposed twice,
   /// so it throws a [StateError], and the notifier is not disposed. Use
   /// [StateNotifierProvider.value] for a notifier that something else owns.
+  ///
+  /// A notifier that mixes in [LocatorMixin] is given its `read` after
+  /// [create] returned, so a dependency mocked inside [create] with
+  /// `debugMockDependency` is replaced. One mocked in the notifier's
+  /// `initState()` or later stays.
   const StateNotifierProvider({
     required Controller Function(BuildContext context) create,
     super.child,
@@ -90,6 +146,9 @@ final class StateNotifierProvider<
   ///
   /// The tree never disposes it. Updating the provider with another notifier
   /// provides that one and its state, and stops listening to the old one.
+  ///
+  /// It does not drive a notifier that mixes in [LocatorMixin]: the notifier
+  /// gets no `read`, no `initState()` and no `update` from this provider.
   const StateNotifierProvider.value({
     required Controller value,
     super.child,
@@ -122,6 +181,10 @@ final class _StateNotifierProviderState<
   // the new configuration is in place, so the current one cannot be asked.
   bool _owns = false;
 
+  // The created notifier, when it takes its dependencies from the tree.
+  // Null for a notifier without the mixin and for every adopted one.
+  LocatorMixin? _located;
+
   @override
   void initState() {
     if (component._adopts) {
@@ -139,6 +202,51 @@ final class _StateNotifierProviderState<
     }
     _owns = true;
     setValue(created);
+    // Held by now, so a hook of the notifier that throws leaves it to the
+    // unwind, which disposes it.
+    final Object notifier = created;
+    if (notifier is! LocatorMixin) return;
+    _located = notifier;
+    notifier.read = _read;
+    // ignore: invalid_use_of_protected_member
+    notifier.initState();
+  }
+
+  T _read<T>() => _locate<T>(listen: false);
+
+  T _locate<T>({required bool listen}) {
+    final value = Provider.of<T?>(context, listen: listen);
+    if (value == null && null is! T) throw DependencyNotFoundException<T>();
+    return value as T;
+  }
+
+  @override
+  void didChangeDependencies() {
+    final notifier = _located;
+    if (notifier == null) return;
+    var updating = true;
+    T watch<T>() {
+      if (!updating) {
+        throw StateError(
+          'watch<$T>() called after the update it was given to returned. '
+          'Call it inside update, and keep what it returned.',
+        );
+      }
+      return _locate<T>(listen: true);
+    }
+
+    // ignore: invalid_use_of_protected_member
+    final locator = notifier.read;
+    notifier.read = <T>() => throw StateError(
+      'read<$T>() called inside update. Use the watch that update is given.',
+    );
+    try {
+      // ignore: invalid_use_of_protected_member
+      notifier.update(watch);
+    } finally {
+      updating = false;
+      notifier.read = locator;
+    }
   }
 
   @override
