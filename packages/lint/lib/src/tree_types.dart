@@ -31,14 +31,23 @@ bool isTreeSubtype(InterfaceElement? element, String name) {
   );
 }
 
-/// Whether [node] is the build method of a `genesis_tree` `Component` or
-/// `State` subclass.
+/// Whether [node] is a build: the build method of a `genesis_tree` `Component`
+/// or `State` subclass, or `buildWithChild` of an `InheritedProviderState`
+/// subclass, which is the state of a provider.
+///
+/// The rules that look into the body of a build, `no_effects_in_build` and
+/// `watch_not_read_in_build`, share this definition. A method named `build` on
+/// an `InheritedProviderState` is no build, because the tree never calls it.
 bool isTreeBuildMethod(MethodDeclaration node) {
   if (node.isStatic || node.isGetter || node.isSetter) return false;
-  if (!buildMethodNames.contains(node.name.lexeme)) return false;
+  final name = node.name.lexeme;
+  if (!buildMethodNames.contains(name)) return false;
   final owner = node.declaredFragment?.element.enclosingElement;
   if (owner is! InterfaceElement) return false;
-  return isTreeSubtype(owner, 'Component') || isTreeSubtype(owner, 'State');
+  return isTreeSubtype(owner, 'Component') ||
+      isTreeSubtype(owner, 'State') ||
+      (name == 'buildWithChild' &&
+          isTreeSubtype(owner, 'InheritedProviderState'));
 }
 
 /// The name to report [node] at when it is a provider read, or null when it is

@@ -240,6 +240,49 @@ class Reader extends StatelessComponent {
     ]);
   }
 
+  Future<void> test_provider_state_read_in_build_with_child() async {
+    const source =
+        _preamble +
+        r'''
+class ConfigProvider extends InheritedProvider<Config> {
+  @override
+  ConfigProviderState createState() => ConfigProviderState();
+}
+
+class ConfigProviderState
+    extends InheritedProviderState<Config, ConfigProvider> {
+  @override
+  Component buildWithChild(BuildContext context, Component child) =>
+      Leaf(context.read<Config>());
+}
+''';
+    await assertDiagnostics(source, [
+      lint(source.indexOf('read<Config>'), 'read'.length),
+    ]);
+  }
+
+  Future<void> test_provider_state_read_in_init_state_is_silent() async {
+    await assertNoDiagnostics(
+      _preamble +
+          r'''
+void use(Config config) {}
+
+class ConfigProvider extends InheritedProvider<Config> {
+  @override
+  ConfigProviderState createState() => ConfigProviderState();
+}
+
+class ConfigProviderState
+    extends InheritedProviderState<Config, ConfigProvider> {
+  @override
+  void initState() {
+    use(context.read<Config>());
+  }
+}
+''',
+    );
+  }
+
   Future<void> test_lookalike_reads_are_silent() async {
     await assertNoDiagnostics(r'''
 import 'package:genesis_tree/genesis_tree.dart';
