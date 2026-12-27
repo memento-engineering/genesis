@@ -14,7 +14,8 @@ register:
   obsoletes: []
   updates: []
   obsoleted-by: null
-  updated-by: []
+  updated-by:
+    - a-provider-is-one-inherited-element-on-a-public-base
   bead: "genesis-oqz"
   legacy-id: null
 ---

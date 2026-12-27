@@ -11,7 +11,7 @@ register:
   surfaces:
     - "packages/tree/lib/src/element.dart"
     - "packages/tree/lib/src/build_owner.dart"
-    - "packages/tree/lib/src/provider.dart"
+    - "{packages/tree/lib/src/provider.dart,packages/tree/lib/src/inherited_provider.dart,packages/tree/lib/src/proxy_provider.dart}"
     - "packages/tree/lib/src/lifecycle_provider.dart"
   obsoletes: []
   updates:

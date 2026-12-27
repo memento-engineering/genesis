@@ -9,7 +9,7 @@ register:
   spec: 1
   slug: "a-kept-handle-is-watched-and-nothing-is-looked-up-at-disposal"
   surfaces:
-    - "packages/tree/lib/src/provider.dart"
+    - "{packages/tree/lib/src/provider.dart,packages/tree/lib/src/inherited_provider.dart,packages/tree/lib/src/proxy_provider.dart}"
     - "packages/tree/lib/src/stateful.dart"
     - "packages/tree/lib/src/element.dart"
     - "packages/tree/lib/src/build_context.dart"
@@ -19,7 +19,8 @@ register:
     - "lifecycle-phase-guard-is-public-tree-api"
     - "release-mode-tree-invariants-throw-in-release"
   obsoleted-by: null
-  updated-by: []
+  updated-by:
+    - a-provider-is-one-inherited-element-on-a-public-base
   bead: "genesis-ztf"
   legacy-id: null
 ---
