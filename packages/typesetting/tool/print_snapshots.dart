@@ -11,8 +11,8 @@ import '../test/src/fixtures.dart';
 
 Future<void> main() async {
   final fx = LocalityFixture(sink: RecordingSink());
-  final owner = BuildOwner();
-  final stage = owner.mountRoot(fx.stageSeed) as StageElement;
+  final binding = TreeBinding()..attachRoot(fx.stageSeed);
+  final stage = binding.rootElement! as StageElement;
   stdout.writeln('--- initialSnapshot ---');
   stdout.writeln(stage.grid.frontToString().trimRight());
 
@@ -26,6 +26,6 @@ Future<void> main() async {
 
   stdout.writeln('--- finalSnapshot ---');
   stdout.writeln(stage.grid.frontToString().trimRight());
-  owner.dispose();
+  binding.dispose();
   await fx.dispose();
 }

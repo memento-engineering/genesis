@@ -12,7 +12,8 @@ register:
   obsoletes: []
   updates: []
   obsoleted-by: null
-  updated-by: []
+  updated-by:
+    - typesetting-is-a-renderer-on-the-shared-render-tree
   bead: null
   legacy-id: "ADR-0004"
 ---

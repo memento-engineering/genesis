@@ -2,7 +2,7 @@
 
 A framework-agnostic, **bare-VM** `Component` → `Element` keyed-reconcile engine —
 Flutter's element/reconciliation model extracted to pure Dart — and the layers
-built on it: a measurement domain, schema-first codegen, the A2UI v0.9 wire
+built on it: a data renderer, schema-first codegen, the A2UI v0.9 wire
 format, a terminal render backend, and an enforce/reject action substrate.
 
 genesis is positioned as the **substrate and framework-agnostic renderer for the
@@ -17,7 +17,7 @@ observation, live processes). See ["The artifact layer — deliberately not
 shipped"](packages/tree/README.md#the-artifact-layer--deliberately-not-shipped)
 in the `tree` README, and
 [`docs/design/artifact-layer-extension-pattern.md`](docs/design/artifact-layer-extension-pattern.md)
-for the four pieces a consumer defines, with `typesetting`, `perception`, and
+for the four pieces a consumer defines, with `typesetting` and
 the_grid's Allocation Tree walked end to end.
 
 > **Status: pre-1.0.** The engine and domains are well-tested and ADR-grounded,
@@ -29,8 +29,7 @@ the_grid's Allocation Tree walked end to end.
 
 | Package (dir · pub name) | What it is |
 |---|---|
-| `tree` · `genesis_tree` | the engine — `Component` (immutable config) → `Element` (mounted node), `BuildContext` (a *separate* capability handle, never the element), `BuildOwner` (scheduler), keyed reconcile, and an experimental composition layer (`Stateless`/`Stateful`/`State`, `InheritedComponent`, `Watch`, `HookComponent` — hooks, `MultiChildComponent`, and the `SingleChildComponent`/`Nest` chain) |
-| `perception` · `genesis_perception` | the measurement domain, rebuilt on the tree spine by subclassing |
+| `tree` · `genesis_tree` | the engine — `Component` (immutable config) → `Element` (mounted node), `BuildContext` (a *separate* capability handle, never the element), `BuildOwner` (scheduler), keyed reconcile, and an experimental composition layer (`Stateless`/`Stateful`/`State`, `InheritedComponent`, `Watch`, `HookComponent` — hooks, `MultiChildComponent`, and the `SingleChildComponent`/`Nest` chain); plus the data renderer (`data.dart`), which writes a tree of `Node`, `Field` and `Sequence` as JSON, markdown or XML |
 | `taxonomy` · `genesis_taxonomy` | schema-first node catalog → a Dart factory registry **and** an LLM tool schema (codegen, one source of truth) |
 | `dialogue` · `genesis_dialogue` | the A2UI v0.9 wire: the `updateComponents` codec, a receive-side surface that reconciles re-emissions by key, and `action`-message parsing |
 | `typesetting` · `genesis_typesetting` | a bare-VM cell/ANSI render backend — render-bearing tree vocabulary (a terminal A2UI renderer Flutter structurally can't offer) |
@@ -41,7 +40,7 @@ Plus `apps/console` (`genesis_console`, `publish_to: none`) — the terminal
 driver app that renders an A2UI surface to a character grid and drives it from
 natural language.
 
-The dependency arc: `tree` ← `perception`; `taxonomy` (codegen); `dialogue`
+The dependency arc: `tree` (the engine); `taxonomy` (codegen); `dialogue`
 (consumes `taxonomy` + `tree`); `typesetting` (render backend on `tree`);
 `consent` (consumes `dialogue` + `taxonomy` + the live tree); `tmux` sits
 off-spine (no `genesis_*` dependencies).
@@ -85,9 +84,9 @@ Read the foundations entry before changing anything structural.
 
 The `tree` **composition layer** (`Stateless`/`Stateful`/`State`,
 `InheritedComponent`, `Watch`, `HookComponent`, `MultiChildComponent`, `SingleChildComponent`/`Nest`)
-is marked EXPERIMENTAL and may change before 1.0. The core spine
-(`Component`/`Element`/`BuildContext`/`BuildOwner`/keyed reconcile) and the measurement
-domain are stable in shape. Deferred surface and the 1.0 boundary are tracked
+and its data renderer are marked EXPERIMENTAL and may change before 1.0. The core
+spine (`Component`/`Element`/`BuildContext`/`BuildOwner`/keyed reconcile) is stable
+in shape. Deferred surface and the 1.0 boundary are tracked
 in [`docs/release-scope.md`](docs/release-scope.md).
 
 ## Releasing

@@ -1,19 +1,21 @@
-// Locks the render-scope key invariant: a render container wraps each child to
-// thread the render-parent link, and that wrapper must NOT shadow the child's
-// own key. If it did, a key-based tree lookup (e.g. an action router resolving
-// an A2UI component id to its single element) would find two elements for one
-// id. These tests assert one-element-per-key under Stage/Box AND that keyed
-// reconcile through the wrapper still preserves identity across a reorder.
+// Locks the key invariant of a render container: a keyed child is the one
+// element that answers to its key. If another did, a key-based tree lookup
+// (e.g. an action router resolving an A2UI component id to its single element)
+// would find two elements for one id. These tests assert one-element-per-key
+// under Stage/Box AND that keyed reconcile preserves identity across a
+// reorder.
 import 'package:genesis_tree/genesis_tree.dart';
+import 'package:genesis_tree/rendering.dart';
 import 'package:genesis_typesetting/genesis_typesetting.dart';
 import 'package:test/test.dart';
 
 void main() {
-  group('render-scope key does not shadow the child key', () {
+  group('a keyed child is the one element that answers to its key', () {
     test('exactly one mounted element answers to each child key under a '
         'render container', () {
-      final owner = BuildOwner();
-      final root = owner.mountRoot(
+      final binding = TreeBinding();
+      addTearDown(binding.dispose);
+      binding.attachRoot(
         Stage(
           width: 40,
           height: 12,
@@ -27,23 +29,23 @@ void main() {
           ],
         ),
       );
+      final root = binding.rootElement!;
 
       final mounted = _walk(root);
 
-      // The component elements each answer to their key exactly once — the
-      // render-scope wrappers carry a distinct, namespaced key.
+      // The component elements each answer to their key exactly once.
       expect(_countKey(mounted, 'b1'), 1, reason: 'Box element keyed b1');
       expect(_countKey(mounted, 't1'), 1, reason: 'Text element keyed t1');
 
-      // Sanity: the keyed element found for each id is the real render element,
-      // not an inherited-value wrapper.
+      // Sanity: the keyed element found for each id is the render element.
       expect(_branchKeyed(mounted, 'b1'), isA<RenderElement>());
       expect(_branchKeyed(mounted, 't1'), isA<RenderElement>());
     });
 
     test('keyed children directly under the Stage are single-keyed', () {
-      final owner = BuildOwner();
-      final root = owner.mountRoot(
+      final binding = TreeBinding();
+      addTearDown(binding.dispose);
+      binding.attachRoot(
         Stage(
           width: 40,
           height: 12,
@@ -54,6 +56,7 @@ void main() {
           ],
         ),
       );
+      final root = binding.rootElement!;
 
       final mounted = _walk(root);
       expect(_countKey(mounted, 'x1'), 1);
@@ -61,26 +64,27 @@ void main() {
     });
   });
 
-  test('keyed reconcile through the render scope preserves identity across a '
-      'reorder', () {
-    final owner = BuildOwner();
+  test('keyed reconcile under a render container preserves identity across '
+      'a reorder', () {
+    final binding = TreeBinding();
+    addTearDown(binding.dispose);
     final sink = _NullSink();
     Stage scene(List<Component> kids) =>
         Stage(width: 40, height: 12, sink: sink, children: kids);
 
-    final root = owner.mountRoot(
+    binding.attachRoot(
       scene([
         Box(title: 'A', key: ValueKey('a')),
         Box(title: 'B', key: ValueKey('b')),
       ]),
     );
+    final root = binding.rootElement!;
 
     final beforeA = _branchKeyed(_walk(root), 'a');
     final beforeB = _branchKeyed(_walk(root), 'b');
 
     // Reorder the two keyed children. Keyed reconcile must move each element to
-    // its new slot WITHOUT remounting — proving the namespaced wrapper key
-    // still drives correct keyed matching.
+    // its new slot WITHOUT remounting.
     root.update(
       scene([
         Box(title: 'B', key: ValueKey('b')),

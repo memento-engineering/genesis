@@ -12,7 +12,9 @@ register:
   obsoletes: []
   updates: []
   obsoleted-by: null
-  updated-by: []
+  updated-by:
+    - a-binding-drives-the-frame-and-each-renderer-has-its-own-vocabulary
+    - typesetting-is-a-renderer-on-the-shared-render-tree
   bead: null
   legacy-id: "A37"
 ---

@@ -6,22 +6,20 @@ this repo.
 ## Repo position
 
 **genesis is the shared substrate** — the Seed/Branch/keyed-reconcile engine
-extracted from Flutter (package `tree`) plus the measurement domain built on
-it (package `perception`). It owns the engine; its consumers own their
-domains:
+extracted from Flutter, with the data renderer that ships beside it (package
+`tree`), and the layers built on it. It owns the engine; its consumers own
+their domains:
 
-- `com.nicospencer/lenny` — the testing harness, via `perception`
+- `com.nicospencer/lenny` — the testing harness, via the data renderer of `tree`
 - `engineering.memento/the_grid` — the platform SDK
 
 Consumers wire in via sibling-checkout path dependencies during development,
 switching to git refs/tags at stabilization (ADR-0001 Decision 8). Design
-lineage: lenny ADR 0001 (declarative perception framework), which migrates
-here with the code.
+lineage: lenny ADR 0001 (declarative perception framework).
 
 | Package (dir · pub name) | Contents |
 |---|---|
-| `packages/tree` · `genesis_tree` | the engine: `Seed` → `Branch`, `TreeContext` (separate handle), `TreeOwner`, keyed reconcile |
-| `packages/perception` · `genesis_perception` | the measurement domain, rebuilt on the tree spine by subclassing |
+| `packages/tree` · `genesis_tree` | the engine: `Seed` → `Branch`, `TreeContext` (separate handle), `TreeOwner`, keyed reconcile; plus the frame (`TreeBinding`), the render-tree base (`rendering.dart`) and the data renderer (`data.dart`) |
 | `packages/taxonomy` · `genesis_taxonomy` | schema-first node catalog → a Dart factory registry **and** an LLM tool schema (codegen, one source of truth) |
 | `packages/typesetting` · `genesis_typesetting` | a bare-VM cell/ANSI render backend — render-bearing tree vocabulary for a terminal A2UI renderer |
 | `packages/dialogue` · `genesis_dialogue` | the A2UI v0.9 wire: the `updateComponents` codec, a receive-side surface that reconciles re-emissions by key, `action`-message parsing |
@@ -34,7 +32,7 @@ natural language.
 
 Naming scheme (register A16): pubspec names carry a `genesis_` prefix so we
 never squat generic pub names; directories stay short; **no `Genesis*` type
-prefixes** — `Seed`/`Branch`/`Perception` stay unprefixed. Package names are
+prefixes** — `Seed`/`Branch` stay unprefixed. Package names are
 human faculties/crafts/achievements, never agent-nouns (`typesetting`, not
 `etcher`).
 
@@ -118,17 +116,45 @@ publishing under the `memento.engineering` verified publisher, then tag
   docs, or names — the seam word is **extension** (e.g. `CatalogExtension`).
   "Plugin" is reserved for third-party artifacts named that way by their own
   ecosystems (e.g. Flutter platform-channel plugins).
-- **Fixtures (register A22):** do not invent fixture node vocabularies —
-  expression-row tests/demos dev-depend on `genesis_perception` and use
-  `Node`/`Field`. A11 is one-directional: perception never imports the
-  expression row; the reverse is fine in test code.
+- **Fixtures (register A22):** do not invent a data vocabulary for fixtures —
+  tests and demos take `Node`, `Field` and `Sequence` from
+  `package:genesis_tree/data.dart`.
 - **Branch purity (ADR-0001 D3, register A31):** `Branch` stays identity +
   keyed reconcile + dirtiness + one abstract rebuild hook. Never add
   render/gesture/`addPostFrameCallback`/timer/listener machinery to `Branch` —
   build, state, effects, and scheduling live in composition subclasses
-  (`ComponentBranch`/`State`/`Sprout`) or domains. Inherited-value propagation
-  is the one sanctioned base exception (a structural query, lazily allocated).
+  (`ComponentBranch`/`State`/`Sprout`) or domains. The base carries two
+  sanctioned exceptions: inherited-value propagation (a structural query,
+  lazily allocated), and the element lifecycle (`deactivate`, `activate`,
+  `deactivateChild`, `forgetChild`), which lets an element move by a
+  `GlobalKey` (`genesis#element-takes-flutters-inactive-lifecycle`).
   The seam word from spike 5 holds: actions live on the element, not in `tree`.
+- **Render tree (`genesis#the-render-tree-is-a-third-tree-that-only-shows`):**
+  what is shown is a third tree of `RenderObject`s that only shows. A renderer
+  subclasses the base in `package:genesis_tree/rendering.dart`; `Element` and
+  `BuildOwner` import nothing of it. No build reads a render object, and a
+  render object holds no resource. A `TreeBinding` drives the frame (build,
+  render, paint), so a renderer's root never claims `BuildOwner.onNeedsFlush`.
+  A frame that throws rethrows once and schedules nothing: never add a retry,
+  and a renderer reports work it still owes through `RenderOwner.needsPaint`
+  (`genesis#typesetting-split-build-calls-made-without-the-owner`).
+- **Element lifecycle (`genesis#element-takes-flutters-inactive-lifecycle`):**
+  reconcile deactivates what it drops and the end of the flush unmounts it. An
+  element that owns children drops one with `deactivateChild`, overrides
+  `forgetChild`, and never unmounts its children in `unmount`. A test that
+  drives an element by hand calls `owner.finalizeTree()` before it asserts a
+  disposal.
+- **Kept handles
+  (`genesis#a-kept-handle-is-watched-and-nothing-is-looked-up-at-disposal`):**
+  a `State` that keeps something from its context takes it with `watch` in
+  `didChangeDependencies` and calls the stored handle from `dispose`; `read`
+  is for a call made now. Nothing is looked up from `dispose`.
+- **Drivers
+  (`genesis#build-owner-entry-points-refuse-re-entry-and-announce-once`):**
+  `flush`, `finalizeTree` and `unmountRoot` are never called from a build or
+  a disposal, and an `onNeedsFlush` callback schedules its flush. A driver
+  that gives up a flush it scheduled assigns its callback again, and reads
+  `BuildOwner.needsFlush` to learn whether a flush is owed.
 
 ## Where things live
 
@@ -136,8 +162,8 @@ publishing under the `memento.engineering` verified publisher, then tag
   the six foundational ones — foundations, schema-first codegen, A2UI wire
   format, render backends, projection/action substrate, pull-free build. Read
   the foundations entry before changing anything structural.
-- `packages/` — the published packages (`foundation`, `tree`, `perception`,
-  `taxonomy`, `typesetting`, `dialogue`, `consent`, `tmux`, `lint`); `apps/`
+- `packages/` — the published packages (`foundation`, `tree`, `taxonomy`,
+  `typesetting`, `dialogue`, `consent`, `tmux`, `lint`); `apps/`
   holds the `console` driver app (`genesis_console`, `publish_to: none`).
 - `docs/evidence/` — durable evidence artifacts (spike results, conformance
   ledgers) backing register entries and ADRs.

@@ -1,5 +1,4 @@
-/// EXPERIMENTAL: this API may change before 1.0; it freezes only after a
-/// second consumer beyond perception adopts it.
+/// EXPERIMENTAL: this API may change before 1.0.
 ///
 /// The single-child *link* vocabulary: a declarative way to stack a list of
 /// wrapping seeds into a vertical spine — the `Nested`/`MultiProvider` shape,
@@ -65,6 +64,8 @@ abstract interface class SingleChildComponent implements Component {
 ///
 /// At mount it captures the enclosing chain link (if any); [injectedChild] is
 /// the downstream that link supplies, or null when the element is standalone.
+/// An element that a [GlobalKey] moves captures the link of its new place,
+/// and rebuilds when that is another one.
 mixin SingleChildElementMixin on Element {
   _NestHookElement? _hook;
 
@@ -77,6 +78,17 @@ mixin SingleChildElementMixin on Element {
   void mount(Element? parent, Object? slot) {
     if (parent is _NestHookElement) _hook = parent;
     super.mount(parent, slot);
+  }
+
+  @override
+  void activate() {
+    final parent = parentOf(this);
+    final hook = parent is _NestHookElement ? parent : null;
+    final moved = !identical(hook, _hook);
+    _hook = hook;
+    super.activate();
+    // The downstream it builds with is another one now.
+    if (moved) markNeedsRebuild();
   }
 }
 
@@ -318,9 +330,9 @@ class NestElement extends Element with SingleChildElementMixin {
   }
 
   @override
-  void unmount() {
-    _head = updateChild(_head, null, 0);
-    super.unmount();
+  void forgetChild(Element child) {
+    if (identical(_head, child)) _head = null;
+    super.forgetChild(child);
   }
 }
 
@@ -336,9 +348,18 @@ class NestElement extends Element with SingleChildElementMixin {
 /// runtimeType — so that at a fixed chain position a same-type node reconciles
 /// in place (preserving stateful state) while a type change remounts (fresh
 /// state), even though every hook shares runtimeType `_NestHook`.
+///
+/// A [GlobalKey] on the node is wrapped, never copied: it names the node's
+/// element alone, and that element is what moves when the link does.
 class _NestHook extends Component {
   _NestHook(this.node, this.injected)
-    : super(key: node.key ?? ValueKey<Type>(node.runtimeType));
+    : super(
+        key: switch (node.key) {
+          final GlobalKey key => ValueKey<GlobalKey>(key),
+          final key? => key,
+          null => ValueKey<Type>(node.runtimeType),
+        },
+      );
 
   final SingleChildComponent node;
   final Component injected;
@@ -398,9 +419,9 @@ class _NestHookElement extends Element {
   }
 
   @override
-  void unmount() {
-    _child = updateChild(_child, null, 0);
-    super.unmount();
+  void forgetChild(Element child) {
+    if (identical(_child, child)) _child = null;
+    super.forgetChild(child);
   }
 }
 

@@ -12,7 +12,8 @@ register:
   obsoletes: []
   updates: []
   obsoleted-by: null
-  updated-by: []
+  updated-by:
+    - genesis-perception-is-retired
   bead: null
   legacy-id: "A12"
 ---

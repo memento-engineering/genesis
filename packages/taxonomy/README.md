@@ -137,7 +137,7 @@ this builder.
   only ("what CAN this afford"). Instance wiring is `genesis_dialogue` /
   `genesis_consent` territory.
 - **Extra extension projections** — a third artifact
-  (`actions.g.dart`, the Perception-class -> wire-type map for the action
+  (`actions.g.dart`, the component class -> wire-type map for the action
   router's hit-test). The extension seam currently projects into the tool
   schema only; an emit-side artifact hook lands with `genesis_consent`,
   which owns that file's consumer.

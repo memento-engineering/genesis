@@ -1,8 +1,8 @@
 import 'package:genesis_dialogue/genesis_dialogue.dart';
-import 'package:genesis_perception/genesis_perception.dart';
+import 'package:genesis_tree/data.dart';
 import 'package:test/test.dart';
 
-import 'src/dialogue_fixture.g.dart';
+import 'src/document_surface.dart';
 
 Map<String, Object?> goodAction() => {
   'action': {
@@ -21,6 +21,11 @@ Map<String, Object?> mountSurfaceMessage() => {
     'components': [
       {
         'id': 'root',
+        'component': 'document',
+        'children': ['form'],
+      },
+      {
+        'id': 'form',
         'component': 'node',
         'name': 'form',
         'children': ['f_name'],
@@ -115,21 +120,23 @@ void main() {
 
   group('parsing an action mutates no tree (routing is consent\'s job)', () {
     test('the live surface is untouched by parseActionEvent', () {
-      final surface = DialogueSurface(registry: componentRegistry);
-      final root =
-          surface.mount(parseUpdateComponents(mountSurfaceMessage()))
-              as NodeElement;
-      final fieldBefore =
-          root.children.single as FieldElement; // f_name value "Nico"
+      final surface = DocumentSurface();
+      final root = surface.mount(mountSurfaceMessage());
+      expect(surface.document.toString(), '{"form":{"Name":"Nico"}}');
+      final fieldBefore = elementById(root, 'f_name');
+      surface.document.clear();
 
       // Parse a (valid) action that *targets* the mounted field. dialogue
       // produces the typed event only — it never routes or applies it.
       final event = parseActionEvent(goodAction());
       expect(event.sourceComponentId, 'f_name');
 
-      // No mutation: same Element, same value, still mounted.
-      expect(identical(root.children.single, fieldBefore), isTrue);
-      expect(fieldBefore.field.value, 'Nico');
+      // No mutation: a frame paints nothing, and the field is the same
+      // Element, with the same value, still mounted.
+      surface.binding.pump();
+      expect(surface.document.toString(), isEmpty);
+      expect(elementById(root, 'f_name'), same(fieldBefore));
+      expect((fieldBefore.component as Field).value, 'Nico');
       expect(fieldBefore.mounted, isTrue);
     });
   });

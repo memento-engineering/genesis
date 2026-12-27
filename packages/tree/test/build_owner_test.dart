@@ -86,12 +86,9 @@ class _CascadeElement extends Element {
   }
 
   @override
-  void unmount() {
-    for (final child in _children.reversed) {
-      child.unmount();
-    }
-    _children.clear();
-    super.unmount();
+  void forgetChild(Element child) {
+    _children.remove(child);
+    super.forgetChild(child);
   }
 }
 
@@ -529,4 +526,46 @@ void main() {
       expect(root.mounted, isFalse);
     });
   });
+
+  group('order within one depth', () {
+    test('twelve dirty elements at one depth build in mount order', () {
+      final owner = BuildOwner();
+      addTearDown(owner.dispose);
+      final order = <int>[];
+      final root =
+          owner.mountRoot(
+                _Row([for (var i = 0; i < 12; i++) _Counted(i, order)]),
+              )
+              as MultiChildElement;
+      order.clear();
+
+      // Marked in reverse, so the set's own order decides.
+      for (final child in root.children.reversed) {
+        child.markNeedsRebuild();
+      }
+      owner.flush();
+
+      // Mount ids run 1..12: as strings, '10' sorts before '2'.
+      expect(order, [for (var i = 0; i < 12; i++) i]);
+    });
+  });
+}
+
+class _Counted extends Component {
+  const _Counted(this.index, this.order);
+  final int index;
+  final List<int> order;
+
+  @override
+  Element createElement() => _CountedElement(this);
+}
+
+class _CountedElement extends Element {
+  _CountedElement(super.component);
+
+  @override
+  void performRebuild() {
+    final config = component as _Counted;
+    config.order.add(config.index);
+  }
 }

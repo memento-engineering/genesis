@@ -12,10 +12,11 @@
 //   A2uiClientAction.toJson() =>
 //     {'name','surfaceId','sourceComponentId','timestamp'(ISO-8601),'context'}
 import 'package:genesis_dialogue/genesis_dialogue.dart';
-import 'package:genesis_perception/genesis_perception.dart';
+import 'package:genesis_tree/data.dart';
 import 'package:test/test.dart';
 
 import 'src/dialogue_fixture.g.dart';
+import 'src/document_surface.dart';
 
 /// a2ui_core's `A2uiMessage` body discriminator keys (mirrored, not imported).
 const _a2uiBodyKeys = {
@@ -45,8 +46,16 @@ void main() {
       };
       final surface = DialogueSurface(registry: componentRegistry);
       final root = surface.mount(parseUpdateComponents(wire));
-      expect(root, isA<NodeElement>());
-      expect((root as NodeElement).children.single.key, const ValueKey('f1'));
+      expect(
+        root.component,
+        isA<Node>().having((node) => node.name, 'name', 'form'),
+      );
+      expect(
+        elementById(root, 'f1').component,
+        isA<Field>()
+            .having((field) => field.name, 'name', 'Name')
+            .having((field) => field.value, 'value', 'Nico'),
+      );
     });
 
     test('our toJson() is a shape a2ui_core A2uiMessage.fromJson accepts', () {

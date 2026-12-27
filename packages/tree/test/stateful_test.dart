@@ -121,14 +121,36 @@ class _DisposeGetComponent extends StatefulComponent {
 }
 
 class _DisposeGetState extends State<_DisposeGetComponent> {
+  @override
+  Component build(BuildContext context) => const _Leaf();
+
+  @override
+  void dispose() {
+    context.getInheritedValueOfExactType<int>();
+  }
+}
+
+class _DisposeKeptComponent extends StatefulComponent {
+  const _DisposeKeptComponent();
+  @override
+  _DisposeKeptState createState() => _DisposeKeptState();
+}
+
+class _DisposeKeptState extends State<_DisposeKeptComponent> {
+  int? _kept;
   int? disposeValue;
+
+  @override
+  void didChangeDependencies() {
+    _kept = context.dependOnInheritedValueOfExactType<int>();
+  }
 
   @override
   Component build(BuildContext context) => const _Leaf();
 
   @override
   void dispose() {
-    disposeValue = context.getInheritedValueOfExactType<int>();
+    disposeValue = _kept;
   }
 }
 
@@ -335,7 +357,7 @@ void main() {
       );
     });
 
-    test('dependOnInheritedValueOfExactType in dispose asserts', () {
+    test('dependOnInheritedValueOfExactType in dispose throws', () {
       final owner = BuildOwner();
       owner.mountRoot(
         InheritedComponent<int>(
@@ -346,27 +368,47 @@ void main() {
       expect(
         owner.unmountRoot,
         throwsA(
-          isA<AssertionError>().having(
+          isA<StateError>().having(
             (e) => e.message,
             'message',
-            contains('called from dispose'),
+            contains('while a State is being disposed'),
           ),
         ),
       );
     });
 
-    test('getInheritedValueOfExactType works in dispose (last read)', () {
+    test('getInheritedValueOfExactType in dispose throws', () {
+      final owner = BuildOwner();
+      owner.mountRoot(
+        InheritedComponent<int>(value: 9, child: const _DisposeGetComponent()),
+      );
+      expect(
+        owner.unmountRoot,
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            allOf(
+              contains('getInheritedValueOfExactType'),
+              contains('while a State is being disposed'),
+            ),
+          ),
+        ),
+      );
+    });
+
+    test('a handle kept from didChangeDependencies is usable in dispose', () {
       final owner = BuildOwner();
       final root =
           owner.mountRoot(
                 InheritedComponent<int>(
                   value: 9,
-                  child: const _DisposeGetComponent(),
+                  child: const _DisposeKeptComponent(),
                 ),
               )
               as InheritedElement<int>;
       final state =
-          (root.childElement as StatefulElement).state as _DisposeGetState;
+          (root.childElement as StatefulElement).state as _DisposeKeptState;
 
       owner.dispose();
       expect(state.disposeValue, equals(9));

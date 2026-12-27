@@ -4,11 +4,10 @@ import 'package:genesis_typesetting/genesis_typesetting.dart';
 
 /// An interactive counter component for the console catalog.
 ///
-/// Built entirely on `genesis_tree`'s composition layer — no perception
-/// dependency. The configuration ([Counter]) is immutable; the live count
-/// lives on [CounterState]; the dispatch seam ([Actionable]) lives on the
-/// element ([CounterElement]), which forwards to its state. The state renders
-/// the count as a `genesis_typesetting` [Text] (a render component), so the counter
+/// Built entirely on `genesis_tree`'s composition layer. The configuration
+/// ([Counter]) is immutable; the live count lives on [CounterState]; the
+/// dispatch seam ([Actionable]) lives on the element ([CounterElement]), which
+/// forwards to its state. The state renders the count as a `genesis_typesetting` [Text] (a render component), so the counter
 /// composes under a `Stage`/`Box` like any other render child.
 class Counter extends StatefulComponent {
   /// Creates a counter labelled [label], counting from [start].

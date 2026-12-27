@@ -1,10 +1,10 @@
-/// Domain-free Component/Element tree engine.
-/// model extracted to pure Dart.
+/// A domain-free Component/Element tree engine: Flutter's keyed-reconcile
+/// model in pure Dart.
 ///
 /// `Component` is immutable configuration, `Element` is its mounted identity,
 /// and `BuildContext` remains a separate capability handle. `BuildOwner`
 /// schedules synchronous rebuilds. Composition APIs remain experimental until
-/// they satisfy the recorded two-consumer rule.
+/// two consumers have built on them.
 library;
 
 export 'package:genesis_foundation/genesis_foundation.dart';
@@ -15,12 +15,23 @@ export 'package:state_notifier/state_notifier.dart'
         StateNotifier,
         StateNotifierListenerError;
 
+export 'src/binding.dart';
 export 'src/build_context.dart' hide createBuildContext, createTreeContext;
 export 'src/build_owner.dart';
 export 'src/buildable_element.dart';
 export 'src/component.dart';
 export 'src/element.dart'
-    hide InheritedBranchBase, InheritedElementBase, debugParentOf;
+    hide
+        InheritedBranchBase,
+        InheritedElementBase,
+        buildFailedAtOrAbove,
+        deactivateRecursively,
+        inactiveElementError,
+        markDirtyUnscheduled,
+        mayBeStalePlaces,
+        mountOrderOf,
+        parentOf,
+        unmountRecursively;
 export 'src/hook_component.dart';
 export 'src/inherited.dart';
 export 'src/key.dart';

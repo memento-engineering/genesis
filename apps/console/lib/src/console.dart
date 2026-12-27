@@ -46,7 +46,8 @@ class Console {
         'catalog/registry drift: catalog types $missing have no registry entry',
       );
     }
-    final surface = DialogueSurface(registry: registry, owner: BuildOwner());
+    // The screen is a stage, which a binding's frames paint.
+    final surface = DialogueSurface(registry: registry, binding: TreeBinding());
     return Console._(
       surface,
       ConsentRouter(surface: surface, catalog: catalog),

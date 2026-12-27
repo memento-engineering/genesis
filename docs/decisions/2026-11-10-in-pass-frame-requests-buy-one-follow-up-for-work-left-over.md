@@ -13,7 +13,8 @@ register:
   obsoletes: []
   updates: []
   obsoleted-by: null
-  updated-by: []
+  updated-by:
+    - consumers-of-the-tree-follow-the-element-lifecycle
   bead: genesis-hex
   legacy-id: null
 ---

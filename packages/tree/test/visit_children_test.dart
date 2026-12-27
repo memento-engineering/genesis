@@ -169,6 +169,8 @@ void main() {
           ],
         ),
       );
+      // The dropped element stays mounted, inactive, until the tree is finalized.
+      root.owner!.finalizeTree();
       expect(findById(staleId), isNull);
       expect(target.mounted, isFalse);
     });

@@ -335,10 +335,9 @@ final class _ReadProbeState extends State<_ReadProbe> {
   }
 }
 
-/// Records a last effect-path read during its own teardown — the
-/// substrate-endorsed get-lookup from `State.dispose` ("a last read during
-/// teardown", stateful.dart's dispose guard), which must observe a value the
-/// tree has NOT yet disposed.
+/// Keeps the handle it took with `watch` in `didChangeDependencies` and uses
+/// it from `State.dispose`, which looks nothing up. The value it kept must
+/// be one the tree has NOT yet disposed.
 final class _TeardownRead extends StatefulComponent {
   const _TeardownRead(this.events);
   final List<String> events;
@@ -348,12 +347,19 @@ final class _TeardownRead extends StatefulComponent {
 }
 
 final class _TeardownReadState extends State<_TeardownRead> {
+  _Value? _value;
+
+  @override
+  void didChangeDependencies() {
+    _value = context.watch<_Value?>();
+  }
+
   @override
   Component build(BuildContext context) => const _Leaf();
 
   @override
   void dispose() {
-    component.events.add('teardown read ${context.read<_Value?>()?.name}');
+    component.events.add('teardown read ${_value?.name}');
   }
 }
 
@@ -514,8 +520,9 @@ void main() {
       expect(events, ['create outer', 'create inner']);
 
       owner.dispose();
-      // Teardown is subtree-first: the descendant's State.dispose reads a
-      // still-live owned value, then the chain disposes inner-before-outer —
+      // Teardown is subtree-first: the descendant's State.dispose uses the
+      // handle it kept while the owned value is still live, then the chain
+      // disposes inner-before-outer —
       // REVERSE creation order, so the derived inner value goes down before
       // the outer value it was built from.
       expect(events, [
@@ -619,11 +626,7 @@ void main() {
       final events = <String>[];
       late _HostState host;
       final owner = BuildOwner();
-      // Deliberately NO owner.dispose teardown: a failed mid-flush reconcile
-      // leaves the host's child slot pointing at the element it already
-      // unmounted (the assignment was skipped), so a root unmount cascade
-      // would trip the substrate's double-unmount assert. The exactly-once
-      // claim is carried by the events list instead.
+      addTearDown(owner.dispose);
 
       owner.mountRoot(
         _Host(onCreate: (state) => host = state, describe: () => const _Leaf()),
@@ -643,6 +646,12 @@ void main() {
         ),
       );
       expect(owner.flush, throwsA(isA<_Boom>()));
+      // The tree let go of what the failed mount had attached. Like anything
+      // a flush drops, it is unmounted when a flush next ends.
+      expect(events, ['create']);
+      owner.flush();
+      expect(events, ['create', 'dispose']);
+      owner.unmountRoot();
       expect(events, ['create', 'dispose']);
     });
 

@@ -1,5 +1,4 @@
-/// EXPERIMENTAL: this API may change before 1.0; it freezes only after a
-/// second consumer beyond perception adopts it.
+/// EXPERIMENTAL: this API may change before 1.0.
 library;
 
 import 'package:meta/meta.dart';
@@ -49,9 +48,9 @@ abstract class BuildableElement extends Element {
   }
 
   @override
-  void unmount() {
-    _child = updateChild(_child, null, 0);
-    super.unmount();
+  void forgetChild(Element child) {
+    if (identical(_child, child)) _child = null;
+    super.forgetChild(child);
   }
 }
 

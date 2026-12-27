@@ -91,7 +91,7 @@ void main() {
       expect(target.hookRuns, 1);
     });
 
-    test('a element unmounted after scheduling is drained but excluded — '
+    test('a element dropped after scheduling leaves the dirty set — '
         'backends never receive dead elements', () {
       final owner = BuildOwner();
       addTearDown(owner.dispose);
@@ -99,7 +99,7 @@ void main() {
       final doomed = _HookElement(const _HookComponent())..mount(root, 0);
 
       doomed.markNeedsRebuild();
-      doomed.unmount();
+      takeDown(doomed);
 
       final rebuilt = owner.flush();
 

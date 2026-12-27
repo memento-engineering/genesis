@@ -1,0 +1,174 @@
+// Guards what a stage shows after a build, or a direct update, throws part
+// way: the parts that were reconciled before the throw are shown the next time
+// they are painted.
+import 'dart:async';
+
+import 'package:genesis_tree/genesis_tree.dart';
+import 'package:genesis_typesetting/genesis_typesetting.dart';
+import 'package:test/test.dart';
+
+import 'src/fixtures.dart';
+
+/// A component driven from outside through its state.
+class _Live extends StatefulComponent {
+  const _Live(this.onState, this.builder);
+
+  final void Function(_LiveState state) onState;
+  final Component Function(int n) builder;
+
+  @override
+  State<_Live> createState() => _LiveState();
+}
+
+class _LiveState extends State<_Live> {
+  int n = 0;
+
+  void set(int value) => setState(() => n = value);
+
+  @override
+  void initState() {
+    super.initState();
+    component.onState(this);
+  }
+
+  @override
+  Component build(BuildContext context) => component.builder(n);
+}
+
+/// Shows `ok`, or throws from its build when [fail] is set.
+class _Bomb extends StatelessComponent {
+  const _Bomb(this.fail);
+
+  final bool fail;
+
+  @override
+  Component build(BuildContext context) =>
+      fail ? throw StateError('build') : const Text('ok');
+}
+
+/// A list of children with no render object of its own.
+class _Group extends MultiChildComponent {
+  const _Group(List<Component> children) : super(children: children);
+}
+
+/// A stage holding two keyed Texts in a [_Group], then [liveBox], then a
+/// [_Bomb]. [flip] swaps the two Texts. With [boxed], all of it is inside a
+/// [Box].
+Stage _reorderScene({
+  required Component liveBox,
+  required bool flip,
+  required bool fail,
+  required bool boxed,
+}) {
+  const a = Text('a', key: ValueKey('a'));
+  const b = Text('b', key: ValueKey('b'));
+  final children = [
+    _Group(flip ? const [b, a] : const [a, b]),
+    liveBox,
+    _Bomb(fail),
+  ];
+  return Stage(
+    width: 12,
+    height: 8,
+    sink: RecordingSink(),
+    children: boxed ? [Box(title: '', children: children)] : children,
+  );
+}
+
+void main() {
+  group('a direct update of a stage that throws after a reorder', () {
+    for (final (where, boxed) in [
+      ('directly in the stage', false),
+      ('inside a Box', true),
+    ]) {
+      test('shows the new order in the next frame, for children '
+          '$where', () async {
+        late _LiveState live;
+        // The same instance in both scenes, so the update leaves it alone.
+        final liveBox = Box(
+          title: '',
+          children: [_Live((s) => live = s, (n) => Text('n$n'))],
+        );
+        final binding = TreeBinding()
+          ..attachRoot(
+            _reorderScene(
+              liveBox: liveBox,
+              flip: false,
+              fail: false,
+              boxed: boxed,
+            ),
+          );
+        addTearDown(binding.dispose);
+        final stage = binding.rootElement! as StageElement;
+        String order() =>
+            stage.grid.frontToString().replaceAll(RegExp('[^abnok0-9]'), '');
+        expect(order(), 'abn0ok');
+
+        expect(
+          () => stage.update(
+            _reorderScene(
+              liveBox: liveBox,
+              flip: true,
+              fail: true,
+              boxed: boxed,
+            ),
+          ),
+          throwsStateError,
+        );
+        await pumpEventQueue();
+        // The throw itself takes no frame.
+        expect(stage.frames, hasLength(1));
+
+        live.set(1);
+        await pumpEventQueue();
+
+        expect(order(), 'ban1ok');
+        expect(stage.frames, hasLength(2));
+        expect(stage.frames.last.repainted, hasLength(4));
+      });
+    }
+  });
+
+  group('a frame in which a build throws', () {
+    test('leaves a Box above the failed build with its new title for the next '
+        'paint', () async {
+      late _LiveState box;
+      late _LiveState other;
+      final binding = TreeBinding()
+        ..attachRoot(
+          Stage(
+            width: 20,
+            height: 5,
+            sink: RecordingSink(),
+            children: [
+              _Live(
+                (s) => box = s,
+                (n) => Box(title: 'title$n', children: [_Bomb(n == 1)]),
+              ),
+              _Live((s) => other = s, (n) => Text('other$n', key: ValueKey(n))),
+            ],
+          ),
+        );
+      addTearDown(binding.dispose);
+      final stage = binding.rootElement! as StageElement;
+      await pumpEventQueue();
+
+      // The box gets 'title1' and the build beneath it throws. The scheduled
+      // frame's error reaches the zone.
+      final errors = <Object>[];
+      await runZonedGuarded(() async {
+        box.set(1);
+        await pumpEventQueue();
+      }, (e, _) => errors.add(e));
+      // The next frame replaces a region of the stage, so the whole stage is
+      // painted again.
+      other.set(1);
+      await pumpEventQueue();
+
+      final shown = stage.grid.frontToString();
+      expect(errors.map((e) => '$e'), ['Bad state: build']);
+      expect(shown, contains('other1'));
+      expect(shown, contains('title1'));
+    });
+  });
+}

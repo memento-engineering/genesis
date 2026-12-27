@@ -7,6 +7,8 @@
 // keyed reconciliation and to prove non-component elements keep their own
 // artifact response (ADR-0001 Decision 4).
 import 'package:genesis_tree/genesis_tree.dart';
+import 'package:genesis_tree/src/element.dart'
+    show deactivateRecursively, unmountRecursively;
 
 /// Bare leaf component: its element has no children and no build contract.
 class Leaf extends Component {
@@ -61,8 +63,70 @@ class NodeElement extends Element {
   }
 
   @override
-  void unmount() {
-    _children = updateChildren(_children, const []);
-    super.unmount();
+  void forgetChild(Element child) {
+    _children = [
+      for (final held in _children)
+        if (!identical(held, child)) held,
+    ];
+    super.forgetChild(child);
+  }
+}
+
+/// Shows [initial] until its state is told to show something else.
+class Host extends StatefulComponent {
+  const Host(this.initial, this.onCreate);
+  final Component initial;
+  final void Function(HostState state) onCreate;
+  @override
+  State<Host> createState() {
+    final state = HostState();
+    onCreate(state);
+    return state;
+  }
+}
+
+/// State of [Host].
+class HostState extends State<Host> {
+  Component? _shown;
+  void show(Component next) => setState(() => _shown = next);
+  @override
+  Component build(BuildContext context) => _shown ?? component.initial;
+}
+
+/// A component whose build throws `StateError('bomb')`.
+class Bomb extends StatelessComponent {
+  const Bomb();
+  @override
+  Component build(BuildContext context) => throw StateError('bomb');
+}
+
+/// Every element of the subtree at [root] that satisfies [test], in tree order.
+List<Element> elementsWhere(Element root, bool Function(Element e) test) {
+  final found = <Element>[];
+  void walk(Element e) {
+    if (test(e)) found.add(e);
+    e.visitChildren(walk);
+  }
+
+  walk(root);
+  return found;
+}
+
+/// Takes [element] and its subtree down outside any reconcile, as the owner
+/// does for a dropped subtree: deactivate parent before child, then unmount
+/// children before parents. Rethrows the first teardown error.
+///
+/// For tests that drive one element by hand. A tree is taken down with
+/// `BuildOwner.unmountRoot`.
+void takeDown(Element element) {
+  Object? firstError;
+  StackTrace? firstStackTrace;
+  deactivateRecursively(element);
+  unmountRecursively(element, (error, stackTrace) {
+    firstError ??= error;
+    firstStackTrace ??= stackTrace;
+  });
+  if (firstError != null) {
+    Error.throwWithStackTrace(firstError!, firstStackTrace!);
   }
 }

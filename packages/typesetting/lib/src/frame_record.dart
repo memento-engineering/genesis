@@ -3,7 +3,7 @@ import 'package:genesis_tree/genesis_tree.dart';
 import 'cell.dart';
 import 'rect.dart';
 
-/// Everything recorded about one frame pass — the per-frame instrumentation
+/// Everything recorded about one frame of a stage: the per-frame instrumentation
 /// surface (rebuilt elements, repainted rects, cells changed, bytes emitted)
 /// for tests and ops, reachable from the stage element (`StageElement.frames`).
 class FrameRecord {
@@ -18,15 +18,15 @@ class FrameRecord {
        repainted = Set.unmodifiable(repainted),
        changes = List.unmodifiable(changes);
 
-  /// 0 = the initial full paint at mount; 1.. = flush passes.
+  /// 0 is the first full paint; 1 and up are the frames after it.
   final int index;
 
-  /// The verbatim [BuildOwner.flush] return for this pass (empty for frame
-  /// 0, which is a paint, not a flush) — the real drained dirty set, no side
-  /// channel.
+  /// The elements the build step of this frame rebuilt from the dirty queue,
+  /// as [BuildOwner.flush] returned them: those of the whole element tree,
+  /// not only of this stage. Empty for frame 0, the first paint.
   final List<Element> rebuilt;
 
-  /// The rects of the dirty render elements this pass repainted into the back
+  /// The rects of the dirty regions this frame repainted into the back
   /// buffer, whether each painted on its own or was covered by a dirty
   /// ancestor's subtree paint.
   final Set<Rect> repainted;

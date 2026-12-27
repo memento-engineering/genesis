@@ -7,23 +7,32 @@ import 'key.dart';
 /// minus the Element≡BuildContext "original sin".
 ///
 /// A [Element] never implements this interface. The handle is a distinct
-/// object bound to a element; once that element unmounts, every member except
-/// [mounted] throws [StateError]. Holding a handle across an async gap is
-/// expected (agents do it routinely) — the protection is executable, not a
+/// object bound to a element; while that element is inactive (its parent
+/// dropped it and the flush has not ended) and once it unmounts, every member
+/// except [mounted] throws [StateError]. Holding a handle across an async gap
+/// is expected (agents do it routinely) — the protection is executable, not a
 /// lint: probe [mounted] after the gap before using the handle.
 abstract class BuildContext {
   /// Whether the bound element is still mounted. Never throws — this is the
   /// safe staleness probe for handles held across async gaps.
+  ///
+  /// An element that its parent dropped stays mounted until the flush ends,
+  /// and its handle throws on every other member during that interval. A
+  /// tree driven only by flushes has no such element between two of them; a
+  /// reconcile made outside a flush, or a flush that threw, leaves one until
+  /// the next flush.
   bool get mounted;
 
   /// The [Key] of the bound element's `Component` config, or null if unkeyed.
   ///
-  /// Throws [StateError] after the bound element unmounts.
+  /// Throws [StateError] while the bound element is inactive and after it
+  /// unmounts.
   Key? get key;
 
   /// Stable id of the bound element, issued by `BuildOwner.issueId` at mount.
   ///
-  /// Throws [StateError] after the bound element unmounts.
+  /// Throws [StateError] while the bound element is inactive and after it
+  /// unmounts.
   String get elementId;
 
   /// Legacy spelling for [elementId].
@@ -39,7 +48,8 @@ abstract class BuildContext {
   /// value. A non-null [aspect] against a plain `InheritedComponent` provider
   /// throws [ArgumentError].
   ///
-  /// Throws [StateError] after the bound element unmounts.
+  /// Throws [StateError] while the bound element is inactive and after it
+  /// unmounts.
   ///
   /// [T] may be a nullable type. The match stays exact, so `X?` resolves an
   /// `InheritedComponent<X?>` (the spelling the provider layer registers
@@ -57,12 +67,14 @@ abstract class BuildContext {
   ///
   /// The non-subscribing counterpart of [dependOnInheritedValueOfExactType]:
   /// the returned value is a snapshot — a later change to the provided value
-  /// does not rebuild the bound element. This is the lookup to use from
-  /// `State.initState` (which never re-runs, so a subscription registered
-  /// there invites a stale cached read) and from effects and teardown; use
-  /// the depend variant wherever the element must rebuild on change.
+  /// does not rebuild the bound element. This is the lookup for a call made
+  /// now, from `State.initState` or from an effect; use the depend variant
+  /// wherever the element must rebuild on change and for any value that is
+  /// kept. Both lookups throw [StateError] from the `State.dispose` of the
+  /// bound element, which has left the tree by then.
   ///
-  /// Throws [StateError] after the bound element unmounts.
+  /// Throws [StateError] while the bound element is inactive and after it
+  /// unmounts.
   ///
   /// [T] may be a nullable type. The match stays exact, so `X?` resolves an
   /// `InheritedComponent<X?>` (the spelling the provider layer registers
@@ -76,7 +88,8 @@ abstract class BuildContext {
 
   /// Marks the bound element dirty for the next `BuildOwner.flush`.
   ///
-  /// Throws [StateError] after the bound element unmounts.
+  /// Throws [StateError] while the bound element is inactive and after it
+  /// unmounts.
   void markNeedsRebuild();
 }
 
@@ -104,6 +117,9 @@ class _ElementContext implements BuildContext {
         'protection). Probe BuildContext.mounted after an async gap before '
         'using the handle.',
       );
+    }
+    if (!_element.active) {
+      throw inactiveElementError(_element, 'BuildContext.$member');
     }
   }
 

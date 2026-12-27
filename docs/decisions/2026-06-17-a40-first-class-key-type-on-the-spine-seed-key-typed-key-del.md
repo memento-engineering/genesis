@@ -12,7 +12,8 @@ register:
   obsoletes: []
   updates: []
   obsoleted-by: null
-  updated-by: []
+  updated-by:
+    - a-global-key-moves-an-element-and-finds-none
   bead: null
   legacy-id: "A40"
 ---

@@ -31,11 +31,47 @@ identity carries intent and type-safety:
 - `ObjectKey(value)` — identity equality, to tell apart two objects that are
   equal by `==`.
 
-`Key` is **open** — define your own kinds by extending it. There is
-**deliberately no `GlobalKey`**: cross-tree lookup is refused so the tree stays
-one-way (cross-boundary references pass handles down through the parent, never
-through a global registry). A genuine global-lookup need would be a separate,
-explicit, opt-in mechanism — never the default key.
+- `GlobalKey()`, `GlobalValueKey<T>(value)`, `GlobalObjectKey(value)` — a key
+  that is unique in the whole tree of one `BuildOwner`. A component that
+  carries one and leaves one parent for another in the same flush keeps its
+  `Element`, its `State` and its subtree.
+
+`Key` is **open** — define your own kinds by extending it.
+
+**A global key moves an element; it does not find one.** A key has no member
+that returns the element, the context or the state it names, so the tree stays
+one-way: a value is reached by an inherited lookup, and a cross-boundary
+reference is a handle passed down through the parent. One key names one place:
+a key used at two places at once throws a `StateError`, in release builds too.
+
+## Element lifecycle
+
+An element is mounted once and is then **active**. When its parent drops it,
+it becomes **inactive**: out of the tree, and still mounted. Before the flush
+ends, either another parent takes it by its `GlobalKey` and it is active
+again, or `BuildOwner` unmounts it. So:
+
+- `State.dispose` runs when the flush ends, after the states beneath it.
+  `State.deactivate` runs when the element leaves the tree, and
+  `State.activate` if a `GlobalKey` puts it back.
+- `Element.mounted` (and `BuildContext.mounted`) stays true while the element
+  is inactive; `Element.active` says whether it is in the tree. An inactive
+  element's `BuildContext` throws on every member but `mounted`.
+- A reconcile made outside a flush (a direct `Element.update`) drops elements
+  too; `BuildOwner.finalizeTree()` unmounts them without waiting for the next
+  flush. While an element is still dirty it does nothing: the flush that
+  builds that element unmounts them.
+- `flush`, `finalizeTree` and `unmountRoot` throw when called from a build or
+  a disposal. An `onNeedsFlush` callback schedules the flush; it does not
+  call it.
+- An element that owns children drops one with `deactivateChild`, overrides
+  `forgetChild`, and does not unmount its children in `unmount`.
+
+**A handle that is kept is watched.** A `State` that keeps something it found
+through its context takes it with `watch` in `didChangeDependencies`, replaces
+what it stored when that runs again, and calls the stored handle from
+`dispose`. `read` is for a call made now. An element that has left the tree
+looks nothing up: a lookup from `dispose` throws a `StateError`.
 
 ## Composition layer (experimental)
 
@@ -63,61 +99,208 @@ before 1.0:
 
 ## Element purity invariant
 
-`Element` stays exactly **identity + keyed reconcile + dirtiness + one abstract
-rebuild hook**. It refuses the accretion that bloated Flutter's `Element` — no
-rendering, gestures, `addPostFrameCallback`-shaped lifecycle callbacks, timers,
-or listeners on the base. Build, state, effects, and scheduling live in
-composition subclasses or domains. (Inherited-value propagation is the one
-sanctioned base exception — a structural tree-query, lazily allocated.)
+`Element` stays exactly **identity + lifecycle + keyed reconcile + dirtiness +
+one abstract rebuild hook**. It refuses the accretion that bloated Flutter's
+`Element` — no rendering, gestures, `addPostFrameCallback`-shaped callbacks,
+timers, or listeners on the base. Build, state, effects, and scheduling live
+in composition subclasses or domains. The base carries two sanctioned
+exceptions: inherited-value propagation (a structural tree-query, lazily
+allocated) and the lifecycle above (`deactivate`, `activate`,
+`deactivateChild`, `forgetChild`), without which an element cannot move.
 
-## The artifact layer — deliberately not shipped
+## Frames and the render tree
 
-Flutter's stack is `Widget` (immutable config) → `Element` (persistent
-lifecycle + reconcile) → `RenderObject`: the layer of persistent artifacts
-that does the real work. `genesis_tree` ports the first two and **stops on
-purpose**. It reconciles desired state into live identity; **what that
-identity spawns and owns — the artifact layer — is the consumer's**, not the
-framework's.
+Flutter's stack is `Widget` (immutable configuration), `Element` (persistent
+identity and reconcile) and `RenderObject` (what is shown). `genesis_tree` has
+all three layers:
 
-Flutter **bundles** its artifact layer and fixes its shape: `RenderObject`
-nodes, a `PipelineOwner`, the layout/paint/hit-test protocol, and
-`Theme`/`MediaQuery` ambient scopes are all framework. `genesis_tree`
-**unbundles** those four pieces; each is yours to define:
-
-| Piece | Flutter's bundled choice | Yours to define |
+| Layer | Type | What it is |
 |---|---|---|
-| **Artifacts** | `RenderObject` | whatever desired state should spawn — the persistent objects your elements create and own |
-| **Owner** | `PipelineOwner` | the scheduler for your artifact pass, beside `BuildOwner`'s build pass |
-| **Protocol** | layout / paint / hit-test | the pass your artifacts run — layout, observation, resource reconcile |
-| **Affordance scopes** | `Theme` / `MediaQuery` | the ambient values your artifact layer reads — `InheritedComponent`s you define |
+| Configuration | `Component` | an immutable description |
+| Reconciliation | `Element` | mounted identity, state, providers, lifecycle |
+| Rendering | `RenderObject` | what is shown: a projection of configuration and state |
 
-Two worked examples live in the genesis workspace:
+The render tree **only shows**. Nothing reconciles against it and nothing
+reads it to decide what runs. A renderer's painter walks it and produces an
+**artifact**: a JSON document, a markdown page, a frame of terminal cells.
+Services, processes and other things with a life of their own belong to
+providers in the element tree; the render tree shows the state they project.
 
-- **`genesis_typesetting`** — typeset cell artifacts + a layout/paint pass onto
-  a character grid (the closest analogue to Flutter's render tree);
-- **`genesis_perception`** — measurement nodes + a harvest pass that serializes
-  an observation instead of painting pixels.
+### The binding and the frame
 
-Unlike Flutter's, the layer has **no required shape** — from `genesis_tree`'s
-perspective it is not a tree, or anything else in particular. Artifacts can
-hang off elements individually, with relationships carried by the element tree
-and inherited values; or they can form their own linked structure, up to and
-including a full second tree (`RenderObject`'s choice). Earn structure from a
-concrete domain problem: build a linked layer only when you can name a
-relationship the element tree can't carry — a parent that must enumerate,
-meter, or re-parent its artifacts directly. Don't contort to avoid it, and
-don't build it for Flutter-symmetry either.
+A `TreeBinding` drives one `BuildOwner`. It claims the owner's
+`onNeedsFlush`, mounts the root, and runs each frame in three steps:
 
-This is the flip side of the purity invariant above: `Element` is
-artifact-agnostic — it refuses render and effect machinery precisely so that
-any domain — a terminal renderer, a measurement harness, a process supervisor
-reconciling live resources — can spawn its own artifact layer from the same
-spine.
+1. **Build** — `BuildOwner.flush()`.
+2. **Render** — every render tree is brought up to date with the elements.
+3. **Paint** — every render tree that changed is painted.
+
+```dart
+final binding = TreeBinding();
+binding.attachRoot(const App());
+```
+
+The first mark after a frame schedules the next one in a microtask;
+`binding.pump()` runs one at once, which is what a test calls. A notifier
+that changes while the tree is building, or a provider that mounts or
+unmounts then, is held until the build step is over, and its watchers build
+in the next frame. One binding serves any number of renderers in the same tree.
+
+A frame that throws rethrows its first error and schedules no further frame,
+so a fault that happens every time costs one error per frame asked for and
+never loops. When the build step throws, nothing is rendered or painted in
+that frame. What a failing frame left is served by the next frame that runs:
+the next mark asks for one, and so does `binding.scheduleFrame()`.
+
+### `package:genesis_tree/rendering.dart`
+
+The base every renderer builds its own vocabulary on:
+
+| Type | Role | Flutter's name |
+|---|---|---|
+| `RenderObject` | a node of a render tree: parent, children, owner, `markNeedsPaint()` | `RenderObject` |
+| `RenderComponent` | configures one: `createRenderObject`, `updateRenderObject` | `RenderObjectWidget` |
+| `RenderElement` | creates it at mount and attaches it under the nearest render object above | `RenderObjectElement` |
+| `RenderOwner` | holds one render tree and what in it is out of date; a renderer subclasses it and paints in `performPaint` | `PipelineOwner` |
+
+A render object's children are the render objects of the nearest render
+elements beneath its own, in element order, however many other components
+lie between. A `GlobalKey` move takes the render object along. A renderer's
+root is a `RenderElement` that creates the renderer's own subclass of
+`RenderOwner`, whose `performPaint(root)` paints the tree in each frame in
+which it changed. Several roots can stand in one tree, each with a render tree
+of its own.
+
+### `package:genesis_tree/data.dart`
+
+A renderer that ships with the package: a tree of named data, and painters
+that write it or say what changed in it.
+
+| Component | Shows |
+|---|---|
+| `Node(name, children: [...])` | a named group |
+| `Field(name, value)` | a named scalar: null, a bool, a number, a string or an enum |
+| `Sequence(name, children: [...])` | a named, ordered list |
+| `JsonData(name, value)` | a decoded JSON value, an enum, or an object with a `toJson` method that takes no argument, as the three above: a map as a `Node`, a list as a `Sequence`, a scalar as a `Field`, and an object or an enum with a `toJson` by what that returns |
+| `Document(painter: ..., child: ...)` | the root of one data tree, which the painter paints |
+
+```dart
+binding.attachRoot(
+  Document(
+    painter: JsonPainter(stdout),
+    child: Node('station', children: [
+      const Field('name', 'alpha'),
+      Sequence('steps', children: [for (final s in steps) StepView(s)]),
+    ]),
+  ),
+);
+```
+
+`JsonPainter`, `MarkdownPainter` and `XmlPainter` are each made with the sink
+they write on, and write the whole document in each frame in which it changed.
+They read the tree and nothing else, so the same tree gives the same bytes.
+That also makes the data renderer a test surface: mount a `Document` with a
+`JsonPainter` on a `StringBuffer` and compare what the buffer holds.
+
+`ChangePainter` writes nothing. It keeps a copy of the document as plain
+values, and `take()` says what changed since it was last called:
+
+```dart
+final changes = ChangePainter();
+binding.attachRoot(
+  Document(painter: changes, child: const StationView()),
+);
+
+// Now and then:
+for (final entry in changes.take().entries) {
+  final line = switch (entry) {
+    DataInserted(:final index, :final datum) => 'add ${datum.name} at $index',
+    DataRemoved(:final index, :final datum) => 'drop ${datum.name} at $index',
+    DataMoved(:final from, :final to) => 'move $from to $to',
+    DataRenamed(:final previousName, :final name) => '$previousName is $name',
+    DataValueChanged(:final previousValue, :final value) =>
+      '$previousValue is now $value',
+  };
+  print('${entry.parentPointer}: $line');
+}
+```
+
+Frames merge: a datum that came and went between two calls is not in the
+result, and a value that changed twice is one entry. A datum keeps its `id`
+when it is renamed, reordered or moved by a `GlobalKey`, so a rename is told
+from a removal beside an insertion. The entries turn the document as it was
+into the document as it is when they are applied in order, each to the datum
+with its `id` under the parent with its `parentId`; the JSON Pointer of the
+parent is there to be read.
+
+`take()` is for one reader. Several readers each keep the
+`ChangePainter.current` they were last sent, which never changes, and compare
+with `DocumentChanges.between(before, after)`. `IterableChanges` is the part
+that compares two lists, and can be used on lists of any kind.
+
+`JsonPatchFormatter` writes the changes as a JSON Patch (RFC 6902), for a
+reader in another process:
+
+```dart
+const JsonPatchFormatter().format(changes.take(), stdout);
+```
+
+Say that the first of three steps is gone, the last was moved to the front and
+the other one is done. The patch is then this, written on one line:
+
+```json
+[
+  {"op": "remove", "path": "/station/steps/0"},
+  {"op": "move", "from": "/station/steps/1", "path": "/station/steps/0"},
+  {"op": "replace", "path": "/station/steps/1/status", "value": "done"}
+]
+```
+
+The patch turns the document as it was into the document as it is, and the
+first one applies to `{}`. It does not carry the old values, the order of a
+group's children or the names of a list's items.
+
+A painter of your own extends `DataPainter` and overrides two hooks:
+
+```dart
+import 'package:genesis_tree/data.dart';
+import 'package:meta/meta.dart';
+
+final class ChangeLog extends DataPainter {
+  final List<String> lines = [];
+
+  @override
+  @protected
+  void paint(DataPaintingContext context) {
+    final root = context.root;
+    if (root == null) {
+      lines.add('empty');
+    } else if (context.isWhole) {
+      lines.add('all of ${root.name}');
+    } else {
+      lines.addAll([for (final datum in context.dirty) datum.name]);
+    }
+  }
+
+  @override
+  @protected
+  bool shouldRepaint(ChangeLog previous) => true;
+}
+```
+
+`context.root` is the datum at the top, or null when a document came to show
+none. `context.dirty` holds the objects that changed since the last paint,
+parents before children, with the whole of each subtree that joined. In the
+first paint, after another painter took over and after a paint that threw,
+`context.isWhole` is true and the painter reads the document from its root. A
+painter that holds state is made once and kept by whoever reads it, not made
+in a build method.
 
 ## Status
 
 Pre-1.0. The spine (`Component`/`Element`/`BuildContext`/`BuildOwner`/keyed reconcile)
-is stable in shape; the composition layer is **experimental** and may change.
+is stable in shape; the composition layer, `TreeBinding`, the render tree and the
+data renderer are **experimental** and may change.
 
 ## License
 

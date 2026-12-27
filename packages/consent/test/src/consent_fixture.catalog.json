@@ -1,9 +1,9 @@
 {
-  "$comment": "Consent test-catalog (ADR-0005, A22). dart run build_runner build projects this into consent_fixture.g.dart (typed factory registry) + consent_fixture.g.json (LLM tool schema with x-actions). Edit THIS file, then re-run the builder; the generator-in-sync test guards the committed artifacts. node/field bind the genesis_perception species (A22); counter is a stateful, actionable component whose State implements genesis_consent's Actionable seam.",
+  "$comment": "Consent test-catalog (ADR-0005, A22). dart run build_runner build projects this into consent_fixture.g.dart (typed factory registry) + consent_fixture.g.json (LLM tool schema with x-actions). Edit THIS file, then re-run the builder; the generator-in-sync test guards the committed artifacts. node/field bind the data components of genesis_tree (A22); counter is a stateful, actionable component whose State implements genesis_consent's Actionable seam.",
   "catalog": {
     "name": "consent_fixture",
     "version": "0.1.0",
-    "description": "Consent action-router test catalog: perception Node/Field plus a stateful Counter that affords press/set, so the enforce/reject hit-test runs against a real mounted tree."
+    "description": "Consent action-router test catalog: the data renderer's Node/Field plus a stateful Counter that affords press/set, so the enforce/reject hit-test runs against a real mounted tree."
   },
   "types": {
     "node": {
@@ -18,7 +18,7 @@
       },
       "dart": {
         "class": "Node",
-        "import": "package:genesis_perception/genesis_perception.dart",
+        "import": "package:genesis_tree/data.dart",
         "positionalProps": ["name"],
         "namedProps": [],
         "childrenParam": "children"
@@ -41,7 +41,7 @@
       },
       "dart": {
         "class": "Field",
-        "import": "package:genesis_perception/genesis_perception.dart",
+        "import": "package:genesis_tree/data.dart",
         "positionalProps": ["name", "value"],
         "namedProps": []
       }

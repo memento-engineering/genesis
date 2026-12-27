@@ -12,7 +12,8 @@ register:
   obsoletes: []
   updates: []
   obsoleted-by: null
-  updated-by: []
+  updated-by:
+    - the-render-tree-is-a-third-tree-that-only-shows
   bead: null
   legacy-id: "A11"
 ---

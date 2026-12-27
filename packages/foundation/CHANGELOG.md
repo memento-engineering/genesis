@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Docs: the README's package diagram no longer shows the retired `genesis_perception` package; no API changes.
+
 ## 0.3.0
 
 Stable promotion of `0.3.0-dev.2`: the same content, published on the stable

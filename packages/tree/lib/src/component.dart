@@ -16,7 +16,8 @@ abstract class Component with Diagnosticable {
   /// Typed as [Key] (not a bare `Object`) so the reconciliation identity
   /// carries intent and type-safety: a `ValueKey<String>` cannot silently
   /// collide with an unrelated `ValueKey<int>`, and `ObjectKey` requests
-  /// identity matching explicitly. There is deliberately no `GlobalKey` — see
+  /// identity matching explicitly. A [GlobalKey] here also lets the element,
+  /// its state and its subtree move to another parent within one flush — see
   /// [Key].
   final Key? key;
 

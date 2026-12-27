@@ -7,8 +7,8 @@
 // structured TaxonomyExceptions; nothing outside this file
 // hardcodes component type names.
 
-import 'package:genesis_perception/genesis_perception.dart';
 import 'package:genesis_taxonomy/genesis_taxonomy.dart';
+import 'package:genesis_tree/data.dart';
 
 /// Typed factory registry for catalog 'dialogue_fixture' v0.1.0.
 final ComponentRegistry componentRegistry = ComponentRegistry(

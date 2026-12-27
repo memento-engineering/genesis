@@ -6,6 +6,7 @@ import 'dart:async';
 
 import 'package:state_notifier/state_notifier.dart';
 
+import 'binding.dart';
 import 'build_context.dart';
 import 'component.dart';
 import 'provider.dart';
@@ -44,10 +45,13 @@ import 'single_child.dart';
 /// the whole subtree is unmounted. It never disposes a notifier given to
 /// [StateNotifierProvider.value]; it only stops listening to it.
 ///
-/// **Delivery.** A change of state is delivered to the tree from a microtask,
-/// never inside the change itself, so a notifier may change while the tree is
-/// building. Watchers see the new state in the owner's next flush after that
-/// microtask. Several changes made before it runs arrive as one, with the last
+/// **Delivery.** A change of state is delivered to the tree later, never
+/// inside the change itself, so a notifier may change while the tree is
+/// building. In a tree mounted by a [TreeBinding], a change made during the
+/// build step of a frame is delivered when that step is over, and watchers
+/// build in the next frame. Any other change is delivered from a microtask,
+/// and watchers see the new state in the owner's next flush after it.
+/// Several changes made before the delivery arrive as one, with the last
 /// state. A new state equal to the last delivered one rebuilds no watcher.
 final class StateNotifierProvider<
   Controller extends StateNotifier<Value>,
@@ -121,8 +125,12 @@ final class _StateProjectionState<
   Value? _pending;
   bool _deliveryScheduled = false;
 
+  // The binding of this tree, or null on a bare owner.
+  TreeBinding? _binding;
+
   @override
   void didChangeDependencies() {
+    _binding = TreeBinding.maybeOf(context);
     final controller = context.watch<Controller>();
     if (identical(controller, _controller)) return;
     _removeListener?.call();
@@ -147,13 +155,20 @@ final class _StateProjectionState<
     _pending = state;
     if (_deliveryScheduled) return;
     _deliveryScheduled = true;
-    scheduleMicrotask(() {
-      _deliveryScheduled = false;
-      final pending = _pending;
-      _pending = null;
-      if (pending == null || !context.mounted) return;
-      setState(() => _current = pending);
-    });
+    final binding = _binding;
+    if (binding != null) {
+      binding.deferMark(_deliver);
+    } else {
+      scheduleMicrotask(_deliver);
+    }
+  }
+
+  void _deliver() {
+    _deliveryScheduled = false;
+    final pending = _pending;
+    _pending = null;
+    if (pending == null || !context.mounted) return;
+    setState(() => _current = pending);
   }
 
   @override

@@ -23,8 +23,9 @@ const String rootComponentId = 'root';
 /// dialogue is registry-agnostic: the [ComponentRegistry] is injected via the
 /// constructor, so the surface deserializes against whatever catalog the
 /// consumer generated (the wire type names map to the consumer's `Component`
-/// species). The surface owns a [BuildOwner]; a renderer (e.g.
-/// genesis_typesetting) would mount the *same* owner to draw the tree.
+/// species). The surface roots its tree on a [BuildOwner]. A tree that holds
+/// a renderer's root, such as a terminal stage, needs a frame to paint it:
+/// give the surface a [TreeBinding] and it mounts the tree through that.
 ///
 /// Lifecycle:
 ///
@@ -34,18 +35,32 @@ const String rootComponentId = 'root';
 final class DialogueSurface {
   /// Creates a surface that deserializes through [registry] onto [owner].
   ///
-  /// [owner] defaults to a fresh [BuildOwner]; inject one to share a single
-  /// owner with a renderer.
-  DialogueSurface({required this.registry, BuildOwner? owner})
-    : owner = owner ?? BuildOwner();
+  /// [owner] defaults to a fresh [BuildOwner]. With a [binding], the surface
+  /// mounts its tree through it, on the binding's owner, so renderers in the
+  /// tree are painted by the binding's frames; [owner] is then left out, or
+  /// is the binding's own.
+  DialogueSurface({required this.registry, BuildOwner? owner, this.binding})
+    : owner = binding?.owner ?? owner ?? BuildOwner() {
+    if (binding != null && owner != null && !identical(owner, binding!.owner)) {
+      throw ArgumentError.value(
+        owner,
+        'owner',
+        'A surface with a binding roots its tree on the owner of that '
+            'binding. Leave owner out, or pass binding.owner.',
+      );
+    }
+  }
 
   /// The catalog-bound registry deserialization goes through (injected;
   /// dialogue hardcodes no component type names).
   final ComponentRegistry registry;
 
-  /// The tree owner this surface roots its tree on. Exposed so a renderer can
-  /// mount the same owner and observe flushes.
+  /// The tree owner this surface roots its tree on.
   final BuildOwner owner;
+
+  /// The binding this surface mounts its tree through, or null when it
+  /// mounts on [owner] directly.
+  final TreeBinding? binding;
 
   Element? _rootElement;
 
@@ -62,9 +77,21 @@ final class DialogueSurface {
   String? get surfaceId => _surfaceId;
   String? _surfaceId;
 
+  /// The message the mounted tree was last built from, or null before
+  /// [mount].
+  ///
+  /// It changes when the tree has taken a message, which is before [apply]
+  /// unmounts what that message removed. A caller that keeps its own record
+  /// of the applied message reads this when [apply] throws: a disposal that
+  /// throws leaves the tree on the new message.
+  UpdateComponents? get appliedMessage => _appliedMessage;
+  UpdateComponents? _appliedMessage;
+
   /// Mounts [message] as the initial tree: deserializes the flat components
   /// into a keyed `Component` tree (root by `id == "root"`) through the registry,
-  /// roots it on the owner, and returns the mounted root [Element].
+  /// roots it on the owner, and returns the mounted root [Element]. With a
+  /// [binding], the first frame has run when this returns; if that frame
+  /// throws, the surface is mounted and the error propagates.
   ///
   /// Throws if already mounted (call [apply] for subsequent messages).
   /// Deserialization faults (dangling child id, duplicate id, cycle, unknown
@@ -81,8 +108,31 @@ final class DialogueSurface {
       message.components,
       rootId: rootComponentId,
     );
-    final element = owner.mountRoot(rootComponent);
+    final binding = this.binding;
+    final Element element;
+    if (binding == null) {
+      element = owner.mountRoot(rootComponent);
+    } else {
+      // A root that is attached already is somebody else's.
+      final free = binding.rootElement == null;
+      try {
+        binding.attachRoot(rootComponent);
+      } catch (_) {
+        // A mount that throws, or that the binding refuses, leaves nothing
+        // mounted. A first frame that throws leaves the root attached, so
+        // the surface is mounted.
+        final attached = binding.rootElement;
+        if (free && attached != null) {
+          _surfaceId = message.surfaceId;
+          _appliedMessage = message;
+          _rootElement = attached;
+        }
+        rethrow;
+      }
+      element = binding.rootElement!;
+    }
     _surfaceId = message.surfaceId;
+    _appliedMessage = message;
     return _rootElement = element;
   }
 
@@ -95,8 +145,14 @@ final class DialogueSurface {
   /// element updates in place, reconciling its children by key. Kept ids keep
   /// their `Element` instances (reordered at their new index, deep into moved
   /// subtrees); a prop-changed id keeps its instance with the new component;
-  /// removed ids are unmounted (`.mounted == false`); inserted ids are
-  /// mounted fresh.
+  /// removed ids are unmounted (`.mounted == false`) before this returns;
+  /// inserted ids are mounted fresh. When the update leaves an element
+  /// dirty, the removed ids are unmounted by the flush that builds it.
+  ///
+  /// When the update throws part way, what it had already removed is
+  /// unmounted before the error propagates, and [appliedMessage] keeps the
+  /// earlier message. When a disposal throws after the tree took the
+  /// message, the error propagates with [appliedMessage] on the new one.
   ///
   /// Honest limit (the reconcile fast path): the fast path skips only on
   /// `identical()` seeds, and freshly *deserialized* seeds are never
@@ -128,9 +184,22 @@ final class DialogueSurface {
         'type, or build a new surface.',
       );
     }
-    root.update(newRootComponent);
+    try {
+      root.update(newRootComponent);
+    } catch (_) {
+      // Nothing takes this update up again, so what it removed before it
+      // threw is unmounted now. The update's own error is the one reported.
+      try {
+        owner.finalizeTree();
+      } catch (_) {}
+      rethrow;
+    }
     // Committed only after a successful update: a throwing update must not
     // leave the surface metadata describing a message the tree never took.
     _surfaceId = message.surfaceId;
+    _appliedMessage = message;
+    // This reconcile ran outside a flush, so it ends its own work: what the
+    // message removed is unmounted now, not at some later flush.
+    owner.finalizeTree();
   }
 }

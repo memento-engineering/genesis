@@ -1,13 +1,10 @@
-/// The cell/terminal render backend as render-bearing tree vocabulary: render
-/// seeds (`Stage`/`Box`/`Text`) mount as render elements that own their `Rect`
-/// and paint into the double-buffered `CellGrid` as their artifact response —
-/// the RenderObjectElement analog, taken literally. The stage element is the
-/// RenderView analog and owns the scheduling glue: `BuildOwner.flush()` ->
-/// flow relayout -> repaint exactly the dirty render elements' rects ->
-/// minimal ANSI to the sink.
+/// A terminal renderer on the render tree of `genesis_tree`: the render
+/// components `Stage`, `Box` and `Text` create regions of a double-buffered
+/// `CellGrid`, and a stage paints its dirty regions and writes the minimal
+/// ANSI payload to its sink in each frame of a `TreeBinding`.
 ///
-/// The lib knows no domain node types: domains (e.g. perception) compose
-/// render seeds the way widgets compose RenderObjectWidgets.
+/// The library knows no domain node types: a domain composes these
+/// components the way widgets compose render object widgets.
 library;
 
 export 'src/ansi_encoder.dart';
@@ -16,6 +13,7 @@ export 'src/cell.dart';
 export 'src/cell_grid.dart';
 export 'src/frame_record.dart';
 export 'src/rect.dart';
-export 'src/render_element.dart';
+export 'src/render_region.dart';
 export 'src/stage.dart';
+export 'src/stage_render_owner.dart';
 export 'src/text.dart';
