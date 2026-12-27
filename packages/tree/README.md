@@ -195,10 +195,32 @@ before 1.0:
   `useStream`, `useEffect`, `useMemo`): one class, state declared inline in
   `build`, no separate `State` class. Additive — `State<T>` and `Watch` stay;
 - `MultiChildComponent` — a config-declared multi-child container, keyed-reconciled
-  through the engine's `updateChildren` (fans out horizontally);
+  through the engine's `updateChildren` (fans out horizontally). Subclass it for a
+  container kind that means something. `Fragment` is the kind for children that
+  have no container of their own: it shows what they show, and
+  `const Fragment()` shows nothing;
 - `SingleChildStatelessComponent` / `SingleChildStatefulComponent` + `Nest` — the
   single-child *chain* vocabulary: each link wraps the next, and `Nest` stacks
   a list of links into a vertical spine down to one leaf (composes vertically).
+
+A build returns one component. With a `Fragment` it can show several data, or
+none, under a parent it does not know.
+
+```dart
+/// Shows one field for each alarm, and nothing while there is none.
+final class Alarms extends StatelessComponent {
+  const Alarms(this.names);
+
+  final List<String> names;
+
+  @override
+  Component build(BuildContext context) =>
+      Fragment(children: [for (final name in names) Field(name, 'on')]);
+}
+```
+
+A `Document` shows one datum at its top, so a `Fragment` directly under one may
+show one at most.
 
 ## Providers
 

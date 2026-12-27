@@ -23,8 +23,10 @@ import 'component.dart';
 /// `MultiChildComponent` is `abstract` deliberately: a component's `runtimeType` is its
 /// reconciliation tag ([Component.canUpdate]), so a topology of distinct container
 /// kinds (e.g. a Grid of Rigs of Steps) must subclass it once per kind — two
-/// kinds sharing this base directly would reconcile into one another. Subclasses
-/// pass their children up and may add their own typed fields:
+/// kinds sharing this base directly would reconcile into one another. A container
+/// kind that means something subclasses this class, and [Fragment] is the kind
+/// for children that have no container of their own. Subclasses pass their
+/// children up and may add their own typed fields:
 ///
 /// ```dart
 /// class Grid extends MultiChildComponent {
@@ -48,6 +50,32 @@ abstract class MultiChildComponent extends Component {
   @override
   @Deprecated('Use createElement instead.')
   MultiChildElement createBranch() => createElement();
+}
+
+/// A [MultiChildComponent] that shows what its children show, and nothing
+/// itself. `const Fragment()` shows nothing.
+///
+/// Return one from a build that has to show no datum, or several, under a
+/// parent it does not know:
+///
+/// ```dart
+/// Component build(BuildContext context) =>
+///     Fragment(children: [for (final name in names) Field(name, 'on')]);
+/// ```
+///
+/// It makes no render object. What its children show attaches under the
+/// nearest render object above, in the order of [children] and between what the
+/// siblings of the fragment show.
+///
+/// The parent keeps its own rules. A `Document` shows one datum at its top and
+/// refuses several, so a fragment directly under a `Document` may show one
+/// datum at most.
+///
+/// It is final and has no fields of its own: for a container kind that means
+/// something, subclass [MultiChildComponent].
+final class Fragment extends MultiChildComponent {
+  /// Creates a fragment of [children] (default empty), optionally [key]ed.
+  const Fragment({super.children, super.key});
 }
 
 /// Mounted element for a [MultiChildComponent]: keyed-reconciles the component's declared
