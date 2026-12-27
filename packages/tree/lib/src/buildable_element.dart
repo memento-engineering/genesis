@@ -19,6 +19,10 @@ abstract class BuildableElement extends Element with HoldingElementMixin {
   /// Forwards [component] to [Element].
   BuildableElement(super.component);
 
+  // True while the call of [build] runs, and not while the child it returned
+  // is reconciled.
+  bool _buildCallRunning = false;
+
   /// The mounted child element built by [build]. Exposed for testing.
   /// Do not use in production code.
   Element? get child => heldChild;
@@ -40,8 +44,23 @@ abstract class BuildableElement extends Element with HoldingElementMixin {
   }
 
   @override
-  void performRebuild() => rebuildChild(() => build(context));
+  void performRebuild() => rebuildChild(() {
+    _buildCallRunning = true;
+    try {
+      return build(context);
+    } finally {
+      _buildCallRunning = false;
+    }
+  });
 }
+
+/// Package-internal: whether the `build` call of [element] is running now.
+///
+/// False while its child is reconciled, and for every element that is not a
+/// [BuildableElement].
+@internal
+bool isBuildCallRunning(Element element) =>
+    element is BuildableElement && element._buildCallRunning;
 
 /// Legacy name for [BuildableElement].
 @Deprecated('Use BuildableElement instead.')

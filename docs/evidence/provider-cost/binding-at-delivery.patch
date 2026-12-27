@@ -1,0 +1,37 @@
+diff --git a/packages/tree/lib/src/inherited_provider.dart b/packages/tree/lib/src/inherited_provider.dart
+index 9f09f1c..8aeff40 100644
+--- a/packages/tree/lib/src/inherited_provider.dart
++++ b/packages/tree/lib/src/inherited_provider.dart
+@@ -255,7 +255,6 @@ final class InheritedProviderElement<T> extends InheritedElementBase
+ 
+   final Set<Element> _dependents = {};
+   Element? _child;
+-  TreeBinding? _binding;
+ 
+   InheritedProvider<T> get _typed => component as InheritedProvider<T>;
+ 
+@@ -365,7 +364,7 @@ final class InheritedProviderElement<T> extends InheritedElementBase
+   void _scheduleDelivery() {
+     if (_deliveryScheduled) return;
+     _deliveryScheduled = true;
+-    final binding = _binding;
++    final binding = TreeBinding.above(this);
+     if (binding != null) {
+       binding.deferMark(_deliver);
+     } else {
+@@ -447,7 +446,6 @@ final class InheritedProviderElement<T> extends InheritedElementBase
+   @override
+   void mount(Element? parent, Object? slot) {
+     super.mount(parent, slot);
+-    _binding = TreeBinding.above(this);
+     performRebuild();
+   }
+ 
+@@ -514,7 +512,6 @@ final class InheritedProviderElement<T> extends InheritedElementBase
+   @override
+   void activate() {
+     super.activate();
+-    _binding = TreeBinding.above(this);
+     markNeedsRebuild();
+   }
+ 

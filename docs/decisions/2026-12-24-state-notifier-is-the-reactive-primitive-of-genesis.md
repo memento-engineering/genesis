@@ -15,6 +15,7 @@ register:
   updates: []
   obsoleted-by: null
   updated-by:
+    - a-notifier-reaches-its-dependencies-through-the-locator
     - a-provider-is-one-inherited-element-on-a-public-base
   bead: "genesis-oqz"
   legacy-id: null

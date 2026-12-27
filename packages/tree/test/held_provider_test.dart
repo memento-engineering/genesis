@@ -191,6 +191,41 @@ void main() {
       expect(log, ['dispose derived 1', 'dispose derived 2']);
     });
 
+    test('after an update that threw, and given back before the finalize, '
+        'keeps a value that the next update returns again', () {
+      final only = Object();
+      final disposed = <Object>[];
+      final previous = <Object?>[];
+      Component place(int? input) => InheritedComponent<int?>(
+        value: input,
+        child: ProxyProvider<int, Object>(
+          update: (_, n, before) {
+            previous.add(before);
+            return n < 0 ? throw StateError('update') : only;
+          },
+          dispose: disposed.add,
+          child: _Watcher(
+            (context) =>
+                identical(context.watch<Object?>(), only) ? 'only' : 'none',
+          ),
+        ),
+      );
+      root = owner.mountRoot(place(1))
+        ..update(place(-1))
+        ..update(place(null));
+      expect(shown(), ['none']);
+      root.update(place(2));
+      expect(disposed, isEmpty);
+
+      owner.flush();
+      expect(owner.takeErrors().single.exception, isStateError);
+      expect(previous, [null, same(only), null]);
+      expect(shown(), ['only']);
+      expect(disposed, isEmpty);
+      owner.unmountRoot();
+      expect(disposed, [same(only)]);
+    });
+
     test('before any update returned keeps the value it created', () {
       mount(proxied(null, seeded: true));
       show(-1, seeded: true);

@@ -122,6 +122,7 @@ new provider.
 * The two refusals of the lifecycle provider moving together, before it takes
   the new configuration.
 * The three readings under "Three readings beyond the approved list".
+* The reading of the entry on selected parts, below.
 
 The bound of one pass in D5 has a reason. A prototype with no bound never
 ended a flush for two parents that each declare a key and are each robbed by
@@ -166,6 +167,14 @@ How each entry this one updates is read from now on:
   longer arise: that a build that throws costs every document on the binding
   its paint, and that render objects are kept while builds keep throwing. The
   clause of D7 on the old painter is bounded by the third reading below.
+
+One entry that landed beside this change stands, and is read with it. D6 of
+genesis#select-keeps-the-selectors-of-the-last-build-of-each-dependent tells a
+dependent whose last build threw of every change. A build whose error its
+element holds has thrown too, so that dependent is told. That is an ordinary
+rebuild for a changed value, and D3 above is not touched by it. An error that
+rose from beneath does not count, because the dependent's own build returned
+and made all its lookups.
 
 ### Three readings beyond the approved list
 

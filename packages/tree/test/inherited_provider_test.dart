@@ -2,7 +2,11 @@
 // value takes effect, who is told, and when a value is disposed. Everything is
 // asserted on one provider that records its hooks and runs what a test gives
 // it in them.
+import 'dart:io';
+
 import 'package:genesis_tree/genesis_tree.dart';
+import 'package:genesis_tree/src/inherited_provider.dart'
+    show runInInitStatePhase;
 import 'package:test/test.dart';
 
 import 'src/fixtures.dart';
@@ -276,6 +280,33 @@ final class _BindingDriver implements _Driver {
 
   @override
   void flush() => _binding.pump();
+}
+
+/// The signatures of the public and protected members that the class starting
+/// at [declaration] has in [source], in the order they are written.
+///
+/// Reads formatted source as text: a member starts on a line that is indented
+/// by exactly two spaces.
+List<String> _publicMembers(String source, String declaration) {
+  final lines = source.split('\n');
+  final start = lines.indexOf(declaration);
+  if (start < 0) fail('no line reads "$declaration"');
+  final end = lines.indexOf('}', start);
+  final annotations = RegExp(r'^(?:@[\w.]+(?:\([^)]*\))?\s*)+');
+  // Only a type, with modifiers, get or set, stands before the name.
+  final private = RegExp(
+    r'^(?:(?:static|external|abstract|covariant|late|final|const|var)\s+)*'
+    r'(?:[\w.]+(?:<[^()]*>)?\??\s+)?(?:(?:get|set)\s+)?'
+    r'_\w*(?:<[^()]*>)?\s*(?:[(=;{]|$)',
+  );
+  final members = <String>[];
+  for (final line in lines.sublist(start + 1, end)) {
+    if (!RegExp(r'^  [^ /})\]]').hasMatch(line)) continue;
+    final member = line.substring(2).replaceFirst(annotations, '');
+    if (member.isEmpty || private.hasMatch(member)) continue;
+    members.add(member.split(RegExp(' =>| {|;')).first);
+  }
+  return members;
 }
 
 void main() {
@@ -1515,6 +1546,103 @@ void main() {
       owner.unmountRoot();
       expect(script.log, ['dispose', 'disposeValue 1', 'disposeValue 2']);
       expect(owner.reports, hasLength(2));
+    });
+  });
+
+  group('the phase of a callback run for a state', () {
+    test('is initState, the phase before is current again afterwards, and the '
+        'result is returned', () {
+      final owner = _owner();
+      final phases = <TreeLifecyclePhase>[];
+      void record() => phases.add(owner.lifecyclePhaseGuard.phase);
+      String? result;
+      final script = _Script()
+        ..onBuild = (state) {
+          record();
+          result = runInInitStatePhase(state, () {
+            record();
+            return 'made';
+          });
+          record();
+        };
+      owner.mountRoot(_Recording(script, child: const Leaf('x')));
+      expect(phases, [
+        TreeLifecyclePhase.building,
+        TreeLifecyclePhase.initState,
+        TreeLifecyclePhase.building,
+      ]);
+      expect(result, 'made');
+    });
+
+    test('is left again when the callback throws, and the error passes on', () {
+      final owner = _owner();
+      TreeLifecyclePhase? after;
+      final script = _Script()
+        ..onBuild = (state) {
+          expect(
+            () => runInInitStatePhase<void>(
+              state,
+              () => throw const _Boom('callback'),
+            ),
+            throwsA(isA<_Boom>().having((e) => e.where, 'where', 'callback')),
+          );
+          after = owner.lifecyclePhaseGuard.phase;
+        };
+      owner.mountRoot(_Recording(script, child: const Leaf('x')));
+      expect(after, TreeLifecyclePhase.building);
+    });
+
+    test('refuses a watch, and one made after it succeeds', () {
+      final read = <String?>[];
+      final script = _Script()
+        ..onBuild = (state) {
+          expect(
+            () => runInInitStatePhase(
+              state,
+              () => state.context.watch<String?>(),
+            ),
+            throwsA(isA<AssertionError>()),
+          );
+          read.add(state.context.watch<String?>());
+        };
+      _owner().mountRoot(
+        Provider<String>.value(
+          value: 's',
+          child: _Recording(script, child: const Leaf('x')),
+        ),
+      );
+      expect(read, ['s']);
+    });
+  });
+
+  group('the public members of the state', () {
+    test('are the ones written here', () {
+      final file = File('lib/src/inherited_provider.dart');
+      if (!file.existsSync()) {
+        fail('${file.path} not found: run dart test from packages/tree/');
+      }
+      expect(
+        _publicMembers(
+          file.readAsStringSync(),
+          'abstract class InheritedProviderState'
+          '<T, P extends InheritedProvider<T>> {',
+        ),
+        [
+          'P get component',
+          'BuildContext get context',
+          'bool get hasValue',
+          'T get value',
+          'void setValue(T value)',
+          'void clearValue()',
+          'void initState()',
+          'void didChangeDependencies()',
+          'void didUpdateComponent(covariant P oldComponent)',
+          'bool updateShouldNotify(T previous, T current)',
+          'Component buildWithChild(BuildContext context, Component child)',
+          'void disposeValue(T value)',
+          'void dispose()',
+        ],
+      );
     });
   });
 }

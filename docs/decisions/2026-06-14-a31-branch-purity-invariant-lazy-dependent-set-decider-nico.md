@@ -15,6 +15,7 @@ register:
   updated-by:
     - element-takes-flutters-inactive-lifecycle
     - lifecycle-phase-guard-is-public-tree-api
+    - select-keeps-the-selectors-of-the-last-build-of-each-dependent
   bead: null
   legacy-id: "A31"
 ---

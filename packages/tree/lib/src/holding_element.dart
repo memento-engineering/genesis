@@ -21,6 +21,9 @@ import 'error_details.dart';
 mixin HoldingElementMixin on Element {
   Element? _child;
 
+  // Whether the function that describes the child threw in the last rebuild.
+  bool _describingFailed = false;
+
   /// The one child this element holds, or null when it has none.
   @internal
   Element? get heldChild => _child;
@@ -41,9 +44,11 @@ mixin HoldingElementMixin on Element {
       return;
     }
     Component built;
+    _describingFailed = false;
     try {
       built = describe();
     } catch (error, stackTrace) {
+      _describingFailed = true;
       built = _standInFor(error, stackTrace);
     }
     try {
@@ -107,3 +112,11 @@ mixin HoldingElementMixin on Element {
     super.forgetChild(child);
   }
 }
+
+/// Package-internal: whether the last build of [element] threw and [element]
+/// holds that error, so that the build may not have reached all its lookups.
+///
+/// False when the error it holds rose from beneath: its own build returned.
+@internal
+bool holdsErrorOfItsOwnBuild(Element element) =>
+    element is HoldingElementMixin && element._describingFailed;

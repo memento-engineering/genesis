@@ -1,6 +1,8 @@
 // The four pre-existing tree guards this file covers throw in RELEASE builds,
 // not only under assertions. The mid-flush dirty-ancestry order guard is
-// deliberately assertion-only. This file is therefore run both ways:
+// deliberately assertion-only. The three refusals that a notifier with
+// LocatorMixin meets (`read` inside `update`, a kept `watch`, and `read` inside
+// `dispose`) are covered too. This file is therefore run both ways:
 //   dart test test/release_invariants_test.dart   (assertions ON)
 //   dart run  test/release_invariants_test.dart   (assertions OFF)
 import 'package:genesis_tree/genesis_tree.dart';
@@ -366,6 +368,85 @@ void main() {
         ),
       );
     });
+  }
+
+  // A provider above, so that a lookup that was allowed would find a value.
+  BuildOwner mountBelowSeven(_Locating notifier) => BuildOwner()
+    ..mountRoot(
+      Provider<int>.value(
+        value: 7,
+        child: StateNotifierProvider<_Locating, String>(
+          create: (_) => notifier,
+          child: const Leaf('x'),
+        ),
+      ),
+    );
+
+  test('read inside update of a LocatorMixin throws StateError', () {
+    Object? error;
+    final notifier = _Locating(
+      onUpdate: (notifier, _) => error = _errorOf(notifier.find<int>),
+    );
+    addTearDown(mountBelowSeven(notifier).dispose);
+    expect(error, isA<StateError>());
+    expect(notifier.find<int>(), 7);
+  });
+
+  test('a watch kept from update of a LocatorMixin throws StateError', () {
+    late Locator kept;
+    int? watched;
+    final notifier = _Locating(
+      onUpdate: (_, watch) {
+        kept = watch;
+        watched = watch<int>();
+      },
+    );
+    addTearDown(mountBelowSeven(notifier).dispose);
+    expect(watched, 7);
+    expect(() => kept<int>(), throwsStateError);
+  });
+
+  test('read inside dispose of a LocatorMixin throws StateError', () {
+    Object? error;
+    final notifier = _Locating(
+      onDispose: (notifier) => error = _errorOf(notifier.find<int>),
+    );
+    final owner = mountBelowSeven(notifier);
+    addTearDown(owner.dispose);
+    expect(notifier.find<int>(), 7);
+
+    owner.unmountRoot();
+    expect(error, isA<StateError>());
+  });
+}
+
+/// What [callback] throws, or null.
+Object? _errorOf(void Function() callback) {
+  try {
+    callback();
+  } catch (error) {
+    return error;
+  }
+  return null;
+}
+
+/// A notifier that takes its dependencies from the tree. [onDispose] runs
+/// before the notifier is marked as disposed.
+class _Locating extends StateNotifier<String> with LocatorMixin {
+  _Locating({this.onUpdate, this.onDispose}) : super('');
+
+  final void Function(_Locating notifier, Locator watch)? onUpdate;
+  final void Function(_Locating notifier)? onDispose;
+
+  T find<T>() => read<T>();
+
+  @override
+  void update(Locator watch) => onUpdate?.call(this, watch);
+
+  @override
+  void dispose() {
+    onDispose?.call(this);
+    super.dispose();
   }
 }
 
