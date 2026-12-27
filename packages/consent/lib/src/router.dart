@@ -74,8 +74,8 @@ final class ConsentRouter {
   /// map). Forwards to [DialogueSurface.apply].
   ///
   /// The emission is recorded whenever the tree took [message], also when
-  /// [DialogueSurface.apply] then throws from a disposal: routing follows
-  /// the tree that is mounted.
+  /// [DialogueSurface.apply] then throws: routing follows the tree that is
+  /// mounted.
   void apply(UpdateComponents message) {
     try {
       surface.apply(message);
