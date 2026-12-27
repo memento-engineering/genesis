@@ -62,6 +62,67 @@ typedef ProxyProviderBuilder6<T1, T2, T3, T4, T5, T6, R> =
       R? previous,
     );
 
+/// Provides an [R] that [update] makes and replaces, with no declared input.
+///
+/// Use it for a value that depends on what the tree provides and that may
+/// come and go. Here a service exists while the configuration enables it:
+///
+/// ```dart
+/// ProxyProvider0<SomeService?>(
+///   update: (context, previous) =>
+///       context.watch<Config>().enabled ? previous ?? SomeService() : null,
+///   dispose: (service) => service?.dispose(),
+/// )
+/// ```
+///
+/// [update] may call `watch` on its context. It runs at mount, after a value
+/// it watched has changed, after the provider was given a new configuration,
+/// and after a [GlobalKey] has moved a provider that had watched something. It
+/// runs once in such a rebuild and in no other. One that threw runs again at
+/// the next rebuild.
+///
+/// Null from a nullable [R] is no value: the provider stays mounted, whoever
+/// watches the value reads null, and the value held before is disposed when
+/// the flush has ended. The optional `create` runs once, at mount, and what it
+/// returns is given to the first [update] as the previous value. Values are
+/// announced and disposed as [ProxyProvider] describes.
+final class ProxyProvider0<R> extends InheritedProvider<R> {
+  /// Creates a proxy provider with no declared input.
+  const ProxyProvider0({
+    ProviderCreate<R>? create,
+    required this.update,
+    ProviderDispose<R>? dispose,
+    super.child,
+    super.key,
+  }) : _create = create,
+       _dispose = dispose;
+
+  /// Returns the [R] to provide from now on, given the one provided until now,
+  /// or null when there is none.
+  final R Function(BuildContext context, R? value) update;
+
+  final ProviderCreate<R>? _create;
+  final ProviderDispose<R>? _dispose;
+
+  @override
+  InheritedProviderState<R, ProxyProvider0<R>> createState() =>
+      _ProxyState0<R>();
+}
+
+final class _ProxyState0<R> extends _ProxyState<R, ProxyProvider0<R>> {
+  @override
+  ProviderCreate<R>? get _create => component._create;
+
+  @override
+  ProviderDispose<R>? get _configuredDispose => component._dispose;
+
+  @override
+  bool _watchInputs() => true;
+
+  @override
+  R _runUpdate(R? previous) => component.update(context, previous);
+}
+
 /// Provides an [R] derived from an ambient [T].
 ///
 /// What is said here holds for [ProxyProvider2] to [ProxyProvider6] too, for

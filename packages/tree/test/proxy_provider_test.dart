@@ -285,6 +285,30 @@ final class _ServiceWatchState extends State<_ServiceWatch> {
   }
 }
 
+/// Keeps the `_Service?` it watches, and logs its disposal with what it kept.
+final class _ServiceKeeper extends StatefulComponent {
+  const _ServiceKeeper(this.log);
+
+  final List<String> log;
+
+  @override
+  State<_ServiceKeeper> createState() => _ServiceKeeperState();
+}
+
+final class _ServiceKeeperState extends State<_ServiceKeeper> {
+  _Service? _kept;
+
+  @override
+  void didChangeDependencies() => _kept = context.watch<_Service?>();
+
+  @override
+  Component build(BuildContext context) => const _Leaf();
+
+  @override
+  void dispose() =>
+      component.log.add('dispose state, $_kept live: ${_kept?.live}');
+}
+
 BuildOwner _owner() {
   final owner = BuildOwner();
   addTearDown(owner.dispose);
@@ -779,6 +803,82 @@ void main() {
     });
   });
 
+  group('a service behind a watched configuration', () {
+    ProxyProvider0<_Service?> proxy(Component child, {List<String>? log}) {
+      var made = 0;
+      return ProxyProvider0<_Service?>(
+        update: (context, previous) => context.watch<_Config>().enabled
+            ? previous ?? _Service('${++made}')
+            : null,
+        dispose: (service) {
+          log?.add('dispose service');
+          service?.dispose();
+        },
+        child: child,
+      );
+    }
+
+    test('is read while the configuration enables it, and is null while it '
+        'does not', () {
+      final seen = <_Service?>[];
+      final states = <Object>[];
+      final link = proxy(
+        _ServiceWatch((state, service) {
+          seen.add(service);
+          states.add(state);
+        }),
+      );
+      late HostState host;
+      final owner = _owner()
+        ..mountRoot(
+          Host(_under(const _Config('a'), link), (state) => host = state),
+        );
+      void show(_Config config) {
+        host.show(_under(config, link));
+        owner.flush();
+      }
+
+      final first = seen.single!;
+
+      show(const _Config('b'));
+      expect(seen, [same(first)], reason: 'the identical service is kept');
+      expect(first.disposals, 0);
+
+      show(const _Config('c', enabled: false));
+      expect(seen, [same(first), null]);
+      expect(first.disposals, 1);
+
+      show(const _Config('d'));
+      final second = seen.last!;
+      expect(seen, [same(first), null, same(second)]);
+      expect(second, isNot(same(first)));
+      expect(second.disposals, 0);
+      expect(first.disposals, 1);
+      expect(states, everyElement(same(states.first)));
+    });
+
+    test('is disposed when the flush in which it went absent has ended, after '
+        'a state which that flush dropped', () {
+      final log = <String>[];
+      late HostState services;
+      late HostState child;
+      // The proxy is one instance, so only the configuration reaches it.
+      final link = proxy(
+        Host(_ServiceKeeper(log), (state) => child = state),
+        log: log,
+      );
+      final owner = _owner()
+        ..mountRoot(
+          Host(_under(const _Config('a'), link), (state) => services = state),
+        );
+
+      services.show(_under(const _Config('b', enabled: false), link));
+      child.show(const _Leaf());
+      owner.flush();
+      expect(log, ['dispose state, 1 live: true', 'dispose service']);
+    });
+  });
+
   group('a proxy is one element', () {
     const child = _Leaf();
     _Derived derive(List<int> values) => _Derived(values);
@@ -853,13 +953,28 @@ void main() {
       final parentElement =
           elementsWhere(root, (e) => e is NodeElement).single as NodeElement;
       final proxyElement = parentElement.children.single;
-      expect(proxyElement, isA<InheritedProviderElement<_Derived>>());
+      expect(proxyElement, isA<InheritedProviderElement<_Derived?>>());
       expect(proxyElement.component, same(proxy));
       final children = <Element>[];
       proxyElement.visitChildren(children.add);
       expect(children, [isA<_LeafElement>()]);
       return children.single.context.read<_Derived?>()?.values;
     }
+
+    test('ProxyProvider0', () {
+      final log = <Object?>[];
+      ProxyProvider0<_Derived?> proxy(_Derived? value) =>
+          ProxyProvider0<_Derived?>(
+            update: (_, previous) {
+              log.add(previous);
+              return value;
+            },
+            child: child,
+          );
+      expect(valuesOf(proxy(_Derived(const [0])), inputs: 0), [0]);
+      expect(valuesOf(proxy(null), inputs: 0), isNull);
+      expect(log, [null, null]);
+    });
 
     for (final (index, proxy) in proxies.indexed) {
       final arity = index + 1;
@@ -956,6 +1071,67 @@ void main() {
       expect((leaf.component as Leaf).tag, '2');
       expect(updates, 1);
     });
+
+    test('of a ProxyProvider0: once for a change of what it watched', () {
+      final proxy = ProxyProvider0<_Service>(
+        update: (context, previous) {
+          updates++;
+          return _Service(context.watch<_Config>().name);
+        },
+        child: const _Leaf(),
+      );
+      late HostState host;
+      final owner = _owner();
+      final root = owner.mountRoot(
+        Host(_under(const _Config('a'), proxy), (state) => host = state),
+      );
+      expect(updates, 1);
+
+      host.show(_under(const _Config('b'), proxy));
+      owner.flush();
+      expect(updates, 2);
+
+      _proxyElement(root).context.markNeedsRebuild();
+      owner.flush();
+      expect(updates, 2);
+    });
+
+    for (final (watches, expected) in [(true, 2), (false, 1)]) {
+      test('of a ProxyProvider0 that a GlobalKey moves and that watched '
+          '${watches ? 'something: once' : 'nothing: not at all'}', () {
+        final moving = ProxyProvider0<_Service>(
+          key: GlobalKey(),
+          update: (context, previous) {
+            updates++;
+            if (watches) context.watch<_Config>();
+            return previous ?? _Service('s');
+          },
+          child: const _Leaf(),
+        );
+        Component place({required bool left}) => _under(
+          const _Config('a'),
+          Node(
+            'places',
+            children: [
+              Node('left', children: [if (left) moving]),
+              Node('right', children: [if (!left) moving]),
+            ],
+          ),
+        );
+        late HostState host;
+        final owner = _owner();
+        final root = owner.mountRoot(
+          Host(place(left: true), (state) => host = state),
+        );
+        final element = _proxyElement(root);
+        expect(updates, 1);
+
+        host.show(place(left: false));
+        owner.flush();
+        expect(_proxyElement(root), same(element));
+        expect(updates, expected);
+      });
+    }
 
     test('again at the next rebuild when it threw', () {
       var fails = false;
