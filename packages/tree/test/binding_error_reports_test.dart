@@ -227,6 +227,29 @@ Object? _errorOf(void Function() call) {
   return null;
 }
 
+/// What a report names for the element of [component] in the tree of
+/// [binding]: that element, those above it, and the wrapper of the binding.
+List<Object> _chainOf(TreeBinding binding, Component component) {
+  final path = <Element>[];
+  bool find(Element element) {
+    path.add(element);
+    if (identical(element.component, component)) return true;
+    var found = false;
+    element.visitChildren((child) {
+      if (!found) found = find(child);
+    });
+    if (!found) path.removeLast();
+    return found;
+  }
+
+  expect(find(binding.rootElement!), isTrue);
+  return [
+    for (final element in path.reversed)
+      '${element.component.runtimeType}#${element.elementId}',
+    startsWith('_BindingScope#'),
+  ];
+}
+
 void main() {
   group('a pump', () {
     test('delivers what its build step filed after its paint step', () {
@@ -420,6 +443,7 @@ void main() {
       final report = scene.takeErrors().single;
       expect(report.exception, _stateError('mark'));
       expect(report.context, 'running a mark that was held');
+      expect(report.elements, isEmpty);
     });
 
     test('a held mark that throws outside a frame is reported after the others '
@@ -820,6 +844,158 @@ void main() {
         expect((scene.paints, scene.frames), (2, 2));
         expect(scene.takeErrors(), hasLength(2));
       });
+    });
+  });
+
+  group('the elements of the report of a step', () {
+    for (final failing in [0, 1]) {
+      test('a paint step that throws names the document it came from, '
+          'the ${failing == 0 ? 'first' : 'second'} of two', () {
+        final scene = _Scene();
+        final documents = [
+          for (var i = 0; i < 2; i++)
+            Document(
+              painter: RecordingPainter((_) {
+                if (i == failing) throw StateError('painter');
+              }),
+              child: Field('value', i),
+            ),
+        ];
+        scene.binding.attachRoot(_Group(documents));
+        final report = scene.takeErrors().single;
+        expect(report.exception, _stateError('painter'));
+        expect(
+          report.elements,
+          equals(_chainOf(scene.binding, documents[failing])),
+        );
+        expect(
+          report.elements,
+          isNot(equals(_chainOf(scene.binding, documents[1 - failing]))),
+        );
+      });
+    }
+
+    test('a render step that throws names its render root and those above '
+        'it', () {
+      final scene = _Scene();
+      final surface = _Surface(
+        renderOwner: PaintingRenderOwner((_) {}),
+        onChildren: () => throw StateError('children'),
+        child: const _Surface(),
+      );
+      scene.binding.attachRoot(_Build((_) => surface));
+      final report = scene.takeErrors().single;
+      expect(report.exception, _stateError('children'));
+      expect(report.context, 'running the render step of PaintingRenderOwner');
+      expect(report.elements, equals(_chainOf(scene.binding, surface)));
+    });
+
+    test('a paint step that throws names its render root under a renderer '
+        'that is no document', () {
+      final scene = _Scene();
+      final surface = _Surface(
+        renderOwner: PaintingRenderOwner((_) => throw StateError('painter')),
+      );
+      scene.binding.attachRoot(_Build((_) => surface));
+      final report = scene.takeErrors().single;
+      expect(report.exception, _stateError('painter'));
+      expect(report.context, 'running the paint step of PaintingRenderOwner');
+      expect(report.elements, equals(_chainOf(scene.binding, surface)));
+    });
+
+    test('a step that throws names at most twelve elements', () {
+      final scene = _Scene();
+      final document = Document(
+        painter: RecordingPainter((_) => throw StateError('painter')),
+        child: const Field('value', 0),
+      );
+      Component root = document;
+      for (var i = 0; i < 14; i++) {
+        final child = root;
+        root = _Build((_) => child);
+      }
+      scene.binding.attachRoot(root);
+      final report = scene.takeErrors().single;
+      expect(report.exception, _stateError('painter'));
+      expect(report.elements, hasLength(12));
+      expect(
+        report.elements,
+        equals(_chainOf(scene.binding, document).take(12).toList()),
+      );
+    });
+
+    for (final byParent in [true, false]) {
+      test(
+        'a step that dropped its own render root names where it stood, '
+        'dropped by ${byParent ? 'its parent' : 'an element further up'}',
+        () {
+          final scene = _Scene();
+          late final List<Object> stood;
+          late final Document document;
+          document = Document(
+            painter: RecordingPainter((_) {
+              stood = _chainOf(scene.binding, document);
+              scene.binding.rootElement!.update(const _Group([]));
+              throw StateError('painter');
+            }),
+            child: const Field('value', 0),
+          );
+          scene.binding.attachRoot(
+            _Group([if (byParent) document else _Build((_) => document)]),
+          );
+          final report = scene.takeErrors().single;
+          expect(report.exception, _stateError('painter'));
+          expect(
+            (scene.binding.rootElement! as MultiChildElement).children,
+            isEmpty,
+          );
+          expect(stood, hasLength(byParent ? 3 : 4));
+          expect(report.elements, equals(stood));
+        },
+      );
+    }
+
+    for (final byParent in [true, false]) {
+      test('a render step that dropped its own render root names where it '
+          'stood, dropped by '
+          '${byParent ? 'its parent' : 'an element further up'}', () {
+        final scene = _Scene();
+        late final List<Object> stood;
+        late final _Surface surface;
+        surface = _Surface(
+          renderOwner: _FlushingOwner(() {
+            stood = _chainOf(scene.binding, surface);
+            scene.binding.rootElement!.update(const _Group([]));
+            throw StateError('render');
+          }),
+        );
+        scene.binding.attachRoot(
+          _Group([if (byParent) surface else _Build((_) => surface)]),
+        );
+        final report = scene.takeErrors().single;
+        expect(report.exception, _stateError('render'));
+        expect(report.context, 'running the render step of _FlushingOwner');
+        expect(
+          (scene.binding.rootElement! as MultiChildElement).children,
+          isEmpty,
+        );
+        expect(stood, hasLength(byParent ? 3 : 4));
+        expect(report.elements, equals(stood));
+      });
+    }
+
+    test('a step that throws under a render owner without a root element '
+        'names none', () {
+      final scene = _Scene()..attach();
+      final rootless = _FlushingOwner(() => throw StateError('render'));
+      scene.binding
+        ..addRenderOwner(rootless)
+        ..pump();
+      expect(rootless.root, isNull);
+      final report = scene.takeErrors().single;
+      expect(report.exception, _stateError('render'));
+      expect(report.context, 'running the render step of _FlushingOwner');
+      expect(report.elements, isEmpty);
     });
   });
 

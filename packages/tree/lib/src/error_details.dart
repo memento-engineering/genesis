@@ -32,8 +32,9 @@ final class TreeErrorDetails with Diagnosticable {
   final String? context;
 
   /// The element the error came from and those above it, nearest first, each
-  /// as its short description, such as `Panel#2`. Empty when no element is
-  /// concerned.
+  /// as its short description, such as `Panel#2`. For a render step or a paint
+  /// step it is the element of the root of the render tree whose step threw.
+  /// Empty when no element is concerned.
   ///
   /// Whoever files the report puts at most twelve in it. This class neither
   /// cuts nor checks the list.

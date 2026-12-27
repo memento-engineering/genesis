@@ -439,13 +439,15 @@ class TreeBinding {
   ///
   /// **What it reports.** A build, a render step, a paint step or a mark held
   /// with [deferMark] that throws is reported to [BuildOwner.reportError], one
-  /// report for each, and so is a [GlobalKey] left at two places. The render
-  /// and paint steps run also when a build failed, and show the tree with a
-  /// stand-in where it failed. Every other renderer and every other mark still
-  /// gets its turn, and nothing is drawn in place of a paint that threw. These
-  /// reports, and those of the errors the tree caught, are delivered last,
-  /// after the paint step, also in a frame that throws. All of them are
-  /// delivered when this returns.
+  /// report for each, and so is a [GlobalKey] left at two places. The report
+  /// of a step names the element of the root of that render tree and those
+  /// above it in [TreeErrorDetails.elements], so two documents on one binding
+  /// can be told apart. The render and paint steps run also when a build
+  /// failed, and show the tree with a stand-in where it failed. Every other
+  /// renderer and every other mark still gets its turn, and nothing is drawn
+  /// in place of a paint that threw. These reports, and those of the errors
+  /// the tree caught, are delivered last, after the paint step, also in a
+  /// frame that throws. All of them are delivered when this returns.
   ///
   /// **What it throws**, once the frame is over, and the first of them only:
   ///
@@ -535,13 +537,15 @@ class TreeBinding {
       _runMarks();
 
       if (rebuilt != null) {
+        // Read in a closure, where [rebuilt] is not known to be non-null.
+        final rebuiltElements = rebuilt;
         // 2. Render. An owner may register or leave while the step runs.
         final renderOwners = List.of(_renderOwners);
         final listsLost = _listsLost;
         _listsLost = false;
         for (final renderOwner in renderOwners) {
           if (!_renderOwners.contains(renderOwner)) continue;
-          try {
+          _runStep(renderOwner, 'render', () {
             if (listsLost) {
               // The lists are made in this frame: the call buys no other.
               final requested = _frameRequested;
@@ -549,31 +553,17 @@ class TreeBinding {
               _frameRequested = requested;
             }
             _pastRender.add(renderOwner);
-            renderOwner.flush(rebuilt);
-          } catch (error, stackTrace) {
-            _failed.add(renderOwner);
-            _file(
-              error,
-              stackTrace,
-              'running the render step of ${renderOwner.runtimeType}',
-            );
-          }
+            renderOwner.flush(rebuiltElements);
+          });
         }
 
         // 3. Paint.
         for (final renderOwner in renderOwners) {
           if (!_renderOwners.contains(renderOwner)) continue;
           _pastPaint.add(renderOwner);
-          try {
+          _runStep(renderOwner, 'paint', () {
             if (renderOwner.needsPaint) renderOwner.paint();
-          } catch (error, stackTrace) {
-            _failed.add(renderOwner);
-            _file(
-              error,
-              stackTrace,
-              'running the paint step of ${renderOwner.runtimeType}',
-            );
-          }
+          });
         }
       }
 
@@ -650,16 +640,43 @@ class TreeBinding {
                 _markedLate.contains(renderOwner)),
       );
 
-  // Files the report of an error that a step or a held mark threw.
-  void _file(Object error, StackTrace stackTrace, String context) =>
-      owner.fileError(
-        TreeErrorDetails(
-          exception: error,
-          stack: stackTrace,
-          library: 'genesis_tree',
-          context: context,
-        ),
+  // Runs [step], the step of [renderOwner] that [name] names. When it throws,
+  // the error is filed with the chain of the root element of that render tree.
+  void _runStep(RenderOwner renderOwner, String name, VoidCallback step) {
+    // Made before the step. One that drops its own root, or an element above
+    // it, cuts the way up from there.
+    final root = rootElementOf(renderOwner);
+    final chain = root == null
+        ? const <String>[]
+        : describeElementChain(root, parentOf(root));
+    try {
+      step();
+    } catch (error, stackTrace) {
+      _failed.add(renderOwner);
+      _file(
+        error,
+        stackTrace,
+        'running the $name step of ${renderOwner.runtimeType}',
+        chain,
       );
+    }
+  }
+
+  // Files the report of an error that a step or a held mark threw.
+  void _file(
+    Object error,
+    StackTrace stackTrace,
+    String context, [
+    List<String> elements = const [],
+  ]) => owner.fileError(
+    TreeErrorDetails(
+      exception: error,
+      stack: stackTrace,
+      library: 'genesis_tree',
+      context: context,
+      elements: elements,
+    ),
+  );
 
   // True when the lists of what was rebuilt do not tell all of it, until a
   // render step has made every children list again.
