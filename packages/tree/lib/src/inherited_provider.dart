@@ -1,0 +1,563 @@
+/// EXPERIMENTAL: this API may change before 1.0.
+library;
+
+import 'dart:async';
+
+import 'package:meta/meta.dart';
+
+import 'binding.dart';
+import 'build_context.dart';
+import 'build_owner.dart';
+import 'component.dart';
+import 'element.dart';
+import 'error_details.dart';
+import 'key.dart';
+import 'single_child.dart';
+import 'tree_lifecycle_phase.dart';
+
+/// The base of every provider: a component that provides one value of type [T]
+/// to its subtree, and whose value may be absent for a time.
+///
+/// EXPERIMENTAL: this API may change before 1.0.
+///
+/// Write a provider of your own by extending this class and
+/// [InheritedProviderState]. The state makes the value, replaces it and lets
+/// it go, in protected hooks that the tree calls. The element is not
+/// extended.
+///
+/// ```dart
+/// final class ClockProvider extends InheritedProvider<DateTime> {
+///   const ClockProvider({super.child, super.key});
+///
+///   @override
+///   InheritedProviderState<DateTime, ClockProvider> createState() =>
+///       _ClockProviderState();
+/// }
+///
+/// final class _ClockProviderState
+///     extends InheritedProviderState<DateTime, ClockProvider> {
+///   late final Timer _timer;
+///
+///   @override
+///   void initState() {
+///     setValue(DateTime.now());
+///     _timer = Timer.periodic(
+///       const Duration(seconds: 1),
+///       (_) => setValue(DateTime.now()),
+///     );
+///   }
+///
+///   @override
+///   void dispose() => _timer.cancel();
+/// }
+/// ```
+///
+/// Descendants bind with `context.watch<T>()`, or with `context.watch<T?>()`
+/// where the value may be absent. A provider that holds no value stays where
+/// it is: it hides an outer provider of the same type, and whoever watches it
+/// is rebuilt when a value arrives.
+///
+/// It is one element in the tree. It wraps its own [child], or takes its place
+/// as a link of a [Nest], which supplies the child.
+abstract class InheritedProvider<T> extends Component
+    implements SingleChildComponent {
+  /// Creates a provider over [child], which is null when the provider is
+  /// placed in a [Nest].
+  const InheritedProvider({this.child, super.key});
+
+  @override
+  final Component? child;
+
+  /// Creates the state that holds the value for one mounted element.
+  @protected
+  @factory
+  InheritedProviderState<T, InheritedProvider<T>> createState();
+
+  @override
+  @nonVirtual
+  InheritedProviderElement<T> createElement() =>
+      InheritedProviderElement<T>(this);
+}
+
+/// The state of an [InheritedProvider]: it holds the value and decides when
+/// the value changes and when it ends.
+///
+/// EXPERIMENTAL: this API may change before 1.0.
+///
+/// The value is absent until [setValue] is called, and again after
+/// [clearValue].
+///
+/// **The order of the hooks.**
+///
+/// - At mount: [initState], [didChangeDependencies], [buildWithChild]. Then
+///   the child is mounted.
+/// - A watched value changed: [didChangeDependencies], [buildWithChild].
+/// - The configuration changed: [didUpdateComponent], [buildWithChild].
+/// - Both in one rebuild: [didUpdateComponent], [didChangeDependencies],
+///   [buildWithChild].
+/// - Any other rebuild, such as a new child from a [Nest], a move by a
+///   [GlobalKey] or the delivery of a change: [buildWithChild].
+/// - At unmount, after the whole subtree is unmounted: [dispose], then
+///   [disposeValue] for the value held, then for one that was still waiting.
+///
+/// A provider that a [GlobalKey] moves keeps its state and its value. When it
+/// had watched something, [didChangeDependencies] runs at the new place too.
+///
+/// **When a change takes effect.** A change made inside [initState],
+/// [didUpdateComponent], [didChangeDependencies] or [buildWithChild] takes
+/// effect at once, and the elements that watch the value rebuild in the same
+/// flush. A change made at any other time waits, and nothing happens inside
+/// the call. It is taken when it is delivered shortly after, or by the next
+/// rebuild of the provider, whichever comes first. Of several changes made
+/// before that, the last one counts. A rebuild takes a waiting change before
+/// it runs any hook, so the hooks read the new value from [value].
+///
+/// **When a value ends.** A value that was replaced or cleared reaches
+/// [disposeValue] when the flush has ended, after the states that the flush
+/// dropped. One that waited and was superseded before anybody could read it
+/// reaches it at once.
+abstract class InheritedProviderState<T, P extends InheritedProvider<T>> {
+  InheritedProviderElement<T>? _element;
+
+  InheritedProviderElement<T> _elementFor(String member) {
+    final element = _element;
+    if (element == null) {
+      throw StateError(
+        '$runtimeType.$member used before the state was given to an element. '
+        'Use it from initState on, not from the constructor.',
+      );
+    }
+    return element;
+  }
+
+  /// The current configuration.
+  P get component => _elementFor('component').component as P;
+
+  /// The capability handle of the provider's place in the tree.
+  ///
+  /// `watch` is refused by an assertion in [initState]: use `read` there, and
+  /// `watch` in the hooks that run again. Every lookup through the handle
+  /// throws a [StateError] once the provider has left the tree, so from
+  /// [dispose] and [disposeValue] too.
+  BuildContext get context => _elementFor('context').context;
+
+  /// Whether a value is held.
+  ///
+  /// Like [value] it answers for the change last taken, not for one that
+  /// still waits.
+  bool get hasValue => _element?._held != null;
+
+  /// The value held, which is what descendants read.
+  ///
+  /// It answers for the value last taken: after a [setValue] that waits it is
+  /// still the earlier one. Throws a [StateError] when [hasValue] is false.
+  T get value {
+    final held = _elementFor('value')._held;
+    if (held == null) {
+      throw StateError(
+        '$runtimeType.value read while the provider of $T holds no value. '
+        'Check hasValue first.',
+      );
+    }
+    return held;
+  }
+
+  /// Provides [value] from now on.
+  ///
+  /// Takes effect at once inside a hook that runs in a rebuild of the
+  /// provider, and waits otherwise; the class comment says how long. A value
+  /// identical to the one held changes nothing, and discards a change that
+  /// waits. Null is no value: `setValue(null)` is [clearValue].
+  ///
+  /// Throws a [StateError], and takes nothing, from the start of [dispose]
+  /// on. A caller that is not told of the end, such as a callback of a
+  /// future, must be stopped in [dispose].
+  @protected
+  void setValue(T value) =>
+      _elementFor('setValue()')._change(value, 'setValue');
+
+  /// Provides no value from now on. The provider stays where it is.
+  ///
+  /// Takes effect when [setValue] would, and throws when [setValue] would.
+  /// Where no value is held it changes nothing, and discards a change that
+  /// waits.
+  @protected
+  void clearValue() => _elementFor('clearValue()')._change(null, 'clearValue');
+
+  /// Called exactly once, before anything else.
+  ///
+  /// A value set here is read by the first build of the child.
+  @protected
+  void initState() {}
+
+  /// Called after [initState], and in every later rebuild before which a
+  /// value that this state watched has changed.
+  @protected
+  void didChangeDependencies() {}
+
+  /// Called when the provider was given a new configuration, which is
+  /// [component] by now. [oldComponent] is the one this state saw last.
+  @protected
+  void didUpdateComponent(covariant P oldComponent) {}
+
+  /// Whether those who watch the value rebuild now that [current] takes the
+  /// place of [previous].
+  ///
+  /// Asked only when one value replaces another that is not identical to it.
+  /// A value that arrives where none was held, and one that is cleared,
+  /// always rebuild them. When this returns false the new value is held all
+  /// the same, and the next lookup returns it.
+  ///
+  /// A state whose [disposeValue] disposes the value returns true for every
+  /// value. A dependent that is not told keeps [previous], which is about to
+  /// be disposed.
+  @protected
+  bool updateShouldNotify(T previous, T current) => previous != current;
+
+  /// Describes what stands between the provider and [child], in every rebuild
+  /// of the provider. Returns [child] itself unless it is overridden.
+  @protected
+  Component buildWithChild(BuildContext context, Component child) => child;
+
+  /// Lets go of [value], which this provider no longer holds.
+  ///
+  /// Never called with null, and called once for each time a value was held.
+  /// A value that is held again, or waits to be, when its disposal is due is
+  /// left alone. When a flush throws, the disposals it owes wait for the next
+  /// flush that finishes.
+  @protected
+  void disposeValue(T value) {}
+
+  /// Called once, when the provider has left the tree for good and its whole
+  /// subtree is unmounted. [value] can still be read, and [disposeValue] runs
+  /// for it afterwards.
+  @protected
+  void dispose() {}
+}
+
+/// The mounted element of an [InheritedProvider].
+///
+/// EXPERIMENTAL: this API may change before 1.0.
+///
+/// It answers the lookups of its subtree, runs the hooks of the
+/// [InheritedProviderState] in their order, and decides when a change of the
+/// value takes effect and when a value is disposed. A provider extends the
+/// component and the state, never this class.
+final class InheritedProviderElement<T> extends InheritedElementBase
+    with SingleChildElementMixin {
+  /// Creates the element and its state for [component].
+  InheritedProviderElement(InheritedProvider<T> component) : super(component) {
+    _state = component.createState();
+    _state._element = this;
+  }
+
+  late final InheritedProviderState<T, InheritedProvider<T>> _state;
+
+  final Set<Element> _dependents = {};
+  Element? _child;
+  TreeBinding? _binding;
+
+  InheritedProvider<T> get _typed => component as InheritedProvider<T>;
+
+  // --- The value ---
+
+  // The value last taken. Null means that none is held.
+  T? _held;
+
+  // Whether a change waits, and the value it asks for: null for a clear.
+  bool _changeWaits = false;
+  T? _waiting;
+  bool _deliveryScheduled = false;
+
+  // Values that were replaced and that a callback queued on the owner will
+  // dispose when the flush has ended.
+  final Set<T> _owedDisposal = Set.identity();
+
+  // True while the hooks of a rebuild of this element run, and not while its
+  // child is reconciled. The phase of the owner's guard does not say whose
+  // hook is running.
+  bool _hooksRunning = false;
+
+  // True from the start of the state's dispose on.
+  bool _finished = false;
+
+  void _change(T? next, String member) {
+    if (_finished) {
+      throw StateError(
+        '${_state.runtimeType}.$member() called while the provider is being '
+        'disposed or after it. Stop what calls it in dispose().',
+      );
+    }
+    if (_hooksRunning) {
+      _take(next);
+    } else {
+      _wait(next);
+    }
+  }
+
+  // Holds [next] from now on and tells the dependents, all of which are
+  // beneath this element, which is rebuilding. No change waits afterwards:
+  // either [next] is the one that waited, or a hook asks for it, and then the
+  // rebuild has taken what waited already.
+  void _take(T? next) {
+    final previous = _held;
+    if (identical(previous, next)) {
+      _changeWaits = false;
+      _waiting = null;
+      return;
+    }
+    // Asked before anything is changed: when it throws, the held value and
+    // the waiting one stay as they are.
+    final notify =
+        previous == null ||
+        next == null ||
+        _state.updateShouldNotify(previous, next);
+    _held = next;
+    _changeWaits = false;
+    _waiting = null;
+    if (previous != null) _oweDisposal(previous);
+    if (!notify) return;
+    for (final dependent in List.of(_dependents)) {
+      dependent.dependencyChanged();
+    }
+  }
+
+  // Keeps [next] until the delivery or the next rebuild takes it.
+  void _wait(T? next) {
+    final superseded = _waiting;
+    if (identical(next, _held)) {
+      _changeWaits = false;
+      _waiting = null;
+    } else {
+      _changeWaits = true;
+      _waiting = next;
+      _scheduleDelivery();
+    }
+    // Nobody has read it, so it goes at once: unless it is the very value
+    // asked for now, or one that was held earlier in this flush. A state that
+    // the flush drops may have kept that one, and its disposal is queued.
+    if (superseded == null ||
+        identical(superseded, next) ||
+        _owedDisposal.contains(superseded)) {
+      return;
+    }
+    _state.disposeValue(superseded);
+  }
+
+  void _scheduleDelivery() {
+    if (_deliveryScheduled) return;
+    _deliveryScheduled = true;
+    final binding = _binding;
+    if (binding != null) {
+      binding.deferMark(_deliver);
+    } else {
+      scheduleMicrotask(_deliver);
+    }
+  }
+
+  void _deliver() {
+    _deliveryScheduled = false;
+    if (!_changeWaits || !mounted) return;
+    markNeedsRebuild();
+  }
+
+  // Disposes [value] when the flush has ended. One callback for each value,
+  // so that one disposal that throws does not stop another.
+  void _oweDisposal(T value) {
+    if (!_owedDisposal.add(value)) return;
+    owner!.runAfterFinalize(() {
+      if (!_owedDisposal.remove(value)) return;
+      if (identical(value, _held) || identical(value, _waiting)) return;
+      _state.disposeValue(value);
+    });
+  }
+
+  // --- Lookup ---
+
+  // Every provider registers under the nullable spelling of its type, which
+  // is the one every lookup verb asks for.
+  static bool _isSameType<A, B>() => A == B;
+
+  @override
+  bool providesExactType<U>() => _isSameType<U, T?>();
+
+  @override
+  U? getValueAs<U>() => providesExactType<U>() ? _held as U? : null;
+
+  @override
+  void addDependent(Element element, {Object? aspect}) {
+    if (aspect != null) {
+      throw ArgumentError.value(
+        aspect,
+        'aspect',
+        '${component.runtimeType} provides no aspects of $T. Depend without '
+            'an aspect, or provide the value with an InheritedModel.',
+      );
+    }
+    _dependents.add(element);
+  }
+
+  @override
+  void removeDependent(Element element) {
+    if (_dependents.remove(element)) element.removeDependency(this);
+  }
+
+  // --- What the state watches ---
+
+  bool _owesDidChangeDependencies = true;
+
+  @override
+  U? dependOnInheritedValueOfExactType<U>({Object? aspect}) {
+    owner!.lifecyclePhaseGuard.checkCanDependOnInheritedValueOfExactType<U>();
+    return super.dependOnInheritedValueOfExactType<U>(aspect: aspect);
+  }
+
+  @override
+  void dependencyChanged() {
+    _owesDidChangeDependencies = true;
+    markNeedsRebuild();
+  }
+
+  // --- Lifecycle ---
+
+  bool _firstBuild = true;
+
+  // The configuration the state saw last, while it has not been told of the
+  // one it has now.
+  InheritedProvider<T>? _oldComponent;
+
+  @override
+  void mount(Element? parent, Object? slot) {
+    super.mount(parent, slot);
+    _binding = TreeBinding.above(this);
+    performRebuild();
+  }
+
+  @override
+  void update(Component newComponent) {
+    // One that is pending still is what a rebuild that failed did not hand
+    // over. The same configuration given again, as when a parent retries a
+    // build that failed, is no change.
+    if (!identical(component, newComponent) &&
+        Component.canUpdate(component, newComponent)) {
+      _oldComponent ??= _typed;
+    }
+    super.update(newComponent);
+  }
+
+  @override
+  void performRebuild() {
+    owner!.lifecyclePhaseGuard.runInPhase<void>(
+      TreeLifecyclePhase.building,
+      () {
+        final Component built;
+        _hooksRunning = true;
+        try {
+          built = _runHooks();
+        } finally {
+          _hooksRunning = false;
+        }
+        _child = updateChild(_child, built, 0);
+      },
+    );
+  }
+
+  Component _runHooks() {
+    final guard = owner!.lifecyclePhaseGuard;
+    if (_changeWaits) _take(_waiting);
+    if (_firstBuild) {
+      _firstBuild = false;
+      guard.runInPhase<void>(TreeLifecyclePhase.initState, _state.initState);
+    }
+    final oldComponent = _oldComponent;
+    if (oldComponent != null) {
+      _state.didUpdateComponent(oldComponent);
+      _oldComponent = null;
+    }
+    if (_owesDidChangeDependencies) {
+      guard.runInPhase<void>(
+        TreeLifecyclePhase.didChangeDependencies,
+        _state.didChangeDependencies,
+      );
+      // After the call: one that throws is owed again.
+      _owesDidChangeDependencies = false;
+    }
+    final child = injectedChild ?? _typed.child;
+    if (child == null) {
+      throw StateError(
+        '${component.runtimeType} has no child to wrap: set `child:` for '
+        'standalone use, or place it in a `Nest` (which supplies each link '
+        'its downstream).',
+      );
+    }
+    return _state.buildWithChild(context, child);
+  }
+
+  @override
+  void activate() {
+    super.activate();
+    _binding = TreeBinding.above(this);
+    markNeedsRebuild();
+  }
+
+  @override
+  void visitChildren(void Function(Element child) visitor) {
+    final child = _child;
+    if (child != null) visitor(child);
+  }
+
+  @override
+  void forgetChild(Element child) {
+    if (identical(_child, child)) _child = null;
+    super.forgetChild(child);
+  }
+
+  @override
+  void unmount() {
+    _finished = true;
+    _reportErrorOf(
+      () => owner!.lifecyclePhaseGuard.runInPhase<void>(
+        TreeLifecyclePhase.dispose,
+        _state.dispose,
+      ),
+    );
+    final held = _held;
+    _held = null;
+    _disposeAtUnmount(held);
+    final waiting = _waiting;
+    _changeWaits = false;
+    _waiting = null;
+    _disposeAtUnmount(waiting);
+    // Normally empty: every dependent is beneath this element, and released
+    // its dependency when it was deactivated.
+    for (final dependent in List.of(_dependents)) {
+      dependent.removeDependency(this);
+    }
+    _dependents.clear();
+    super.unmount();
+  }
+
+  void _disposeAtUnmount(T? value) {
+    if (value == null) return;
+    // A callback queued for it does not dispose it a second time.
+    _owedDisposal.remove(value);
+    _reportErrorOf(() => _state.disposeValue(value));
+  }
+
+  // Runs [work], one of the calls owed at unmount. What it throws is
+  // reported to the owner, so that the calls after it still run.
+  void _reportErrorOf(VoidCallback work) {
+    try {
+      work();
+    } catch (error, stackTrace) {
+      owner!.fileError(
+        TreeErrorDetails(
+          exception: error,
+          stack: stackTrace,
+          context: 'finalizing the tree',
+          elements: describeElementChain(this, parentOf(this)),
+        ),
+      );
+    }
+  }
+}
