@@ -11,8 +11,7 @@ register:
   slug: watch-nullability-follows-the-type-argument
   surfaces:
     - "{packages/tree/lib/src/provider.dart,packages/tree/lib/src/inherited_provider.dart,packages/tree/lib/src/proxy_provider.dart}"
-    - "packages/tree/lib/src/lifecycle_provider.dart"
-    - "packages/tree/lib/src/tree_lifecycle_participant.dart"
+    - "packages/tree/lib/src/state_notifier_provider.dart"
   obsoletes: []
   updates: []
   obsoleted-by: null

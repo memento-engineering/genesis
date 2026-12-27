@@ -60,12 +60,14 @@ shows the new shape.
 
 ## Deliberately retained vocabulary
 
-`Nest`, `Watch`, `StateCell`, `Dispose`, `TreeLifecyclePhase`,
-`TreeLifecycleParticipant`, `TreeSnapshotReader`, `TreeWatchingReader`, and
-`TreeDependencyScope` remain. They describe composition, attention, hook
-values, or tree-wide lifecycle rather than the retired configuration/mounted
-node metaphor. `Node`, `Field` and render-domain nouns remain meaningful
-domain vocabulary.
+`Nest`, `Watch`, `StateCell`, `Dispose` and `TreeLifecyclePhase` remain. They
+describe composition, attention, hook values, or tree-wide lifecycle rather
+than the retired configuration/mounted node metaphor. `Node`, `Field` and
+render-domain nouns remain meaningful domain vocabulary.
+
+A provided object that takes part in the lifecycle of the tree is a state
+notifier that mixes in `LocatorMixin`. The `StateNotifierProvider` that creates
+it initialises it, updates it when a value it watched changes, and disposes it.
 
 The source API is `TreeNode.componentType`, but diagnostics contract version 1
 continues to encode and decode the literal JSON key `seedType`. The lint codes
