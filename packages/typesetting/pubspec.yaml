@@ -10,6 +10,7 @@ environment:
   sdk: ^3.11.0
 
 dependencies:
+  characters: ^1.4.1
   genesis_tree: ^0.7.0-dev.1
   meta: ^1.15.0
 

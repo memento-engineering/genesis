@@ -4,6 +4,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert' show utf8;
 import 'dart:io';
 import 'dart:isolate';
 
@@ -676,6 +677,75 @@ void main() {
       expect(stage.flushCount, 1);
       expect(stage.frames.last.repainted, {const Rect.fromLTWH(0, 0, 12, 1)});
       expect(stage.frames.last.bytes, isEmpty);
+    });
+  });
+
+  group('text by cluster', () {
+    const accented = 'e\u0301';
+    const family = '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}';
+    const face = '\u{1F600}';
+
+    /// Mounts [child] on a stage of its own and gives that stage.
+    StageElement show(
+      Component child, {
+      required int width,
+      int height = 1,
+      RecordingSink? sink,
+    }) {
+      final binding = _binding()
+        ..attachRoot(
+          Stage(
+            width: width,
+            height: height,
+            sink: sink ?? RecordingSink(),
+            children: [child],
+          ),
+        );
+      return binding.rootElement! as StageElement;
+    }
+
+    /// The text of each cell of the first row of [stage].
+    List<String> firstRow(StageElement stage) => [
+      for (var x = 0; x < stage.grid.width; x++) stage.grid.frontAt(x, 0).text,
+    ];
+
+    test('a text that fits by clusters is shown whole', () {
+      const text = Text('ab$face');
+
+      expect(firstRow(show(text, width: 3)), ['a', 'b', face]);
+      expect(show(text, width: 2).grid.frontToString(), 'ab');
+    });
+
+    test('no cell holds half a surrogate pair at any width', () {
+      const clusters = ['a', face, 'b', family, 'c'];
+      final content = clusters.join();
+
+      for (var width = 1; width <= content.length; width++) {
+        final cells = firstRow(show(Text(content), width: width));
+        expect(
+          cells.expand((cell) => cell.runes),
+          everyElement(isNot(inInclusiveRange(0xD800, 0xDFFF))),
+          reason: 'width $width',
+        );
+        expect(cells, [
+          for (var x = 0; x < width; x++)
+            x < clusters.length ? clusters[x] : ' ',
+        ], reason: 'width $width');
+      }
+    });
+
+    test('the sink receives every code point of a cluster', () {
+      final sink = RecordingSink();
+      final stage = show(const Text('$accented$family'), width: 4, sink: sink);
+
+      expect(firstRow(stage), [accented, family, ' ', ' ']);
+      expect(utf8.decode(sink.payloads.single), contains('$accented$family'));
+    });
+
+    test('a box on a stage cuts its title between clusters', () {
+      final stage = show(const Box(title: 'ab${face}cd'), width: 8, height: 2);
+
+      expect(firstRow(stage), ['┌', '─', ' ', 'a', 'b', face, ' ', '┐']);
     });
   });
 
