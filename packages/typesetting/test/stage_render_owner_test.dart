@@ -1,5 +1,8 @@
 // Guards which frame record a stage keeps: that of its last frame, also when
 // the sink or `onFrame` threw, and how a test collects more of them.
+import 'dart:io';
+import 'dart:isolate';
+
 import 'package:genesis_tree/genesis_tree.dart';
 import 'package:genesis_typesetting/genesis_typesetting.dart';
 import 'package:test/test.dart';
@@ -110,6 +113,28 @@ void main() {
     expect(owner.lastFrame, same(last));
   });
 
+  test('a stage lets go of every record but the last', () async {
+    // Holds no record itself.
+    final records = <WeakReference<FrameRecord>>[];
+    final scene = _Scene(onFrame: (frame) => records.add(WeakReference(frame)));
+    for (var i = 1; i <= 99; i++) {
+      scene.show(i);
+    }
+    expect(records, hasLength(100));
+
+    // Nothing asks for a collection, so allocate until there was one.
+    final earlier = records.take(99);
+    bool isHeld(WeakReference<FrameRecord> record) => record.target != null;
+    for (var i = 0; i < 1000 && earlier.any(isHeld); i++) {
+      List.filled(200000, i);
+      await Future<void>.delayed(Duration.zero);
+    }
+
+    expect(earlier.where(isHeld), isEmpty);
+    expect(scene.stage.lastFrame, isNotNull);
+    expect(records.last.target, same(scene.stage.lastFrame));
+  });
+
   test('onFrame receives every record in order, and the last one it received '
       'is the one the stage keeps', () {
     final records = <FrameRecord>[];
@@ -195,5 +220,34 @@ void main() {
 
     expect(scene.stage.lastFrame, same(records.last));
     expect(scene.stage.lastFrame!.index, 2);
+  });
+
+  test('no source file and no line of the README names a list of '
+      'frames', () async {
+    final library = (await Isolate.resolvePackageUri(
+      Uri.parse('package:genesis_typesetting/genesis_typesetting.dart'),
+    ))!;
+    final sources = Directory.fromUri(library.resolve('.'))
+        .listSync(recursive: true)
+        .whereType<File>()
+        .where((file) => file.path.endsWith('.dart'))
+        .toList();
+    expect(sources, hasLength(greaterThan(5)));
+
+    for (final file in [
+      ...sources,
+      File.fromUri(library.resolve('../README.md')),
+    ]) {
+      final text = file.readAsStringSync();
+      for (final gone in [
+        '[frames]',
+        '.frames',
+        'get frames',
+        'List<FrameRecord>',
+        '`frames`',
+      ]) {
+        expect(text, isNot(contains(gone)), reason: file.path);
+      }
+    }
   });
 }

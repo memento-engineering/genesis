@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Breaking:** a stage keeps only its last frame record, so its memory no longer grows with each frame. `StageElement.frames` and `StageRenderOwner.frames` are gone, and `lastFrame` takes their place on both. It is null until a frame was recorded. **Migration:** read `lastFrame` for the last record, and pass `onFrame: records.add` to the `Stage` to collect more in a list of your own. `onFrame` is not called for a frame whose sink threw: the record of that frame is only in `lastFrame`, until the next frame is recorded.
+
 ## 0.2.0-dev.2
 
 - **Breaking:** a `Stage` is painted by the frames of a `TreeBinding` and no longer drives the frame itself. Mounting one on a bare `BuildOwner` throws a `StateError`. Write `TreeBinding().attachRoot(Stage(...))` in place of `BuildOwner().mountRoot(Stage(...))`, or `TreeBinding(owner: owner)` for an owner you made; read the `StageElement` from `binding.rootElement`; run a frame at once with `binding.pump()` in place of `owner.flush()`; take the tree down with `binding.dispose()`. Frame 0 is still painted when `attachRoot` returns.
