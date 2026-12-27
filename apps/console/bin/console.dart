@@ -10,10 +10,12 @@ import 'package:genesis_console/genesis_console.dart';
 /// `--script FILE` to run a newline-delimited command list (the offline demo).
 /// `--model <id>` overrides the swift-infer model the `ask` agent uses.
 /// See the `help` command (and [_help]) for the command set.
-Future<void> main(List<String> args) async {
+///
+/// The tree is built on [owner], or on a new one, as when the executable runs.
+Future<void> main(List<String> args, {ConsoleBuildOwner? owner}) async {
   // The REPL redraws a full grid snapshot after each command, so the surface
   // diff stream is discarded — display does not depend on the ANSI bytes.
-  final console = await Console.create(sink: _DiscardSink());
+  final console = await Console.create(sink: _DiscardSink(), owner: owner);
 
   // The live agent is optional: if no swift-infer token is configured, the
   // offline commands still work and `ask` reports how to enable it. `--model

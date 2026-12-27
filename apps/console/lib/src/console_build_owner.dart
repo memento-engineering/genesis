@@ -8,11 +8,14 @@ class ConsoleBuildOwner extends BuildOwner {
   @override
   void reportError(TreeErrorDetails details) => _errors.add(details);
 
-  /// Returns the errors reported since the last call, in the order they
-  /// arrived, and forgets them.
-  List<TreeErrorDetails> takeErrors() {
-    final taken = List.of(_errors);
-    _errors.clear();
+  /// How many reported errors wait to be taken.
+  int get errorCount => _errors.length;
+
+  /// Returns the errors that wait, in the order they arrived, and forgets
+  /// them. The first [skip] of them are left waiting.
+  List<TreeErrorDetails> takeErrors({int skip = 0}) {
+    final taken = _errors.skip(skip).toList();
+    _errors.length -= taken.length;
     return taken;
   }
 }

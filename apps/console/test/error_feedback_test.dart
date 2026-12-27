@@ -1,9 +1,13 @@
 // An error the tree reports to the console's owner reaches the model as a
 // thrown one does, and the REPL prints it the same way.
+import 'dart:io';
+
 import 'package:genai_primitives/genai_primitives.dart';
 import 'package:genesis_console/genesis_console.dart';
 import 'package:genesis_tree/genesis_tree.dart';
 import 'package:test/test.dart';
+
+import '../bin/console.dart' as repl;
 
 /// Answers each round with the next of [_replies] and records what it was
 /// sent.
@@ -32,6 +36,31 @@ class _FrameSink implements Sink<List<int>> {
 
   @override
   void close() {}
+}
+
+/// Throws [throwOnce] at the end of the next finalize, as for a disposal that
+/// throws.
+class _ThrowingOwner extends ConsoleBuildOwner {
+  Object? throwOnce;
+
+  @override
+  void finalizeTree() {
+    super.finalizeTree();
+    final error = throwOnce;
+    throwOnce = null;
+    if (error != null) throw error;
+  }
+}
+
+/// Keeps the lines written to it.
+class _FakeStdout implements Stdout {
+  final StringBuffer written = StringBuffer();
+
+  @override
+  void writeln([Object? object = '']) => written.writeln(object);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 /// What follows the errors in a tool result.
@@ -68,12 +97,12 @@ List<Object?> _results(List<ChatMessage> messages) => [
 
 void main() {
   late _FrameSink sink;
-  late ConsoleBuildOwner owner;
+  late _ThrowingOwner owner;
   late Console console;
 
   setUp(() async {
     sink = _FrameSink();
-    owner = ConsoleBuildOwner();
+    owner = _ThrowingOwner();
     console = await Console.create(sink: sink, owner: owner);
   });
 
@@ -135,6 +164,45 @@ void main() {
     expect(_results(llm.received[1]), [
       'ERROR: Bad state: thrown\nERROR: reported\n$_advice',
     ]);
+  });
+
+  test('an apply that throws feeds back its error and then the report of the '
+      'frame that follows it, in one result', () async {
+    final llm = _FakeLlmClient([
+      _render('Apples'),
+      _render('Pears'),
+      ChatMessage.model('I give up.'),
+    ]);
+    final agent = agentWith(llm);
+    expect(await agent.ask('show'), isA<AgentRendered>());
+
+    reportInNextFrame(['reported']);
+    owner.throwOnce = StateError('thrown');
+    expect(await agent.ask('relabel'), isA<AgentSaid>());
+    expect(_results(llm.received[2]), [
+      'ERROR: Bad state: thrown\nERROR: reported\n$_advice',
+    ]);
+    expect(console.takeErrors(), isEmpty);
+  });
+
+  test('a report that waited before a render is no error of it, and still '
+      'waits after it', () async {
+    final llm = _FakeLlmClient([_render('Apples')]);
+    owner.reportError(const TreeErrorDetails(exception: 'earlier'));
+
+    expect(await agentWith(llm).ask('show'), isA<AgentRendered>());
+    expect(llm.received, hasLength(1));
+    expect(console.takeErrors().single.exception, 'earlier');
+  });
+
+  test('a round feeds back its own report and leaves an earlier one', () async {
+    final llm = _FakeLlmClient([_render('Apples'), _render('Pears')]);
+    owner.reportError(const TreeErrorDetails(exception: 'earlier'));
+    reportInNextFrame(['own']);
+
+    expect(await agentWith(llm).ask('show'), isA<AgentRendered>());
+    expect(_results(llm.received[1]), ['ERROR: own\n$_advice']);
+    expect(console.takeErrors().single.exception, 'earlier');
   });
 
   test('two reports in one round are fed back in one result', () async {
@@ -204,4 +272,28 @@ void main() {
     console.writeErrorsTo(again);
     expect(again.toString(), isEmpty);
   });
+
+  test(
+    'the REPL prints what waits on the owner after a command, once',
+    () async {
+      final directory = Directory.systemTemp.createTempSync('genesis_console');
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final script = File('${directory.path}/script')
+        ..writeAsStringSync('tree\ntree\n');
+      // The REPL makes a console of its own, and an owner has one.
+      final owner = ConsoleBuildOwner()
+        ..reportError(TreeErrorDetails(exception: StateError('reported')));
+      final out = _FakeStdout();
+
+      await IOOverrides.runZoned(
+        () => repl.main(['--script', script.path], owner: owner),
+        stdout: () => out,
+      );
+      expect(
+        out.written.toString(),
+        '\n\$ tree\n(nothing mounted)\nerror: Bad state: reported\n'
+        '\n\$ tree\n(nothing mounted)\n',
+      );
+    },
+  );
 }

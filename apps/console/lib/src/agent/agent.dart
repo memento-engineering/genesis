@@ -45,7 +45,8 @@ class AgentFailed extends AgentOutcome {
 /// the `render` tool; its arguments are coerced into a valid `updateComponents`
 /// message and applied; any coerce/validate failure, and any error the tree
 /// reported while it took the message, is fed back as a tool result so the
-/// model can fix it on the next round.
+/// model can fix it on the next round. An error that was reported before the
+/// message was applied is left on the console.
 class Agent {
   /// Creates an agent driving [console] via [llm] with the given render [tool].
   Agent({
@@ -87,6 +88,9 @@ class Agent {
       } else {
         String? rendered;
         final errors = <Object>[];
+        // What an earlier action left is no error of this render. It stays
+        // on the console for whoever takes it next.
+        final waiting = _console.errorCount;
         try {
           final message = toUpdateComponents(call.arguments ?? const {});
           await _console.loadOrApply(message);
@@ -102,7 +106,9 @@ class Agent {
         }
         // The tree reports an error it caught, and the call then returns.
         errors.addAll(
-          _console.takeErrors().map((details) => details.exception),
+          _console
+              .takeErrors(skip: waiting)
+              .map((details) => details.exception),
         );
         if (rendered != null && errors.isEmpty) return AgentRendered(rendered);
         final texts = [

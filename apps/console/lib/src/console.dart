@@ -86,9 +86,16 @@ class Console {
     return root is StageElement ? root.flushCount : 0;
   }
 
+  /// How many errors the tree reported that nothing has taken yet.
+  int get errorCount => _owner.errorCount;
+
   /// Returns the errors the tree reported since they were last taken, in the
   /// order they arrived, and forgets them.
-  List<TreeErrorDetails> takeErrors() => _owner.takeErrors();
+  ///
+  /// The first [skip] of them are left waiting. Given the [errorCount] from
+  /// before a call, it takes only what was reported since.
+  List<TreeErrorDetails> takeErrors({int skip = 0}) =>
+      _owner.takeErrors(skip: skip);
 
   /// Takes the errors the tree reported and writes one line for each to
   /// [out]: `error: ` and what was thrown. Writes nothing when there is none.
