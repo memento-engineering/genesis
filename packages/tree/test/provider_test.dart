@@ -328,6 +328,35 @@ final class _ValueHostState extends State<_ValueHost> {
   );
 }
 
+/// Runs [lookup] in every build.
+final class _Lookup extends StatelessComponent {
+  const _Lookup(this.lookup);
+  final void Function(BuildContext context) lookup;
+
+  @override
+  Component build(BuildContext context) {
+    lookup(context);
+    return const _Leaf();
+  }
+}
+
+/// Runs [lookup] in `initState`.
+final class _InitLookup extends StatefulComponent {
+  const _InitLookup(this.lookup);
+  final void Function(BuildContext context) lookup;
+
+  @override
+  State<_InitLookup> createState() => _InitLookupState();
+}
+
+final class _InitLookupState extends State<_InitLookup> {
+  @override
+  void initState() => component.lookup(context);
+
+  @override
+  Component build(BuildContext context) => const _Leaf();
+}
+
 void main() {
   group('ownership and lifecycle', () {
     test('create runs exactly once per mount across forced rebuilds', () {
@@ -1248,6 +1277,137 @@ void main() {
       );
       expect(alone, ['v', 'o']);
       expect(linked, ['v', 'o']);
+    });
+  });
+
+  group('Provider.of', () {
+    BuildOwner newOwner() {
+      final owner = BuildOwner();
+      addTearDown(owner.dispose);
+      return owner;
+    }
+
+    String missOf(Object? Function() lookup) {
+      try {
+        lookup();
+      } on StateError catch (error) {
+        return error.message;
+      }
+      fail('the lookup did not throw');
+    }
+
+    String assertionOf(void Function(BuildContext context) lookup) {
+      try {
+        newOwner().mountRoot(_InitLookup(lookup));
+      } on AssertionError catch (error) {
+        return '${error.message}';
+      }
+      fail('the lookup did not fail an assertion');
+    }
+
+    test('returns the nearest value and rebuilds the element on a change', () {
+      final values = <String>[];
+      late _ValueHostState host;
+      final owner = newOwner();
+      owner.mountRoot(
+        Provider<_Value>.value(
+          value: const _Value('outer'),
+          child: _ValueHost(
+            onCreate: (state) => host = state,
+            child: _Lookup(
+              (context) => values.add(Provider.of<_Value>(context).name),
+            ),
+          ),
+        ),
+      );
+      expect(values, ['one']);
+
+      host.update(const _Value('two'));
+      owner.flush();
+      expect(values, ['one', 'two']);
+    });
+
+    test('with listen false returns the value and registers nothing', () {
+      final values = <String>[];
+      late _ValueHostState host;
+      final owner = newOwner();
+      owner.mountRoot(
+        _ValueHost(
+          onCreate: (state) => host = state,
+          child: _Lookup(
+            (context) =>
+                values.add(Provider.of<_Value>(context, listen: false).name),
+          ),
+        ),
+      );
+      expect(values, ['one']);
+
+      host.update(const _Value('two'));
+      owner.flush();
+      expect(values, ['one']);
+    });
+
+    for (final (kind, place) in <(String, Component Function(Component child))>[
+      ('no provider', (child) => child),
+      (
+        'a provider that holds no value',
+        (child) => Provider<_Value?>.value(value: null, child: child),
+      ),
+    ]) {
+      test('a miss throws the error of the verb it stands for: $kind', () {
+        final misses = <String>[];
+        newOwner().mountRoot(
+          place(
+            _Lookup(
+              (context) => misses.addAll([
+                missOf(() => Provider.of<_Value>(context)),
+                missOf(() => context.watch<_Value>()),
+                missOf(() => Provider.of<_Value>(context, listen: false)),
+                missOf(() => context.read<_Value>()),
+              ]),
+            ),
+          ),
+        );
+        expect(misses, hasLength(4));
+        expect(misses[0], misses[1]);
+        expect(misses[2], misses[3]);
+        expect(misses[0], contains('watch<_Value>() found no provider'));
+        expect(misses[2], contains('read<_Value>() found no provider'));
+        expect(misses, everyElement(contains('holds no value')));
+      });
+
+      test('a nullable type argument gives null for absence: $kind', () {
+        final values = <_Value?>[];
+        newOwner().mountRoot(
+          place(
+            _Lookup(
+              (context) => values.addAll([
+                Provider.of<_Value?>(context),
+                Provider.of<_Value?>(context, listen: false),
+              ]),
+            ),
+          ),
+        );
+        expect(values, [null, null]);
+      });
+    }
+
+    test('in initState fails the assertion of watch, and reads', () {
+      final message = assertionOf((context) => Provider.of<_Value>(context));
+      expect(message, assertionOf((context) => context.watch<_Value>()));
+      expect(message, contains('called from initState'));
+
+      final values = <String>[];
+      newOwner().mountRoot(
+        Provider<_Value>.value(
+          value: const _Value('ambient'),
+          child: _InitLookup(
+            (context) =>
+                values.add(Provider.of<_Value>(context, listen: false).name),
+          ),
+        ),
+      );
+      expect(values, ['ambient']);
     });
   });
 }
