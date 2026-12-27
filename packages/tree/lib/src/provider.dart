@@ -28,12 +28,11 @@ typedef ProviderDispose<T> = void Function(T value);
 /// It is one element in the tree, and it composes both ways:
 ///
 /// - standalone, wrapping its own `child:`;
-/// - as a link in a [Nest] — the multi-provider sugar; there is deliberately
-///   no dedicated wrapper type:
+/// - as a link in a [MultiProvider], the form for several providers:
 ///
 /// ```dart
-/// Nest(
-///   children: [
+/// MultiProvider(
+///   providers: [
 ///     Provider<Settings>(create: (context) => Settings(...)),
 ///     Provider<Client>(create: (context) => Client(...)),
 ///   ],
