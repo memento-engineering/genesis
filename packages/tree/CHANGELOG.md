@@ -1,5 +1,41 @@
 # Changelog
 
+## Unreleased
+
+- **Breaking:** `ProviderScope` and `AvailabilityRegistry` are removed. **Migration:** delete the `ProviderScope` wrapper. A watcher that found no provider is resolved again when a `GlobalKey` moves it, and nothing else ever reached it.
+- **Breaking:** `Provider.value` and `StateNotifierProvider.value` take `value:` by name. **Migration:** `Provider<T>.value(x)` becomes `Provider<T>.value(value: x)`, and `StateNotifierProvider.value` changes in the same way.
+- **Breaking:** a provider is one inherited element that stays mounted and may hold no value. A `StateNotifierProvider`, which provides a notifier and its state, is two. `Provider<T?>` is legal, the bound `extends Object` is gone from every provider and typedef, and a provider that holds no value shadows an outer provider of the same type. `watch<T>()` and `read<T>()` throw when the nearest provider holds none. **Migration:** where absence is acceptable, write `watch<T?>()`.
+- **Breaking:** a proxy provider stays mounted while it lacks an input, and what is beneath it is no longer remounted when its value comes or goes. A value that goes absent is disposed when that flush ends; with a `create`, `create` runs again when the lost input returns. A proxy notifies its dependents for every value that is not identical to the last. `ProxyProviderUpdate` and `ProxyProvider2Update` to `ProxyProvider6Update` are renamed `ProxyProviderBuilder` and `ProxyProviderBuilder2` to `ProxyProviderBuilder6`. **Migration:** rename the typedefs. A `State` that relied on being remounted when a service arrived takes the service with `watch` in `didChangeDependencies`.
+- **Breaking:** `StateNotifierProvider(create:)` refuses a notifier that already has a listener. **Migration:** return a new notifier from `create`, and provide a notifier that already exists with `StateNotifierProvider.value(value:)`.
+- **Breaking:** `TreeLifecycleParticipant`, `LifecycleProvider`, `LifecycleProviderCreate`, `TreeDependencyScope`, `TreeSnapshotReader` and `TreeWatchingReader` are removed. **Migration:** the object becomes a `StateNotifier` with `LocatorMixin`, provided by `StateNotifierProvider(create:)`. `initState(read)` becomes `initState()` with the mixin's `read`, and `didChangeDependencies(watch)` becomes `update(watch)`. `TreeDependencyScope.isCurrent` becomes a pass counter that the notifier keeps:
+
+  ```dart
+  var _pass = 0;
+
+  @override
+  void update(Locator watch) {
+    final pass = ++_pass;
+    final client = watch<Client>();
+    unawaited(_load(client, pass));
+  }
+
+  Future<void> _load(Client client, int pass) async {
+    final result = await client.fetch();
+    if (pass != _pass || !mounted) return;
+    state = result;
+  }
+  ```
+
+- **Breaking:** an inherited element is found by the type it provides, whether it holds a value or not: a plain `InheritedComponent<X?>(value: null)` is found and shadows an outer one. **Migration:** where a lookup should reach the outer one, leave the inner `InheritedComponent<X?>` out of the tree while it has no value, instead of giving it `null`.
+- Add `InheritedProvider`, `InheritedProviderState` and `InheritedProviderElement`, the public base for a provider of your own. Its state sets, clears and disposes the value in protected hooks. Experimental.
+- Add `ProxyProvider0`, a provider with an `update` and no declared input, for a value that depends on what `update` watches and that may come and go.
+- Add `context.select`, which rebuilds an element only when the selected part of a value changes.
+- Add `Provider.of(context, listen: ...)`, the lookup that `watch` and `read` call.
+- Add `Consumer`, which hands a value to a builder together with a child that is not built again.
+- Add `MultiProvider`, a `Nest` of providers under the name that `provider` uses.
+- Export `LocatorMixin`, `Locator` and `DependencyNotFoundException` from `state_notifier`. `StateNotifierProvider(create:)` gives a notifier that mixes in `LocatorMixin` its `read`, and calls its `initState` and `update`.
+- Add a dependency on `package:collection`.
+
 ## 0.7.0-dev.1
 
 - **Breaking:** a dropped element is unmounted when the flush ends, not at the moment its parent drops it. Until then it is inactive: out of the tree, and still mounted. So `State.dispose`, the cleanups of `useEffect` and `TreeLifecycleParticipant.dispose` run later than they did, and a replacement's `initState` runs before the `dispose` of what it replaces. **Migration:** release something the replacement needs at once, such as a port or a lock, in the new `State.deactivate`, and take it again in `State.activate`. After a direct `Element.update` outside a flush, call `BuildOwner.finalizeTree()` where the disposals must have run, or `flush()` when an element may still be dirty: `finalizeTree` then does nothing.
