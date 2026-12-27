@@ -3,6 +3,7 @@
 import 'dart:async';
 
 import 'package:genesis_tree/genesis_tree.dart';
+import 'package:test/fake.dart';
 import 'package:test/test.dart';
 
 import 'src/fixtures.dart';
@@ -25,6 +26,58 @@ class _LifeState extends State<_Life> {
 
   @override
   void dispose() => component.onDispose?.call();
+}
+
+/// Declares three effects, each with a cleanup that throws.
+class _ThreeCleanups extends HookComponent {
+  const _ThreeCleanups();
+
+  @override
+  Component build(HookBuildContext context) {
+    for (final name in ['first', 'second', 'third']) {
+      context.useEffect(() => _throws(name), const []);
+    }
+    return const Leaf('hooks');
+  }
+}
+
+/// Listens to [stream] through a hook.
+class _Listening extends HookComponent {
+  const _Listening(this.stream);
+
+  final Stream<int> stream;
+
+  @override
+  Component build(HookBuildContext context) =>
+      Leaf('${context.useStream(stream, initial: 0)}');
+}
+
+/// A stream without events, whose subscription calls [onCancel].
+class _SilentStream extends Stream<int> {
+  _SilentStream(this.onCancel);
+
+  final void Function() onCancel;
+
+  @override
+  StreamSubscription<int> listen(
+    void Function(int event)? onData, {
+    Function? onError,
+    void Function()? onDone,
+    bool? cancelOnError,
+  }) => _SilentSubscription(onCancel);
+}
+
+class _SilentSubscription extends Fake implements StreamSubscription<int> {
+  _SilentSubscription(this.onCancel);
+
+  final void Function() onCancel;
+
+  /// Not async: what [onCancel] throws leaves the call, not a future.
+  @override
+  Future<void> cancel() {
+    onCancel();
+    return Future.value();
+  }
 }
 
 /// Calls [onBuild] in each build.
@@ -125,6 +178,33 @@ void main() {
     expect(owner.errors, isEmpty);
   });
 
+  test('three hooks whose disposals throw give three reports in reverse '
+      'order', () async {
+    final owner = RecordingBuildOwner();
+    addTearDown(owner.dispose);
+    late HostState host;
+    final root = owner.mountRoot(
+      Host(
+        const Node('top', children: [_ThreeCleanups()]),
+        (state) => host = state,
+      ),
+    );
+    // The effects run, and register their cleanups, in a microtask.
+    await pumpEventQueue();
+    final top = _of<Node>(root).single;
+    final hooks = _of<_ThreeCleanups>(root).single;
+
+    host.show(const Leaf('empty'));
+    owner.flush();
+
+    final chain = [_name(hooks), _name(top)];
+    expect(owner.errors, [
+      for (final name in ['third', 'second', 'first'])
+        _report(name, 'finalizing the tree', chain),
+    ]);
+    expect(hooks.mounted, isFalse);
+  });
+
   test('a deferred callback that throws is reported with no element', () {
     final owner = RecordingBuildOwner();
     final ran = <String>[];
@@ -215,6 +295,33 @@ void main() {
         path.reversed.take(12).map(_name).toList(),
       ),
     ]);
+  });
+
+  test('a failed mount drops the errors of its unwind', () {
+    final owner = RecordingBuildOwner();
+    final disposed = <String>[];
+    void Function() logged(String name) => () {
+      disposed.add(name);
+      throw StateError(name);
+    };
+    expect(
+      () => owner.mountRoot(
+        Node(
+          'root',
+          children: [
+            _Life(onDispose: logged('state')),
+            _Listening(_SilentStream(logged('hook'))),
+            const Bomb(),
+          ],
+        ),
+      ),
+      throwsA(_stateError('bomb')),
+    );
+    expect(disposed, unorderedEquals(['state', 'hook']));
+    expect(owner.hasRoot, isFalse);
+    expect(owner.errors, isEmpty);
+    owner.flush();
+    expect(owner.errors, isEmpty);
   });
 
   test('a mount whose finalize meets a throwing disposal keeps its root', () {
