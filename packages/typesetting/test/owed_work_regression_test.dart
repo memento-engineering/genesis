@@ -215,6 +215,7 @@ void main() {
   group('what a throwing layout or paint left', () {
     test('a layout that threw while mounting is served by '
         'scheduleFrame', () async {
+      final records = <FrameRecord>[];
       final a = _Region('a');
       final b = _Region('b')..onLayout = _throwOnce();
       final binding = TreeBinding();
@@ -225,6 +226,7 @@ void main() {
             width: 3,
             height: 2,
             sink: RecordingSink(),
+            onFrame: records.add,
             children: [_Painted(a), _Painted(b)],
           ),
         ),
@@ -237,7 +239,7 @@ void main() {
         await pumpEventQueue();
       }
 
-      expect((_front(stage), stage.frames.length), ('a/b', 1));
+      expect((_front(stage), records.length), ('a/b', 1));
     });
 
     test('a relayout that threw is served by scheduleFrame', () async {
@@ -270,6 +272,7 @@ void main() {
 
     test('regions a throwing paint did not reach are painted by '
         'scheduleFrame', () async {
+      final records = <FrameRecord>[];
       final a = _Region('a');
       final b = _Region('b');
       final binding = TreeBinding()
@@ -278,6 +281,7 @@ void main() {
             width: 3,
             height: 2,
             sink: RecordingSink(),
+            onFrame: records.add,
             children: [_Painted(a), _Painted(b)],
           ),
         );
@@ -296,12 +300,13 @@ void main() {
         await pumpEventQueue();
       }
 
-      expect((_front(stage), stage.frames.length), ('a/B', 2));
+      expect((_front(stage), records.length), ('a/B', 2));
     });
 
     for (final step in ['paint', 'layout']) {
       test('a sibling rebuilt in the frame whose $step threw is shown by '
           'scheduleFrame', () async {
+        final records = <FrameRecord>[];
         late _LiveState a;
         late _LiveState c;
         final region = _Region('a0');
@@ -311,6 +316,7 @@ void main() {
               width: 10,
               height: 3,
               sink: RecordingSink(),
+              onFrame: records.add,
               children: [
                 _Live((s) => a = s, (n) => _Painted(region, 'a$n')),
                 _Live((s) => c = s, (n) => Text('c$n')),
@@ -331,7 +337,7 @@ void main() {
         binding.scheduleFrame();
         await pumpEventQueue();
 
-        expect(stage.frames, hasLength(2));
+        expect(records, hasLength(2));
         expect(stage.grid.frontToString(), contains('c1'));
       });
     }
@@ -374,6 +380,7 @@ void main() {
   group('a relayout asked for too late for the running layout', () {
     test('one asked for by a region in its own layout gets a follow-up '
         'frame', () async {
+      final records = <FrameRecord>[];
       late _LiveState a;
       final region = _Region('a0');
       region.onLayout = () {
@@ -387,6 +394,7 @@ void main() {
             width: 10,
             height: 3,
             sink: RecordingSink(),
+            onFrame: records.add,
             children: [
               _Live((s) => a = s, (n) => _Painted(region, 'a$n')),
               const Text('next'),
@@ -399,12 +407,13 @@ void main() {
       a.set(1);
       await pumpEventQueue();
 
-      expect(stage.frames, hasLength(3));
+      expect(records, hasLength(3));
       expect(stage.grid.frontToString().split('\n')[2].trimRight(), 'next');
     });
 
     test('one asked for during the layout of a later sibling gets one '
         'follow-up frame', () async {
+      final records = <FrameRecord>[];
       final c = _Region('c1');
       final d = _Region('d1');
       final binding = TreeBinding()
@@ -413,6 +422,7 @@ void main() {
             width: 12,
             height: 6,
             sink: RecordingSink(),
+            onFrame: records.add,
             children: [_Painted(c), _Painted(d)],
           ),
         );
@@ -432,7 +442,7 @@ void main() {
 
       final stage = binding.rootElement! as StageElement;
       expect(_front(stage), 'c3///d1//');
-      expect([for (final f in stage.frames) f.bytes.length], [24, 0, 31]);
+      expect([for (final f in records) f.bytes.length], [24, 0, 31]);
     });
 
     test('one asked for between a stage\'s layout and its paint, by the '
@@ -481,6 +491,7 @@ void main() {
 
   group('the first good build after a failed one', () {
     test('is recorded by the stage when it changes no region', () {
+      final records = <FrameRecord>[];
       late _LiveState failing;
       late _LiveState sibling;
       final binding = TreeBinding();
@@ -490,6 +501,7 @@ void main() {
           width: 20,
           height: 4,
           sink: RecordingSink(),
+          onFrame: records.add,
           children: [
             _Live(
               (s) => failing = s,
@@ -506,13 +518,14 @@ void main() {
       sibling.set(2);
       binding.pump();
 
-      expect(stage.frames, hasLength(2));
+      expect(records, hasLength(2));
       expect(stage.flushCount, 1);
-      expect(stage.frames.last.rebuilt, hasLength(1));
+      expect(stage.lastFrame!.rebuilt, hasLength(1));
     });
 
     test('is recorded when the component that failed builds again in a '
         'scheduled frame', () async {
+      final records = <FrameRecord>[];
       late _LiveState live;
       final binding = TreeBinding()
         ..attachRoot(
@@ -520,6 +533,7 @@ void main() {
             width: 10,
             height: 2,
             sink: RecordingSink(),
+            onFrame: records.add,
             children: [
               _Live(
                 (s) => live = s,
@@ -540,9 +554,9 @@ void main() {
       live.set(2);
       await pumpEventQueue();
 
-      expect(stage.frames, hasLength(2));
+      expect(records, hasLength(2));
       expect(stage.flushCount, 1);
-      expect([for (final f in stage.frames) f.rebuilt.length], [0, 1]);
+      expect([for (final f in records) f.rebuilt.length], [0, 1]);
     });
   });
 
@@ -603,6 +617,7 @@ void main() {
 
   group('a repaint the running paint step still serves', () {
     test('buys no extra frame', () async {
+      final records = <FrameRecord>[];
       final first = _Region('first');
       final second = _Region('second');
       var armed = true;
@@ -617,6 +632,7 @@ void main() {
             width: 20,
             height: 4,
             sink: RecordingSink(),
+            onFrame: records.add,
             children: [_Painted(first), _Painted(second)],
           ),
         );
@@ -625,7 +641,7 @@ void main() {
 
       await pumpEventQueue();
 
-      expect([for (final f in stage.frames) f.repainted.length], [3]);
+      expect([for (final f in records) f.repainted.length], [3]);
       expect(stage.flushCount, 0);
     });
   });

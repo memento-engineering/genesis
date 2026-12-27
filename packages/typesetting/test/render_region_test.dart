@@ -326,12 +326,12 @@ void main() {
         );
       final stage = binding.rootElement! as StageElement;
 
-      expect(stage.frames, hasLength(1));
-      expect(stage.frames.single.index, 0);
-      expect(stage.frames.single.rebuilt, isEmpty);
+      expect(seen, hasLength(1));
+      expect(seen.single.index, 0);
+      expect(seen.single.rebuilt, isEmpty);
       expect(stage.flushCount, 0);
-      expect(seen, [same(stage.frames.single)]);
-      expect(sink.payloads, [stage.frames.single.bytes]);
+      expect(stage.lastFrame, same(seen.single));
+      expect(sink.payloads, [seen.single.bytes]);
       expect(sink.totalBytes, greaterThan(0));
       expect(
         stage.grid.frontToString().trimRight(),
@@ -342,14 +342,20 @@ void main() {
     });
 
     test('frame 0 is not followed by another frame', () async {
+      final records = <FrameRecord>[];
       final sink = RecordingSink();
-      final binding = _binding()
-        ..attachRoot(
-          Stage(width: 12, height: 3, sink: sink, children: const [Text('hi')]),
-        );
+      _binding().attachRoot(
+        Stage(
+          width: 12,
+          height: 3,
+          sink: sink,
+          onFrame: records.add,
+          children: const [Text('hi')],
+        ),
+      );
       await pumpEventQueue();
 
-      expect((binding.rootElement! as StageElement).frames, hasLength(1));
+      expect(records, hasLength(1));
       expect(sink.payloads, hasLength(1));
     });
 
@@ -423,6 +429,7 @@ void main() {
 
   group('a stage among other components', () {
     test('shows a value that a provider above it holds', () async {
+      final records = <FrameRecord>[];
       Component app(String name) => Provider<String>.value(
         name,
         child: _App(
@@ -430,6 +437,7 @@ void main() {
             width: 16,
             height: 3,
             sink: RecordingSink(),
+            onFrame: records.add,
             children: const [
               Box(title: 'b', children: [_Greeting()]),
             ],
@@ -440,20 +448,21 @@ void main() {
       final binding = _binding()..attachRoot(_Swap(slot));
       final stage = _all<StageElement>(binding).single;
 
-      expect(stage.frames, hasLength(1));
+      expect(records, hasLength(1));
       expect(stage.grid.frontToString(), contains('│ hello ada    │'));
 
       slot.show(app('grace'));
       await pumpEventQueue();
 
       expect(_all<StageElement>(binding).single, same(stage));
-      expect(stage.frames, hasLength(2));
+      expect(records, hasLength(2));
       expect(stage.grid.frontToString(), contains('│ hello grace  │'));
     });
 
     test('two stages under one binding emit on their own', () async {
       final slots = [_Slot(const Text('a0')), _Slot(const Text('b0'))];
       final sinks = [RecordingSink(), RecordingSink()];
+      final records = [<FrameRecord>[], <FrameRecord>[]];
       final binding = _binding()
         ..attachRoot(
           _Group([
@@ -462,6 +471,7 @@ void main() {
                 width: 8,
                 height: 1,
                 sink: sinks[i],
+                onFrame: records[i].add,
                 children: [_Swap(slots[i])],
               ),
           ]),
@@ -478,14 +488,14 @@ void main() {
       await pumpEventQueue();
       expect(stages[0].grid.frontToString().trimRight(), 'a1');
       expect(sinks.map((sink) => sink.payloads.length), [2, 1]);
-      expect(stages.map((stage) => stage.frames.length), [2, 1]);
+      expect(records.map((list) => list.length), [2, 1]);
       expect(stages.map((stage) => stage.flushCount), [1, 0]);
 
       slots[1].show(const Text('b1'));
       await pumpEventQueue();
       expect(stages[1].grid.frontToString().trimRight(), 'b1');
       expect(sinks.map((sink) => sink.payloads.length), [2, 2]);
-      expect(stages.map((stage) => stage.frames.length), [2, 2]);
+      expect(records.map((list) => list.length), [2, 2]);
       expect(stages.map((stage) => stage.flushCount), [1, 1]);
     });
 
@@ -494,33 +504,40 @@ void main() {
       () async {
         final oldSink = RecordingSink();
         final newSink = RecordingSink();
-        Component stageOf(String text, RecordingSink sink) => Stage(
+        final oldRecords = <FrameRecord>[];
+        final newRecords = <FrameRecord>[];
+        Component stageOf(
+          String text,
+          RecordingSink sink,
+          List<FrameRecord> records,
+        ) => Stage(
           key: ValueKey(text),
           width: 8,
           height: 1,
           sink: sink,
+          onFrame: records.add,
           children: [Text(text)],
         );
-        final slot = _Slot(stageOf('old', oldSink));
+        final slot = _Slot(stageOf('old', oldSink, oldRecords));
         final binding = _binding()..attachRoot(_Swap(slot));
         final before = _all<StageElement>(binding).single;
 
-        slot.show(stageOf('new', newSink));
+        slot.show(stageOf('new', newSink, newRecords));
         binding.pump();
         final after = _all<StageElement>(binding).single;
 
         expect(after, isNot(same(before)));
         expect(before.mounted, isFalse);
-        expect(before.frames, hasLength(1));
+        expect(oldRecords, hasLength(1));
         expect(oldSink.payloads, hasLength(1));
-        expect(after.frames.single.index, 0);
-        expect(after.frames.single.rebuilt, isEmpty);
+        expect(newRecords.single.index, 0);
+        expect(newRecords.single.rebuilt, isEmpty);
         expect(after.flushCount, 0);
-        expect(newSink.payloads, [after.frames.single.bytes]);
+        expect(newSink.payloads, [newRecords.single.bytes]);
         expect(after.grid.frontToString().trimRight(), 'new');
 
         await pumpEventQueue();
-        expect(after.frames, hasLength(1));
+        expect(newRecords, hasLength(1));
         expect(oldSink.payloads, hasLength(1));
         expect(newSink.payloads, hasLength(1));
       },
@@ -530,6 +547,7 @@ void main() {
   group('a box moved by a GlobalKey', () {
     for (final (from, to) in [('left', 'right'), ('right', 'left')]) {
       test('from $from to $to keeps its region and leaves no cells', () async {
+        final records = <FrameRecord>[];
         final moved = Box(
           key: GlobalKey(),
           title: 'moved',
@@ -546,6 +564,7 @@ void main() {
               width: 20,
               height: 10,
               sink: RecordingSink(),
+              onFrame: records.add,
               children: [_Swap(slot)],
             ),
           );
@@ -565,7 +584,7 @@ void main() {
         expect(toRegion.regions, [same(region)]);
         expect(fromRegion.regions, isEmpty);
         expect(region.rect, isNot(oldRect));
-        expect(stage.frames, hasLength(2));
+        expect(records, hasLength(2));
         // As on a surface that never held the box anywhere else.
         final screen = stage.grid.frontToString();
         expect(screen, _freshScreen(scene(to)));
@@ -577,6 +596,7 @@ void main() {
 
   group('painting', () {
     test('a box and a text rebuilt in one frame paint once each', () async {
+      final records = <FrameRecord>[];
       final log = <String>[];
       Component scene(int n) =>
           _LoggedBox(log, title: 'b$n', children: [_LoggedText(log, 't$n')]);
@@ -587,6 +607,7 @@ void main() {
             width: 12,
             height: 3,
             sink: RecordingSink(),
+            onFrame: records.add,
             children: [_Swap(slot)],
           ),
         );
@@ -600,15 +621,16 @@ void main() {
       final box = _all<BoxElement>(binding).single;
       final text = _all<TextElement>(binding).single;
       expect(log, ['box b1', 'text t1']);
-      expect(stage.frames, hasLength(2));
+      expect(records, hasLength(2));
       expect(stage.grid.frontToString(), contains('─ b1 ─'));
       expect(stage.grid.frontToString(), contains('│ t1 '));
-      expect(stage.frames.last.repainted, {box.region.rect, text.region.rect});
+      expect(stage.lastFrame!.repainted, {box.region.rect, text.region.rect});
     });
 
     test(
       'a box and a text marked apart in one frame paint once each',
       () async {
+        final records = <FrameRecord>[];
         final log = <String>[];
         final inner = _Slot(_LoggedText(log, 't0'));
         // The same component both times, so the box does not rebuild the text.
@@ -622,6 +644,7 @@ void main() {
               width: 12,
               height: 3,
               sink: RecordingSink(),
+              onFrame: records.add,
               children: [_Swap(outer)],
             ),
           );
@@ -633,12 +656,13 @@ void main() {
         await pumpEventQueue();
 
         expect(log, ['box b1', 'text t1']);
-        expect(stage.frames, hasLength(2));
-        expect(stage.frames.last.rebuilt, hasLength(2));
+        expect(records, hasLength(2));
+        expect(stage.lastFrame!.rebuilt, hasLength(2));
       },
     );
 
     test('a repaint asked for during paint gets one follow-up frame', () async {
+      final records = <FrameRecord>[];
       final log = <String>[];
       late TreeBinding binding;
       var asked = false;
@@ -648,6 +672,7 @@ void main() {
             width: 12,
             height: 2,
             sink: RecordingSink(),
+            onFrame: records.add,
             children: [
               _LoggedText(log, 'first'),
               _LoggedText(
@@ -667,20 +692,21 @@ void main() {
       final stage = binding.rootElement! as StageElement;
       expect(asked, isTrue);
       expect(log, ['text first', 'text second']);
-      expect(stage.frames, hasLength(1));
+      expect(records, hasLength(1));
 
       await pumpEventQueue();
 
       expect(log, ['text first', 'text second', 'text first']);
-      expect(stage.frames, hasLength(2));
+      expect(records, hasLength(2));
       expect(stage.flushCount, 1);
-      expect(stage.frames.last.repainted, {const Rect.fromLTWH(0, 0, 12, 1)});
-      expect(stage.frames.last.bytes, isEmpty);
+      expect(stage.lastFrame!.repainted, {const Rect.fromLTWH(0, 0, 12, 1)});
+      expect(stage.lastFrame!.bytes, isEmpty);
     });
   });
 
   group('dispose', () {
     test('unmounts the stage, and its regions ask for no frame', () async {
+      final records = <FrameRecord>[];
       final sink = RecordingSink();
       final binding = TreeBinding()
         ..attachRoot(
@@ -688,6 +714,7 @@ void main() {
             width: 12,
             height: 3,
             sink: sink,
+            onFrame: records.add,
             children: const [
               Box(title: 'b', children: [Text('hi')]),
             ],
@@ -727,7 +754,7 @@ void main() {
       expect(box.mounted, isFalse);
       expect(text.mounted, isFalse);
       expect(regions.map((region) => region.owner), everyElement(isNull));
-      expect(stage.frames, hasLength(1));
+      expect(records, hasLength(1));
       expect(sink.payloads, hasLength(1));
     });
   });

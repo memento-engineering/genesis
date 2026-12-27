@@ -29,7 +29,9 @@ Future<void> main(List<String> args) async {
   final feed = StreamController<String>();
 
   var totalBytes = 0;
+  final records = <FrameRecord>[];
   void reportFrame(FrameRecord f) {
+    records.add(f);
     totalBytes += f.bytesEmitted;
     stderr.writeln(
       'typesetting: frame=${f.index} rebuilt=${f.rebuilt.length} '
@@ -106,14 +108,14 @@ Future<void> main(List<String> args) async {
   stdout.write('\x1b[${stage.grid.height + 1};1H\x1b[0m');
   await stdout.flush();
 
-  final updateFrames = stage.frames.skip(1).toList();
+  final updateFrames = records.skip(1).toList();
   final updateBytes = updateFrames.fold<int>(
     0,
     (sum, f) => sum + f.bytesEmitted,
   );
   final fullRedraw = stage.encoder.fullRedrawBytes(stage.grid);
   stderr.writeln(
-    'typesetting: summary frames=${stage.frames.length} '
+    'typesetting: summary frames=${records.length} '
     'totalAnsiBytes=$totalBytes updateFrames=${updateFrames.length} '
     'updateAnsiBytes=$updateBytes fullRedrawBytesPerFrame=$fullRedraw',
   );

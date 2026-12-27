@@ -59,6 +59,7 @@ Stage _reorderScene({
   required bool flip,
   required bool fail,
   required bool boxed,
+  required void Function(FrameRecord frame) onFrame,
 }) {
   const a = Text('a', key: ValueKey('a'));
   const b = Text('b', key: ValueKey('b'));
@@ -71,6 +72,7 @@ Stage _reorderScene({
     width: 12,
     height: 8,
     sink: RecordingSink(),
+    onFrame: onFrame,
     children: boxed ? [Box(title: '', children: children)] : children,
   );
 }
@@ -84,6 +86,7 @@ void main() {
       test('shows the new order in the next frame, for children '
           '$where', () async {
         late _LiveState live;
+        final records = <FrameRecord>[];
         // The same instance in both scenes, so the update leaves it alone.
         final liveBox = Box(
           title: '',
@@ -96,6 +99,7 @@ void main() {
               flip: false,
               fail: false,
               boxed: boxed,
+              onFrame: records.add,
             ),
           );
         addTearDown(binding.dispose);
@@ -111,20 +115,21 @@ void main() {
               flip: true,
               fail: true,
               boxed: boxed,
+              onFrame: records.add,
             ),
           ),
           throwsStateError,
         );
         await pumpEventQueue();
         // The throw itself takes no frame.
-        expect(stage.frames, hasLength(1));
+        expect(records, hasLength(1));
 
         live.set(1);
         await pumpEventQueue();
 
         expect(order(), 'ban1ok');
-        expect(stage.frames, hasLength(2));
-        expect(stage.frames.last.repainted, hasLength(4));
+        expect(records, hasLength(2));
+        expect(stage.lastFrame!.repainted, hasLength(4));
       });
     }
   });

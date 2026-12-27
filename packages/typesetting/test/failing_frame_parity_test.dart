@@ -54,22 +54,39 @@ class FailSink implements Sink<List<int>> {
 }
 
 class Mounted {
-  Mounted(this.stage);
+  Mounted(this.stage, this.records);
   final StageElement stage;
+
+  /// The records `onFrame` received, frame 0 first, and what the test added.
+  final List<FrameRecord> records;
 }
 
+/// Mounts a copy of [stage] that also collects its records.
 Mounted mountStage(Stage stage) {
-  final binding = TreeBinding()..attachRoot(stage);
+  final records = <FrameRecord>[];
+  final binding = TreeBinding()
+    ..attachRoot(
+      Stage(
+        width: stage.width,
+        height: stage.height,
+        sink: stage.sink,
+        onFrame: (frame) {
+          records.add(frame);
+          stage.onFrame?.call(frame);
+        },
+        children: stage.children,
+      ),
+    );
   addTearDown(binding.dispose);
-  return Mounted(binding.rootElement! as StageElement);
+  return Mounted(binding.rootElement! as StageElement, records);
 }
 
-String show(StageElement stage) =>
-    'frames=${stage.frames.length} flush=${stage.flushCount} '
-    'bytes=${stage.frames.map((f) => f.bytes.length).toList()} '
-    'rebuilt=${stage.frames.map((f) => f.rebuilt.length).toList()} '
-    'repainted=${stage.frames.map((f) => f.repainted.length).toList()} | '
-    '${stage.grid.frontToString().split('\n').map((s) => s.trimRight()).where((s) => s.isNotEmpty).join(' / ')}';
+String show(Mounted m) =>
+    'frames=${m.records.length} flush=${m.stage.flushCount} '
+    'bytes=${m.records.map((f) => f.bytes.length).toList()} '
+    'rebuilt=${m.records.map((f) => f.rebuilt.length).toList()} '
+    'repainted=${m.records.map((f) => f.repainted.length).toList()} | '
+    '${m.stage.grid.frontToString().split('\n').map((s) => s.trimRight()).where((s) => s.isNotEmpty).join(' / ')}';
 
 final StringBuffer _record = StringBuffer();
 
@@ -125,16 +142,18 @@ void main() {
           ),
         );
         await pumpEventQueue();
-        log.add('mount: ${show(m.stage)}');
+        log.add('mount: ${show(m)}');
         sink.throwOnce = true;
         host.set(1);
         await pumpEventQueue();
-        log.add('after throw: ${show(m.stage)}');
+        // `onFrame` is not called for a frame whose sink threw.
+        m.records.add(m.stage.lastFrame!);
+        log.add('after throw: ${show(m)}');
         other.set(7);
         await pumpEventQueue();
-        log.add('after set(7): ${show(m.stage)}');
+        log.add('after set(7): ${show(m)}');
         await pumpEventQueue();
-        log.add('idle: ${show(m.stage)}');
+        log.add('idle: ${show(m)}');
       });
 
       await scenario('onFrame sets state then throws, once', (log) async {
@@ -159,10 +178,10 @@ void main() {
         arm = true;
         live.set(1);
         await pumpEventQueue();
-        log.add('after throw: ${show(m.stage)}');
+        log.add('after throw: ${show(m)}');
         live.set(7);
         await pumpEventQueue();
-        log.add('after set(7): ${show(m.stage)}');
+        log.add('after set(7): ${show(m)}');
       });
 
       await scenario('onFrame sets state then throws, always', (log) async {
@@ -188,7 +207,7 @@ void main() {
         arm = true;
         live.set(1);
         await pumpEventQueue();
-        log.add('calls=$calls ${show(m.stage)}');
+        log.add('calls=$calls ${show(m)}');
       });
 
       await scenario('a build throws while a sibling is marked', (log) async {
@@ -212,13 +231,13 @@ void main() {
         a.set(1);
         b.set(1);
         await pumpEventQueue();
-        log.add('after throw: ${show(m.stage)}');
+        log.add('after throw: ${show(m)}');
         b.set(2);
         await pumpEventQueue();
-        log.add('after b.set(2): ${show(m.stage)}');
+        log.add('after b.set(2): ${show(m)}');
         a.set(3);
         await pumpEventQueue();
-        log.add('after a.set(3): ${show(m.stage)}');
+        log.add('after a.set(3): ${show(m)}');
       });
 
       await scenario('duplicate value keys in one frame', (log) async {
@@ -248,10 +267,10 @@ void main() {
         await pumpEventQueue();
         live.set(1);
         await pumpEventQueue();
-        log.add('after dup: ${show(m.stage)}');
+        log.add('after dup: ${show(m)}');
         live.set(2);
         await pumpEventQueue();
-        log.add('after set(2): ${show(m.stage)}');
+        log.add('after set(2): ${show(m)}');
       });
 
       await scenario('layout throws once', (log) async {
@@ -275,14 +294,14 @@ void main() {
         await pumpEventQueue();
         live.set(1);
         await pumpEventQueue();
-        log.add('grow: ${show(m.stage)}');
+        log.add('grow: ${show(m)}');
         live.set(0);
         await pumpEventQueue();
-        log.add('shrink: ${show(m.stage)}');
+        log.add('shrink: ${show(m)}');
         live.set(3);
         live.set(2);
         await pumpEventQueue();
-        log.add('two sets: ${show(m.stage)}');
+        log.add('two sets: ${show(m)}');
       });
       expect(_record.toString().trimRight(), _before.trim());
     },

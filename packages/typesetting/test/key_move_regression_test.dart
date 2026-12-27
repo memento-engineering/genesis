@@ -216,6 +216,7 @@ void main() {
 
   test('a Box taken back at the same place, unchanged, is not painted '
       'again', () async {
+    final records = <FrameRecord>[];
     late _LiveState live;
     final box = Box(key: GlobalKey(), title: 'x', children: const [Text('a')]);
     final sink = RecordingSink();
@@ -225,6 +226,7 @@ void main() {
           width: 12,
           height: 6,
           sink: sink,
+          onFrame: records.add,
           children: [
             const Text('top'),
             _Live((s) => live = s, (n) => n == 0 ? box : _Wrapper(box)),
@@ -239,9 +241,9 @@ void main() {
     live.set(1);
     await pumpEventQueue();
 
-    expect([for (final f in stage.frames) f.repainted.length], [4, 0]);
-    expect(stage.frames.last.repainted, isEmpty);
-    expect(stage.frames.last.bytes, isEmpty);
+    expect([for (final f in records) f.repainted.length], [4, 0]);
+    expect(stage.lastFrame!.repainted, isEmpty);
+    expect(stage.lastFrame!.bytes, isEmpty);
     expect(sink.payloads, hasLength(1));
     expect(_front(stage), before);
     expect(before, startsWith('top/'));
@@ -503,12 +505,14 @@ void main() {
     late _LiveState text;
     final sinkA = RecordingSink();
     final sinkB = RecordingSink();
+    final recordsB = <FrameRecord>[];
     final textA = _Live((s) => text = s, (n) => Text(n == 0 ? 'top' : 'new'));
     final stageB = Stage(
       key: GlobalKey(),
       width: 8,
       height: 3,
       sink: sinkB,
+      onFrame: recordsB.add,
       children: const [Text('inner')],
     );
     // At 1, B stands inside A; otherwise the two are side by side.
@@ -540,14 +544,14 @@ void main() {
     expect(_front(b), 'inner//');
     expect(sinkA.payloads, hasLength(1));
     expect(sinkB.payloads, hasLength(1));
-    expect(b.frames, hasLength(1));
+    expect(recordsB, hasLength(1));
 
     root.set(1);
     expect(binding.pump, nested);
 
     expect(_stagesBeneath(binding.rootElement!), [same(a), same(b)]);
     expect(sinkB.payloads, hasLength(1));
-    expect(b.frames, hasLength(1));
+    expect(recordsB, hasLength(1));
     expect(_front(a), 'top//');
     expect(sinkA.payloads, hasLength(1));
 
@@ -557,7 +561,7 @@ void main() {
     expect(_front(a), 'new//');
     expect(sinkA.payloads, hasLength(2));
     expect(sinkB.payloads, hasLength(1));
-    expect(b.frames, hasLength(1));
+    expect(recordsB, hasLength(1));
 
     // Nothing changed: the place of B is judged again all the same.
     expect(binding.pump, nested);
@@ -569,8 +573,8 @@ void main() {
     expect(_front(b), 'inner//');
     // B's cells never changed, so it has nothing new to write.
     expect(sinkB.payloads, hasLength(1));
-    expect(b.frames, hasLength(2));
-    expect(b.frames.last.bytes, isEmpty);
+    expect(recordsB, hasLength(2));
+    expect(b.lastFrame!.bytes, isEmpty);
     expect(binding.pump, returnsNormally);
   });
 }
