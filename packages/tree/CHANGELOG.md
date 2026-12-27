@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Add `TreeBinding.framesEnabled`, true by default. While it is false the binding schedules no frame by itself, and `pump()` still runs one. A frame that was already scheduled does not run and is owed, and setting it to true again schedules one frame when work is owed.
 - Add `Fragment`, a `MultiChildComponent` that shows what its children show and nothing itself. `const Fragment()` shows nothing. Experimental.
 
 ## 0.7.0-dev.2
