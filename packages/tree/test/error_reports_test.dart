@@ -37,7 +37,7 @@ class _OnBuild extends StatelessComponent {
 
 /// Calls [onDispose] when its state is disposed.
 class _OnDispose extends StatefulComponent {
-  const _OnDispose(this.onDispose);
+  const _OnDispose(this.onDispose, {super.key});
 
   final void Function() onDispose;
 
@@ -51,6 +51,45 @@ class _OnDisposeState extends State<_OnDispose> {
 
   @override
   void dispose() => component.onDispose();
+}
+
+/// A mounted tree whose flushes a driver runs, one microtask after each
+/// announcement. Each flush drops an element, whose disposal files a report
+/// when [reports] says so for the number of that flush, from 1, and marks the
+/// host when [marks] says so. The next flush then drops the next element.
+class _Driven {
+  _Driven({this.reports = _always, this.marks = _always}) {
+    addTearDown(owner.dispose);
+    owner
+      ..mountRoot(Host(_next(), (state) => _host = state))
+      ..onNeedsFlush = () {
+        announced++;
+        // Bounded, so that a fault fails the test and does not hang it.
+        if (flushes < 10) scheduleMicrotask(flush);
+      };
+  }
+
+  static bool _always(int flush) => true;
+
+  final bool Function(int flush) reports;
+  final bool Function(int flush) marks;
+  final owner = RecordingBuildOwner();
+  late HostState _host;
+  int announced = 0;
+  int flushes = 0;
+  int _made = 0;
+
+  Component _next() => _OnDispose(key: ValueKey(_made++), () {
+    if (reports(flushes)) owner.fileError(_report('flush $flushes'));
+    if (marks(flushes)) mark();
+  });
+
+  void mark() => _host.show(_next());
+
+  void flush() {
+    flushes++;
+    owner.flush();
+  }
 }
 
 /// A container that hands out its element, also before its mount returns.
@@ -214,6 +253,104 @@ void main() {
 
       owner.flush();
       expect(_exceptions(owner.errors), ['filed']);
+    });
+  });
+
+  group('a flush that filed a report', () {
+    test('a driver that flushes at every announcement flushes twice when every '
+        'flush reports and marks', () async {
+      final driven = _Driven()..mark();
+      await pumpEventQueue();
+      expect(driven.flushes, 2);
+      expect(_exceptions(driven.owner.takeErrors()), ['flush 1', 'flush 2']);
+      expect(driven.owner.needsFlush, isTrue);
+    });
+
+    test('what a second reporting flush held back is announced with the next '
+        'mark outside a flush', () async {
+      final driven = _Driven()..mark();
+      await pumpEventQueue();
+      expect(driven.owner.needsFlush, isTrue);
+      driven.announced = 0;
+
+      driven.mark();
+      expect(driven.announced, 1);
+      // The bound starts over with that mark.
+      await pumpEventQueue();
+      expect(driven.flushes, 4);
+    });
+
+    test('a second flush that reports nothing announces what was marked during '
+        'it', () async {
+      final driven = _Driven(
+        reports: (flush) => flush == 1,
+        marks: (flush) => flush < 3,
+      )..mark();
+      await pumpEventQueue();
+      expect(driven.flushes, 3);
+      expect(driven.owner.needsFlush, isFalse);
+    });
+
+    test('a flush that reports and throws leaves the next mark to be '
+        'announced', () {
+      var announced = 0;
+      final owner = RecordingBuildOwner();
+      addTearDown(owner.dispose);
+      late HostState host;
+      owner
+        ..mountRoot(Host(const Leaf('first'), (state) => host = state))
+        ..onNeedsFlush = () => announced++;
+      host.show(
+        Node(
+          'broken',
+          children: [
+            _OnBuild(() => owner.fileError(_report('filed'))),
+            const Bomb(),
+          ],
+        ),
+      );
+      expect(owner.flush, throwsA(_stateError('bomb')));
+      announced = 0;
+      host.show(const Leaf('good'));
+      expect(announced, 1);
+      owner.flush();
+      expect(owner.needsFlush, isFalse);
+    });
+
+    test('a callback assigned after it starts over', () {
+      final driven = _Driven()
+        ..mark()
+        ..flush();
+      var announced = 0;
+      driven.owner.onNeedsFlush = () => announced++;
+      driven.flush();
+      expect(announced, 1);
+    });
+
+    test('a second flush that throws announces what was marked during it, and '
+        'its own error leaves the call', () {
+      var announced = 0;
+      late HostState host;
+      final owner = _CallbackOwner();
+      addTearDown(owner.dispose);
+      owner
+        ..mountRoot(Host(const Leaf('first'), (state) => host = state))
+        ..onNeedsFlush = () => announced++;
+      Component filing(String name) =>
+          _OnBuild(() => owner.fileError(_report(name)));
+
+      host.show(filing('one'));
+      owner
+        ..onReport = ((_) => host.show(filing('two')))
+        ..flush()
+        ..onReport = (_) {
+          host.show(const Leaf('good'));
+          throw StateError('override');
+        };
+      announced = 0;
+      expect(owner.flush, throwsA(_stateError('override')));
+      expect(announced, 1);
+      expect(_exceptions(owner.errors), ['one', 'two']);
     });
   });
 

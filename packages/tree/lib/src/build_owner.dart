@@ -75,6 +75,13 @@ class BuildOwner {
   /// A call made while a flush runs its disposals, after the build pass, is
   /// for work the next flush does.
   ///
+  /// A flush in which an error was filed announces once for what was marked
+  /// during it. The flush that follows, when an error is filed in it too,
+  /// announces nothing for what was marked during it, so a fault that marks
+  /// each time cannot drive flushes without end. Those marks stay owed:
+  /// [needsFlush] shows them, and they are announced with the next mark made
+  /// outside a flush.
+  ///
   /// Assigning a callback starts over: the next mark is announced to it,
   /// whatever was announced before. Work that was already owed when the
   /// callback was assigned is not announced, so a driver that attaches to a
@@ -88,6 +95,9 @@ class BuildOwner {
   set onNeedsFlush(VoidCallback? callback) {
     _onNeedsFlush = callback;
     _flushAnnounced = false;
+    _followsReport = false;
+    _announcedInFlush = false;
+    _holdsAnnouncements = false;
   }
 
   VoidCallback? _onNeedsFlush;
@@ -95,6 +105,23 @@ class BuildOwner {
   // Whether onNeedsFlush was called, outside a build pass, for work that no
   // flush has started on since.
   bool _flushAnnounced = false;
+
+  // Whether the next flush follows one that filed a report and announced
+  // what was marked during it.
+  bool _followsReport = false;
+
+  // True while flush() runs, the delivery of its reports included.
+  bool _inFlushCall = false;
+
+  // Whether the flush that runs has called onNeedsFlush.
+  bool _announcedInFlush = false;
+
+  // While true, a call of onNeedsFlush waits for the end of the flush that
+  // runs, which makes it or drops it. The two flags say what waits: the call
+  // on the edge of the dirty set, and the one for a flush that is owed.
+  bool _holdsAnnouncements = false;
+  bool _heldEdge = false;
+  bool _heldOwed = false;
 
   // True while flush() runs, its disposals included.
   bool _flushing = false;
@@ -185,6 +212,13 @@ class BuildOwner {
   // The reports that wait for the call that is running to end.
   final List<TreeErrorDetails> _reports = [];
 
+  int _filedReports = 0;
+
+  /// Package-internal: how many reports were ever filed. It never goes down,
+  /// so two readings that differ say that one was filed between them.
+  @internal
+  int get filedReports => _filedReports;
+
   // While reports are delivered: what the call that delivers them does, as a
   // refused call names it.
   String? _delivering;
@@ -210,7 +244,9 @@ class BuildOwner {
   /// Nothing is building then. An override may read the tree and mark
   /// elements, as with `setState`; what it marks is built by the next flush.
   /// The call that delivers is still running, so a [flush] or an
-  /// [unmountRoot] made from here throws [StateError].
+  /// [unmountRoot] made from here throws [StateError]. A mark made from here
+  /// in a flush in which an error was filed counts as made during that flush;
+  /// [onNeedsFlush] says when it is announced.
   ///
   /// When an override throws, the reports that are left are still delivered.
   /// Then one error leaves the call: the one the call was about to rethrow,
@@ -225,8 +261,14 @@ class BuildOwner {
   /// Package-internal: keeps [details] until the outermost call that is
   /// running delivers it to [reportError]. One that is filed outside any call
   /// waits for the next call that delivers.
+  ///
+  /// A report filed during a flush, its delivery included, counts toward the
+  /// bound that [onNeedsFlush] describes.
   @internal
-  void fileError(TreeErrorDetails details) => _reports.add(details);
+  void fileError(TreeErrorDetails details) {
+    _filedReports++;
+    _reports.add(details);
+  }
 
   /// Package-internal: hands every report to [reportError], in the order they
   /// were filed, those filed meanwhile included. What an override throws goes
@@ -469,7 +511,7 @@ class BuildOwner {
     if (_builtThisPass != null) {
       // Inside the build pass the edge of the dirty set is announced as it
       // always was.
-      if (wasEmpty) _onNeedsFlush?.call();
+      if (wasEmpty) _announceEdge();
     } else {
       _announceFlushOwed();
     }
@@ -482,11 +524,32 @@ class BuildOwner {
     if (_builtThisPass == null) _announceFlushOwed();
   }
 
+  void _announceEdge() {
+    final callback = _onNeedsFlush;
+    if (callback == null) return;
+    if (_holdsAnnouncements) {
+      _heldEdge = true;
+      return;
+    }
+    _announcedInFlush = true;
+    callback();
+  }
+
   void _announceFlushOwed() {
     if (_flushAnnounced) return;
     final callback = _onNeedsFlush;
     // With nobody to tell, nothing was announced.
     if (callback == null) return;
+    if (_holdsAnnouncements) {
+      _heldOwed = true;
+      return;
+    }
+    if (_inFlushCall) {
+      _announcedInFlush = true;
+    } else {
+      // A mark from outside starts over.
+      _followsReport = false;
+    }
     _flushAnnounced = true;
     try {
       callback();
@@ -1078,13 +1141,59 @@ class BuildOwner {
   ///
   /// The errors the tree caught are delivered to [reportError] last, when
   /// nothing is building and what was dropped is unmounted, and before an
-  /// error is rethrown.
+  /// error is rethrown. When an error was filed during this flush, what was
+  /// marked during it is announced once, and not at all when the flush before
+  /// it did the same; see [onNeedsFlush].
   ///
   /// Throws [StateError] when called while an element is building or while
   /// another flush runs: a flush cannot be nested.
   List<Element> flush() {
     _checkNotRunning('flush');
-    return _runAndDeliver('a flush is running', _flush);
+    _holdsAnnouncements = _followsReport;
+    _followsReport = false;
+    _announcedInFlush = false;
+    _heldEdge = false;
+    _heldOwed = false;
+    final filedBefore = _filedReports;
+    _inFlushCall = true;
+    final List<Element> rebuilt;
+    try {
+      rebuilt = _runAndDeliver('a flush is running', _flush);
+    } catch (_) {
+      _inFlushCall = false;
+      try {
+        _announceHeld();
+      } catch (_) {
+        // The caller is owed the error of the flush.
+      }
+      rethrow;
+    }
+    _inFlushCall = false;
+    final reported = _filedReports != filedBefore;
+    if (!_holdsAnnouncements) {
+      _followsReport = reported && _announcedInFlush;
+    } else if (reported) {
+      // The second in a row: what was marked during it stays owed.
+      _holdsAnnouncements = false;
+      _followsReport = true;
+    } else {
+      _announceHeld();
+    }
+    return rebuilt;
+  }
+
+  // Makes the calls of onNeedsFlush that the flush held back, if it held any.
+  void _announceHeld() {
+    if (!_holdsAnnouncements) return;
+    _holdsAnnouncements = false;
+    // The callback runs as it does inside the flush, which refuses another.
+    _flushing = true;
+    try {
+      if (_heldEdge) _announceEdge();
+      if (_heldOwed) _announceFlushOwed();
+    } finally {
+      _flushing = false;
+    }
   }
 
   List<Element> _flush() {
@@ -1192,6 +1301,7 @@ class BuildOwner {
     unmountRoot();
     _dirtyElements.clear();
     _flushAnnounced = false;
+    _followsReport = false;
   }
 }
 
