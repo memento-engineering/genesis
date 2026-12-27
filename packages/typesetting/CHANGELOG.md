@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Breaking:** a stage keeps only its last frame record, so its memory no longer grows with each frame. `StageElement.frames` and `StageRenderOwner.frames` are gone, and `lastFrame` takes their place on both. It is null until a frame was recorded. **Migration:** read `lastFrame` for the last record, and pass `onFrame: records.add` to the `Stage` to collect more in a list of your own. `onFrame` is not called for a frame whose sink threw: the record of that frame is only in `lastFrame`, until the next frame is recorded.
 - Fix: a `Text`, the title of a `Box` and `CellGrid.putText` count, cut and place text by grapheme cluster, what a reader sees as one character. An emoji is never split, and a letter with a combining accent, a joined emoji or a CR LF pair takes one cell.
 - Add `Cell.rest`, the code points of a cell's cluster after the first, and `Cell.text`, the whole cluster. `AnsiEncoder` and `CellGrid.frontToString` now write `Cell.text`; code that reads only `Cell.rune` sees the first code point.
 - Add a dependency on `characters`.

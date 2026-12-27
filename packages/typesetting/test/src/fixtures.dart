@@ -73,11 +73,13 @@ class LocalityFixture {
     required Sink<List<int>> sink,
     this.width = 40,
     this.height = 12,
+    void Function(FrameRecord frame)? onFrame,
   }) {
     stageSeed = Stage(
       width: width,
       height: height,
       sink: sink,
+      onFrame: onFrame,
       children: [
         Watch<int>(
           ticker.stream,
