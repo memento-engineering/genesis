@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Add `Each`, which builds one child for each item of a list and gives the same component again for an item that is equal to the last one with its key, so that its child is not built again. Experimental.
 - Add `Fragment`, a `MultiChildComponent` that shows what its children show and nothing itself. `const Fragment()` shows nothing. Experimental.
 
 ## 0.7.0-dev.2
