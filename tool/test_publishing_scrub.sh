@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
 # Checks the publish scrub: tool/publish_scrub.txt's shape, that its pattern
 # refuses known internal references and lets clean text (and its exemption)
-# through, tool/publish_scrub.sh's exit 0/1/2 cases, that it refuses a package
-# whose .pubignore does not keep an existing test/ or tool/ directory out of the
-# archive (no .pubignore, one line of the two, near misses of the line, a later
-# negation) and passes one that keeps both out or has neither, that it reports
-# every hit of a package that has several, that the pattern has one copy in the
-# repository, that docs/publishing.md points at the file rather than carrying a
-# literal grep, that the runner's no-argument scan skips exactly the packages
-# whose pubspec says `publish_to: none`, and that every package here keeps both
-# directories out.
+# through, tool/publish_scrub.sh's exit 0/1/2 cases, that the pattern refuses a
+# bead id, a register entry and a design or decision path and lets a package
+# name through, that the runner refuses a package whose .pubignore does not keep
+# an existing test/ or tool/ directory out of the archive (no .pubignore, one
+# line of the two, near misses of the line, a later negation) and passes one
+# that keeps both out or has neither, that it reports every hit of a package
+# that has several, that the pattern has one copy in the repository, that
+# docs/publishing.md points at the file rather than carrying a literal grep,
+# that the runner's no-argument scan skips exactly the packages whose pubspec
+# says `publish_to: none`, and that every package here keeps both directories
+# out.
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -93,6 +95,42 @@ run env PUBLISH_SCRUB_PATTERNS="$work/one_line.txt" bash "$runner" "$work/clean"
 [ "$status" -eq 2 ] || fail "a one-line pattern file is a usage error (exit $status)"
 grep -Fq -- 'publish_scrub: usage:' "$work/stderr" ||
   fail 'a one-line pattern file prints a usage line'
+
+# One case per kind of reference and not per shipped file, because the scan
+# applies the same pattern to every file it reads. A refusal compares the whole
+# of stdout.
+mkdir -p "$work/bead" "$work/entry/lib" "$work/path" "$work/sibling"
+printf '%s\n' 'Fixes genesis-4xu.' >"$work/bead/README.md"
+printf '%s\n' '/// See genesis#watch-nullability-follows-the-type-argument.' \
+  >"$work/entry/lib/x.dart"
+printf '%s\n' '- Designed in docs/design/tree-consumption.md.' \
+  '- Ruled in docs/decisions/2026-10-04-watch-nullability-follows-the-type-argument.md.' \
+  >"$work/path/CHANGELOG.md"
+printf '%s\n' 'Builds on genesis_tree and genesis_typesetting.' \
+  >"$work/sibling/README.md"
+
+run bash "$runner" "$work/bead"
+[ "$status" -eq 1 ] || fail "a package naming a bead is refused (exit $status)"
+[ "$(cat "$work/stdout")" = "$work/bead/README.md:1: Fixes genesis-4xu." ] ||
+  fail 'the refusal of a bead id names the file, line and text'
+
+run bash "$runner" "$work/entry"
+[ "$status" -eq 1 ] ||
+  fail "a package naming a register entry is refused (exit $status)"
+[ "$(cat "$work/stdout")" = \
+  "$work/entry/lib/x.dart:1: /// See genesis#watch-nullability-follows-the-type-argument." ] ||
+  fail 'the refusal of a register entry names the file, line and text'
+
+run bash "$runner" "$work/path"
+[ "$status" -eq 1 ] ||
+  fail "a package naming a design or decision path is refused (exit $status)"
+[ "$(cat "$work/stdout")" = "$work/path/CHANGELOG.md:1: - Designed in docs/design/tree-consumption.md.
+$work/path/CHANGELOG.md:2: - Ruled in docs/decisions/2026-10-04-watch-nullability-follows-the-type-argument.md." ] ||
+  fail 'the refusal names the design path and the decision path'
+
+run bash "$runner" "$work/sibling"
+[ "$status" -eq 0 ] ||
+  fail "a package naming packages of the workspace passes (exit $status)"
 
 # The .pubignore cases. A refusal compares the whole of stdout, so an extra line
 # fails it.
