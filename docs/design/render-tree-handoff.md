@@ -1,5 +1,14 @@
 # Handoff: the render-tree refactor in genesis
 
+> **Landed 2026-12-27.** The branch `feature/render-tree` is on `main` as one
+> commit, 229520d, and is released: `genesis_tree` 0.7.0-dev.1, and
+> `genesis_taxonomy`, `genesis_typesetting`, `genesis_dialogue` and
+> `genesis_consent` 0.2.0-dev.2, all on pub.dev. Read the code on `main` now;
+> where this document says "the branch", it means what is on `main`. Each
+> package's CHANGELOG lists what broke and what to write in its place.
+> `origin/feature/render-tree` is kept for its history.
+
+
 As of 2026-12-25. For a session that designs on top of this refactor and did
 not see the design session. It is an index: what to read, what is settled, and
 what can still change.
