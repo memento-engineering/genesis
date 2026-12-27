@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0-dev.2
 
 - **Breaking:** a `Stage` is painted by the frames of a `TreeBinding` and no longer drives the frame itself. Mounting one on a bare `BuildOwner` throws a `StateError`. Write `TreeBinding().attachRoot(Stage(...))` in place of `BuildOwner().mountRoot(Stage(...))`, or `TreeBinding(owner: owner)` for an owner you made; read the `StageElement` from `binding.rootElement`; run a frame at once with `binding.pump()` in place of `owner.flush()`; take the tree down with `binding.dispose()`. Frame 0 is still painted when `attachRoot` returns.
 - **Breaking:** when frame 0 throws, the error leaves `attachRoot` and the stage stays mounted; the mount used to be undone. **Migration:** call `binding.detachRoot()` or `binding.dispose()` in the `catch` to take the tree down.
@@ -15,11 +15,9 @@
 - Add `StageRenderOwner`, which holds the render tree, the grid and the frame records of one stage.
 - Add support for several stages in one tree: one `TreeBinding` serves them all, and each writes to its own sink and keeps its own frame records.
 - Add support for `GlobalKey`: a `Box`, a `Text` or a component above one that moves to another parent keeps its element and its region, and the cells it left are cleared.
-
-## 0.2.0-dev.2
-
-- Fix: a repaint, relayout or rebuild requested while a frame is being produced (from a build, layout, paint, the output sink, or onFrame) now gets exactly one follow-up frame instead of waiting for an unrelated request; a frame pass that throws propagates its error, schedules nothing further, and leaves unpainted elements and a pending relayout queued for the next requested frame.
-- Fix: a render element now paints at most once per frame; a dirty element inside a dirty container is covered by the container's paint instead of being painted again, so a whole-tree repaint costs one paint per element instead of growing with tree depth. Frame records and emitted bytes are unchanged. A repaint an element requests after its paint began still gets its follow-up frame. Adds `StageBinding.notePainting`, which `RenderElement.paintSubtree` calls before each element paints.
+- Fix: a repaint, relayout or rebuild requested while a frame is being produced (from a build, layout, paint, the output sink, or onFrame) now gets exactly one follow-up frame instead of waiting for an unrelated request; a frame pass that throws propagates its error, schedules nothing further, and leaves unpainted regions and a pending relayout queued for the next requested frame.
+- Fix: a region is painted at most once per frame; a dirty region inside a dirty container is covered by the container's paint instead of being painted again, so a whole-tree repaint costs one paint per region instead of growing with tree depth. Frame records and emitted bytes are unchanged. A repaint a region asks for after its paint began still gets its follow-up frame.
+- Require `genesis_tree ^0.7.0-dev.1`.
 
 ## 0.2.0-dev.1
 - **Breaking:** render descendants now follow the canonical tree vocabulary: migrate `RenderSeed`/`RenderBranch` and `StageBranch`/`BoxBranch`/`TextBranch` to `RenderComponent`/`RenderElement` and `*Element`; migrate `RenderParentLink.branch` to `.element`. Deprecated aliases and the forwarding getter retain compatibility.

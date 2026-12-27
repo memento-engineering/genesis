@@ -2,7 +2,7 @@ name: genesis_consent
 description: >-
   An enforce/reject action substrate: validate A2UI actions by hit-testing the
   live tree against catalog-declared affordances, then enforce or refuse.
-version: 0.2.0-dev.1
+version: 0.2.0-dev.2
 repository: https://github.com/memento-engineering/genesis
 resolution: workspace
 
@@ -10,9 +10,9 @@ environment:
   sdk: ^3.11.0
 
 dependencies:
-  genesis_dialogue: ^0.2.0-dev.1
-  genesis_taxonomy: ^0.2.0-dev.1
-  genesis_tree: '>=0.5.0-dev.1 <0.7.0'
+  genesis_dialogue: ^0.2.0-dev.2
+  genesis_taxonomy: ^0.2.0-dev.2
+  genesis_tree: ^0.7.0-dev.1
 dev_dependencies:
   build_runner: ^2.15.0
   lints: ^5.1.0
