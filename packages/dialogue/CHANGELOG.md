@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Breaking:** `mount` and `apply` return for a build that threw, and the caller's owner has the report. A stand-in is where that build failed, and `appliedMessage` is the new message. An error that reaches the root with no component on the way to hold it is still thrown. **Migration:** a caller that caught the error around `mount` or `apply` overrides `reportError` on the `BuildOwner` it gives to the binding or the surface.
+- **Breaking:** `apply` also returns when the `State.dispose` of a removed id throws, and the caller's owner has the report. **Migration:** receive it in the same override of `reportError`.
+
 ## 0.2.0-dev.2
 
 - **Breaking:** `DialogueSurface.apply` no longer unmounts removed ids before it returns when an element still waits for a rebuild after the update. They are out of the tree at once, and the flush that does that rebuild unmounts them. In every other case they are unmounted before `apply` returns, as before. **Migration:** call `surface.owner.flush()`, or `binding.pump()` with a binding, after `apply` where their `State.dispose` must have run.

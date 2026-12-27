@@ -109,8 +109,72 @@ error to `BuildOwner.reportError`. The rest of the tree is built, and
   `mountRoot` and `attachRoot` throw, and nothing stays mounted. An
   `initState` of the root itself is such an error.
 
-The default `reportError` hands the error to the current zone. Override it to
-show or send the report.
+**Which part an error costs.** Here `Engine` and `Radio` are stateful components
+of yours, and each shows a field:
+
+```dart
+/// Shows an engine and a radio side by side.
+final class Station extends StatelessComponent {
+  const Station();
+
+  @override
+  Component build(BuildContext context) =>
+      const Node('station', children: [Engine(), Radio()]);
+}
+```
+
+| What throws | Who holds the error | What the stand-in replaces |
+|---|---|---|
+| the `build` of `Radio` | the element of `Radio` | what `Radio` built. `Engine` keeps its state |
+| `State.initState` of `Radio` | the element of `Station`, because a `Node` has a list of children and does not hold | the whole `Node`. `Engine` is disposed, though it did not fail |
+
+To hold the hooks of `Radio` to `Radio`, put a stateless component around it in
+the list. That component is then the nearest that holds, and `Engine` stays.
+
+**How a driver receives reports.** It subclasses `BuildOwner`, overrides
+`reportError` and gives its owner to the binding:
+
+```dart
+/// Keeps every error that its tree reports.
+final class RecordingOwner extends BuildOwner {
+  final List<TreeErrorDetails> reports = [];
+
+  @override
+  void reportError(TreeErrorDetails details) => reports.add(details);
+}
+
+/// Shows [root] once, takes it down, and returns every error it reported.
+List<TreeErrorDetails> failuresOf(Component root) {
+  final owner = RecordingOwner();
+  TreeBinding(owner: owner)
+    ..attachRoot(root)
+    ..dispose();
+  return owner.reports;
+}
+```
+
+A `dispose` that throws, a renderer's step that throws and a `GlobalKey` at two
+places arrive there too, each as a report. The reports come in the order the
+errors were caught, when the outermost call, such as `flush()` or
+`binding.pump()`, has done its work and is about to return. Nothing is building
+then, so an override may read the tree and mark elements, and it may not call
+`flush()` or `pump()`. What an override throws leaves that call.
+
+The default `reportError` hands the error to the current zone as uncaught, which
+ends a process whose zones handle no errors. A program that must go on overrides
+it to show or send the report.
+
+**Beside Flutter:**
+
+| Flutter | Here | What differs |
+|---|---|---|
+| `ErrorWidget` | `ErrorComponent` | It shows nothing. The renderer above may put a component of its own there, and there is no static builder. |
+| `FlutterErrorDetails` | `TreeErrorDetails` | It names the element the error came from and those above it as text. |
+| `FlutterError.onError` | `BuildOwner.reportError` | It is a method of each owner and not static, because one isolate may hold several trees. It is called when the running call is about to return, and not where the error is caught. |
+
+Two more things differ. The mount of a root throws when nothing holds the error.
+And every unmount that is owed runs, also after one that threw, with a report for
+each error.
 
 ## Composition layer (experimental)
 
