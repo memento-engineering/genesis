@@ -4,16 +4,24 @@ import 'component.dart';
 import 'element.dart';
 import 'error_component.dart';
 import 'error_details.dart';
+import 'render_tree.dart';
 
 /// An element with exactly one child that shows nothing itself, and that
 /// holds an error.
 ///
 /// It owns the child. When the function that describes the child throws, and
 /// when an error rises from beneath while the child is reconciled, it drops
-/// the whole child, reports the error to `BuildOwner.reportError`, and puts
-/// an [ErrorComponent] in the place of the child. Its rebuild has then
-/// returned: nothing above it hears of the error, and nothing builds it again
-/// because of it. Its next ordinary rebuild replaces the stand-in.
+/// the whole child, reports the error to `BuildOwner.reportError`, and puts a
+/// stand-in in the place of the child: what `RenderOwner.buildErrorComponent`
+/// of the renderer above returns, or an [ErrorComponent] where no renderer is
+/// above or where this element stands beneath a stand-in itself. Its rebuild
+/// has then returned: nothing above it hears of the error, and nothing builds
+/// it again because of it. Its next ordinary rebuild drops the stand-in and
+/// mounts the child fresh.
+///
+/// A renderer that throws instead of returning a stand-in, and a stand-in that
+/// cannot mount, are not held here: that error leaves the element as the error
+/// of a hook does.
 ///
 /// What the element runs outside [rebuildChild] is not held here. The hooks
 /// of a state are such calls: their error leaves the element, for the nearest
@@ -23,6 +31,9 @@ mixin HoldingElementMixin on Element {
 
   // Whether the function that describes the child threw in the last rebuild.
   bool _describingFailed = false;
+
+  // Whether the child is a stand-in, also while it is being mounted.
+  bool _holdsStandIn = false;
 
   /// The one child this element holds, or null when it has none.
   @internal
@@ -52,6 +63,13 @@ mixin HoldingElementMixin on Element {
       built = _standInFor(error, stackTrace);
     }
     try {
+      if (_holdsStandIn && !_describingFailed) {
+        // Dropped and never updated in place, whatever the child is now.
+        _holdsStandIn = false;
+        final standIn = _child;
+        _child = null;
+        if (standIn != null) deactivateChild(standIn);
+      }
       _child = reconcileChild(_child, built);
     } catch (error, stackTrace) {
       built = _standInFor(error, stackTrace);
@@ -66,9 +84,11 @@ mixin HoldingElementMixin on Element {
   Element? reconcileChild(Element? child, Component built) =>
       updateChild(child, built, 0);
 
-  // Drops the child, so that the stand-in never updates it in place, and
-  // reports [error].
+  // Drops the child, so that the stand-in never updates it in place, reports
+  // [error], and returns the stand-in. What the renderer above throws when it
+  // is asked for one is not caught.
   Component _standInFor(Object error, StackTrace stackTrace) {
+    _holdsStandIn = false;
     final chain = describeElementChain(this, parentOf(this));
     TreeErrorDetails report(Object error, StackTrace stackTrace) {
       final details = TreeErrorDetails(
@@ -97,7 +117,13 @@ mixin HoldingElementMixin on Element {
     if (announcing case (final error, final stackTrace)) {
       report(error, stackTrace);
     }
-    return ErrorComponent(details);
+    // Beneath a stand-in the renderer is not asked again: one whose answer
+    // always fails would be asked without end.
+    final standIn = _standsBeneathStandIn(this)
+        ? null
+        : errorComponentFromAbove(this, details);
+    _holdsStandIn = true;
+    return standIn ?? ErrorComponent(details);
   }
 
   @override
@@ -111,6 +137,15 @@ mixin HoldingElementMixin on Element {
     if (identical(_child, child)) _child = null;
     super.forgetChild(child);
   }
+}
+
+// Whether an element above [element] holds a stand-in, which [element] is then
+// a part of.
+bool _standsBeneathStandIn(Element element) {
+  for (var above = parentOf(element); above != null; above = parentOf(above)) {
+    if (above is HoldingElementMixin && above._holdsStandIn) return true;
+  }
+  return false;
 }
 
 /// Package-internal: whether the last build of [element] threw and [element]
