@@ -23,6 +23,7 @@ export 'src/build_context.dart' hide createBuildContext, createTreeContext;
 export 'src/build_owner.dart';
 export 'src/buildable_element.dart';
 export 'src/component.dart';
+export 'src/consumer.dart';
 export 'src/element.dart'
     hide
         InheritedBranchBase,
@@ -40,7 +41,7 @@ export 'src/element.dart'
 export 'src/error_details.dart';
 export 'src/hook_component.dart';
 export 'src/inherited.dart';
-export 'src/inherited_provider.dart';
+export 'src/inherited_provider.dart' hide runInInitStatePhase;
 export 'src/key.dart';
 export 'src/lifecycle_provider.dart';
 export 'src/multi_child.dart';

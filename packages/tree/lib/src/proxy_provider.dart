@@ -1,16 +1,20 @@
 import 'package:genesis_tree/genesis_tree.dart';
 
-/// Derives an owned [R] from one ambient [T] and the nullable previous [R].
-typedef ProxyProviderUpdate<T, R extends Object> =
+import 'inherited_provider.dart' show runInInitStatePhase;
+
+/// Derives an [R] from one ambient [T] and the previous [R], which is
+/// null when there is none.
+typedef ProxyProviderBuilder<T, R> =
     R Function(BuildContext context, T value, R? previous);
 
-/// Derives an owned [R] from two ambient values and the nullable previous [R].
-typedef ProxyProvider2Update<T1, T2, R extends Object> =
+/// Derives an [R] from two ambient values and the previous [R], which is
+/// null when there is none.
+typedef ProxyProviderBuilder2<T1, T2, R> =
     R Function(BuildContext context, T1 value1, T2 value2, R? previous);
 
-/// Derives an owned [R] from three ambient values and the nullable previous
-/// [R].
-typedef ProxyProvider3Update<T1, T2, T3, R extends Object> =
+/// Derives an [R] from three ambient values and the previous [R], which is
+/// null when there is none.
+typedef ProxyProviderBuilder3<T1, T2, T3, R> =
     R Function(
       BuildContext context,
       T1 value1,
@@ -19,9 +23,9 @@ typedef ProxyProvider3Update<T1, T2, T3, R extends Object> =
       R? previous,
     );
 
-/// Derives an owned [R] from four ambient values and the nullable previous
-/// [R].
-typedef ProxyProvider4Update<T1, T2, T3, T4, R extends Object> =
+/// Derives an [R] from four ambient values and the previous [R], which is
+/// null when there is none.
+typedef ProxyProviderBuilder4<T1, T2, T3, T4, R> =
     R Function(
       BuildContext context,
       T1 value1,
@@ -31,9 +35,9 @@ typedef ProxyProvider4Update<T1, T2, T3, T4, R extends Object> =
       R? previous,
     );
 
-/// Derives an owned [R] from five ambient values and the nullable previous
-/// [R].
-typedef ProxyProvider5Update<T1, T2, T3, T4, T5, R extends Object> =
+/// Derives an [R] from five ambient values and the previous [R], which is
+/// null when there is none.
+typedef ProxyProviderBuilder5<T1, T2, T3, T4, T5, R> =
     R Function(
       BuildContext context,
       T1 value1,
@@ -44,8 +48,9 @@ typedef ProxyProvider5Update<T1, T2, T3, T4, T5, R extends Object> =
       R? previous,
     );
 
-/// Derives an owned [R] from six ambient values and the nullable previous [R].
-typedef ProxyProvider6Update<T1, T2, T3, T4, T5, T6, R extends Object> =
+/// Derives an [R] from six ambient values and the previous [R], which is
+/// null when there is none.
+typedef ProxyProviderBuilder6<T1, T2, T3, T4, T5, T6, R> =
     R Function(
       BuildContext context,
       T1 value1,
@@ -57,427 +62,564 @@ typedef ProxyProvider6Update<T1, T2, T3, T4, T5, T6, R extends Object> =
       R? previous,
     );
 
-/// The shared lifecycle configuration of every ProxyProvider arity, consumed
-/// by the one ownership state/element path.
-abstract class _ProxyProviderBase<R extends Object>
-    extends SingleChildStatefulComponent {
-  const _ProxyProviderBase({
+/// Provides an [R] that [update] makes and replaces, with no declared input.
+///
+/// Use it for a value that depends on what the tree provides and that may
+/// come and go. Here a service exists while the configuration enables it:
+///
+/// ```dart
+/// ProxyProvider0<SomeService?>(
+///   update: (context, previous) =>
+///       context.watch<Config>().enabled ? previous ?? SomeService() : null,
+///   dispose: (service) => service?.dispose(),
+/// )
+/// ```
+///
+/// [update] may call `watch` on its context. It runs at mount, after a value
+/// it watched has changed, after the provider was given a new configuration,
+/// and after a [GlobalKey] has moved a provider that had watched something. It
+/// runs once in such a rebuild and in no other. One that threw runs again at
+/// the next rebuild.
+///
+/// Null from a nullable [R] is no value: the provider stays mounted, whoever
+/// watches the value reads null, and the value held before is disposed when
+/// the flush has ended. The optional `create` runs once, at mount, and what it
+/// returns is given to the first [update] as the previous value. Values are
+/// announced and disposed as [ProxyProvider] describes.
+final class ProxyProvider0<R> extends InheritedProvider<R> {
+  /// Creates a proxy provider with no declared input.
+  const ProxyProvider0({
     ProviderCreate<R>? create,
+    required this.update,
     ProviderDispose<R>? dispose,
     super.child,
     super.key,
   }) : _create = create,
        _dispose = dispose;
 
+  /// Returns the [R] to provide from now on, given the one provided until now,
+  /// or null when there is none.
+  final R Function(BuildContext context, R? value) update;
+
   final ProviderCreate<R>? _create;
   final ProviderDispose<R>? _dispose;
 
-  /// Watches every declared input, then returns null when any REQUIRED
-  /// (non-nullable) input is absent, or invokes this arity's typed callback
-  /// with all resolved values — an absent nullable input resolves to null.
-  R? _derive(BuildContext context, R? previous);
-
   @override
-  SingleChildStatefulElement createElement() => _ProviderElement(this);
-
-  @override
-  SingleChildState<_ProxyProviderBase<R>> createState() =>
-      _ProxyProviderState<R>();
+  InheritedProviderState<R, ProxyProvider0<R>> createState() =>
+      _ProxyState0<R>();
 }
 
-/// Provides an owned [R] derived from an ambient [T].
+final class _ProxyState0<R> extends _ProxyState<R, ProxyProvider0<R>> {
+  @override
+  ProviderCreate<R>? get _create => component._create;
+
+  @override
+  ProviderDispose<R>? get _configuredDispose => component._dispose;
+
+  @override
+  bool _watchInputs() => true;
+
+  @override
+  R _runUpdate(R? previous) => component.update(context, previous);
+}
+
+/// Provides an [R] derived from an ambient [T].
 ///
-/// Every build watches [T]. Input nullability follows the type argument: a
-/// non-nullable [T] is required, so the proxy is unavailable (nothing is
-/// built or projected) until a provider of [T] is in scope; a nullable [T]
-/// never gates, and an absent value reaches [update] as null. Once the
-/// inputs resolve, [update] receives the current value and the previous [R],
-/// and its result is projected to descendants. The same rule applies to every
-/// input of [ProxyProvider2] through [ProxyProvider6].
-/// The optional [create] runs once at mount and seeds the first update's
-/// `previous`; without it, the first update receives null. Every distinct
-/// created or updated [R] is tree-owned and disposed after it is replaced or
-/// after descendant teardown. A replaced value is disposed when the flush
-/// that replaced it ends, after the states that flush dropped: a descendant
-/// that kept the old value can still call it from `didChangeDependencies`
-/// and from `dispose`. There is deliberately no `.value` form: adoption
-/// remains [Provider.value].
-final class ProxyProvider<T, R extends Object> extends _ProxyProviderBase<R> {
+/// What is said here holds for [ProxyProvider2] to [ProxyProvider6] too, for
+/// each of their inputs.
+///
+/// **Inputs.** The proxy watches its input. Whether it needs one follows from
+/// the type argument. A non-nullable [T] is required: while none is in scope,
+/// or the nearest provider holds none, [update] is not called and the proxy
+/// holds no value. A nullable [T] is optional: an absent one is passed to
+/// [update] as null.
+///
+/// **Without a value.** The proxy stays mounted, and so does everything
+/// beneath it. It hides an outer provider of the same type meanwhile,
+/// `watch<R?>()` beneath it returns null, and whoever watches the value is
+/// rebuilt when it comes and when it goes. With a nullable [R], null from
+/// [update] means no value as well.
+///
+/// **When [update] runs.** At mount, after a watched value has changed, after
+/// the proxy was given a new configuration, and after a [GlobalKey] has moved
+/// it. It runs once in such a rebuild, also when several of these come
+/// together, and in no other. One that threw runs again at the next rebuild.
+///
+/// **The previous value.** [update] receives the value it returned last. The
+/// first one receives what the optional `create` returned, which seeds it and
+/// is not provided itself. When a held value was lost together with a required
+/// input, `create` runs again once the input is back, and [update] receives
+/// what it returned. Without a `create` it receives null in both cases.
+/// `create` cannot `watch`: use `read` there.
+///
+/// **When values are disposed.** The proxy owns every value that `create` and
+/// [update] return, and gives each to the `dispose` callback of the
+/// configuration it was mounted with. A value that was replaced, or that went
+/// absent, is disposed when the flush has ended, after the states that the
+/// flush dropped: a descendant that kept it can still call it from
+/// `didChangeDependencies` and from `dispose`. The last one is disposed after
+/// the subtree is unmounted. A created value that the first [update] did not
+/// return is disposed at once. An [update] that returns the identical value
+/// rebuilds nobody and disposes nothing; any other value rebuilds everyone who
+/// watches, also an equal one. The callback is never given null.
+///
+/// There is deliberately no `.value` form: adoption remains [Provider.value].
+final class ProxyProvider<T, R> extends InheritedProvider<R> {
   /// Creates a one-input proxy provider.
   const ProxyProvider({
-    super.create,
+    ProviderCreate<R>? create,
     required this.update,
-    super.dispose,
+    ProviderDispose<R>? dispose,
     super.child,
     super.key,
-  });
+  }) : _create = create,
+       _dispose = dispose;
 
-  /// Derives the next [R] from [T] and the nullable previous [R].
-  final ProxyProviderUpdate<T, R> update;
+  /// Derives the next [R] from [T] and the previous [R], which is null when
+  /// there is none.
+  final ProxyProviderBuilder<T, R> update;
+
+  final ProviderCreate<R>? _create;
+  final ProviderDispose<R>? _dispose;
 
   @override
-  R? _derive(BuildContext context, R? previous) {
-    // Watch every input before checking any. An early return would leave the
-    // later inputs without a dependency. A null for a non-nullable input
-    // withholds R; a nullable input passes it through.
-    final value = context.watch<T?>();
-    if ((value == null && null is! T)) {
-      return null;
-    }
-    return update(context, value as T, previous);
-  }
+  InheritedProviderState<R, ProxyProvider<T, R>> createState() =>
+      _ProxyState1<T, R>();
 }
 
-/// Provides an owned [R] derived from two ambient values.
-final class ProxyProvider2<T1, T2, R extends Object>
-    extends _ProxyProviderBase<R> {
+final class _ProxyState1<T, R> extends _ProxyState<R, ProxyProvider<T, R>> {
+  T? _value;
+
+  @override
+  ProviderCreate<R>? get _create => component._create;
+
+  @override
+  ProviderDispose<R>? get _configuredDispose => component._dispose;
+
+  @override
+  bool _watchInputs() {
+    _value = context.watch<T?>();
+    return _value != null || null is T;
+  }
+
+  @override
+  R _runUpdate(R? previous) => component.update(context, _value as T, previous);
+}
+
+/// Provides an [R] derived from two ambient values, by the rules of
+/// [ProxyProvider].
+final class ProxyProvider2<T1, T2, R> extends InheritedProvider<R> {
   /// Creates a two-input proxy provider.
   const ProxyProvider2({
-    super.create,
+    ProviderCreate<R>? create,
     required this.update,
-    super.dispose,
+    ProviderDispose<R>? dispose,
     super.child,
     super.key,
-  });
+  }) : _create = create,
+       _dispose = dispose;
 
-  /// Derives the next [R] after both dependencies resolve.
-  final ProxyProvider2Update<T1, T2, R> update;
+  /// Derives the next [R] from both inputs and the previous [R], which is
+  /// null when there is none.
+  final ProxyProviderBuilder2<T1, T2, R> update;
+
+  final ProviderCreate<R>? _create;
+  final ProviderDispose<R>? _dispose;
 
   @override
-  R? _derive(BuildContext context, R? previous) {
-    // Watch every input before checking any. An early return would leave the
-    // later inputs without a dependency. A null for a non-nullable input
-    // withholds R; a nullable input passes it through.
-    final value1 = context.watch<T1?>();
-    final value2 = context.watch<T2?>();
-    if ((value1 == null && null is! T1) || (value2 == null && null is! T2)) {
-      return null;
-    }
-    return update(context, value1 as T1, value2 as T2, previous);
-  }
+  InheritedProviderState<R, ProxyProvider2<T1, T2, R>> createState() =>
+      _ProxyState2<T1, T2, R>();
 }
 
-/// Provides an owned [R] derived from three ambient values.
-final class ProxyProvider3<T1, T2, T3, R extends Object>
-    extends _ProxyProviderBase<R> {
+final class _ProxyState2<T1, T2, R>
+    extends _ProxyState<R, ProxyProvider2<T1, T2, R>> {
+  T1? _value1;
+  T2? _value2;
+
+  @override
+  ProviderCreate<R>? get _create => component._create;
+
+  @override
+  ProviderDispose<R>? get _configuredDispose => component._dispose;
+
+  @override
+  bool _watchInputs() {
+    _value1 = context.watch<T1?>();
+    _value2 = context.watch<T2?>();
+    return (_value1 != null || null is T1) && (_value2 != null || null is T2);
+  }
+
+  @override
+  R _runUpdate(R? previous) =>
+      component.update(context, _value1 as T1, _value2 as T2, previous);
+}
+
+/// Provides an [R] derived from three ambient values, by the rules of
+/// [ProxyProvider].
+final class ProxyProvider3<T1, T2, T3, R> extends InheritedProvider<R> {
   /// Creates a three-input proxy provider.
   const ProxyProvider3({
-    super.create,
+    ProviderCreate<R>? create,
     required this.update,
-    super.dispose,
+    ProviderDispose<R>? dispose,
     super.child,
     super.key,
-  });
+  }) : _create = create,
+       _dispose = dispose;
 
-  /// Derives the next [R] after all three dependencies resolve.
-  final ProxyProvider3Update<T1, T2, T3, R> update;
+  /// Derives the next [R] from all three inputs and the previous [R], which is
+  /// null when there is none.
+  final ProxyProviderBuilder3<T1, T2, T3, R> update;
+
+  final ProviderCreate<R>? _create;
+  final ProviderDispose<R>? _dispose;
 
   @override
-  R? _derive(BuildContext context, R? previous) {
-    // Watch every input before checking any. An early return would leave the
-    // later inputs without a dependency. A null for a non-nullable input
-    // withholds R; a nullable input passes it through.
-    final value1 = context.watch<T1?>();
-    final value2 = context.watch<T2?>();
-    final value3 = context.watch<T3?>();
-    if ((value1 == null && null is! T1) ||
-        (value2 == null && null is! T2) ||
-        (value3 == null && null is! T3)) {
-      return null;
-    }
-    return update(context, value1 as T1, value2 as T2, value3 as T3, previous);
-  }
+  InheritedProviderState<R, ProxyProvider3<T1, T2, T3, R>> createState() =>
+      _ProxyState3<T1, T2, T3, R>();
 }
 
-/// Provides an owned [R] derived from four ambient values.
-final class ProxyProvider4<T1, T2, T3, T4, R extends Object>
-    extends _ProxyProviderBase<R> {
+final class _ProxyState3<T1, T2, T3, R>
+    extends _ProxyState<R, ProxyProvider3<T1, T2, T3, R>> {
+  T1? _value1;
+  T2? _value2;
+  T3? _value3;
+
+  @override
+  ProviderCreate<R>? get _create => component._create;
+
+  @override
+  ProviderDispose<R>? get _configuredDispose => component._dispose;
+
+  @override
+  bool _watchInputs() {
+    _value1 = context.watch<T1?>();
+    _value2 = context.watch<T2?>();
+    _value3 = context.watch<T3?>();
+    return (_value1 != null || null is T1) &&
+        (_value2 != null || null is T2) &&
+        (_value3 != null || null is T3);
+  }
+
+  @override
+  R _runUpdate(R? previous) => component.update(
+    context,
+    _value1 as T1,
+    _value2 as T2,
+    _value3 as T3,
+    previous,
+  );
+}
+
+/// Provides an [R] derived from four ambient values, by the rules of
+/// [ProxyProvider].
+final class ProxyProvider4<T1, T2, T3, T4, R> extends InheritedProvider<R> {
   /// Creates a four-input proxy provider.
   const ProxyProvider4({
-    super.create,
+    ProviderCreate<R>? create,
     required this.update,
-    super.dispose,
+    ProviderDispose<R>? dispose,
     super.child,
     super.key,
-  });
+  }) : _create = create,
+       _dispose = dispose;
 
-  /// Derives the next [R] after all four dependencies resolve.
-  final ProxyProvider4Update<T1, T2, T3, T4, R> update;
+  /// Derives the next [R] from all four inputs and the previous [R], which is
+  /// null when there is none.
+  final ProxyProviderBuilder4<T1, T2, T3, T4, R> update;
+
+  final ProviderCreate<R>? _create;
+  final ProviderDispose<R>? _dispose;
 
   @override
-  R? _derive(BuildContext context, R? previous) {
-    // Watch every input before checking any. An early return would leave the
-    // later inputs without a dependency. A null for a non-nullable input
-    // withholds R; a nullable input passes it through.
-    final value1 = context.watch<T1?>();
-    final value2 = context.watch<T2?>();
-    final value3 = context.watch<T3?>();
-    final value4 = context.watch<T4?>();
-    if ((value1 == null && null is! T1) ||
-        (value2 == null && null is! T2) ||
-        (value3 == null && null is! T3) ||
-        (value4 == null && null is! T4)) {
-      return null;
-    }
-    return update(
-      context,
-      value1 as T1,
-      value2 as T2,
-      value3 as T3,
-      value4 as T4,
-      previous,
-    );
-  }
+  InheritedProviderState<R, ProxyProvider4<T1, T2, T3, T4, R>> createState() =>
+      _ProxyState4<T1, T2, T3, T4, R>();
 }
 
-/// Provides an owned [R] derived from five ambient values.
-final class ProxyProvider5<T1, T2, T3, T4, T5, R extends Object>
-    extends _ProxyProviderBase<R> {
+final class _ProxyState4<T1, T2, T3, T4, R>
+    extends _ProxyState<R, ProxyProvider4<T1, T2, T3, T4, R>> {
+  T1? _value1;
+  T2? _value2;
+  T3? _value3;
+  T4? _value4;
+
+  @override
+  ProviderCreate<R>? get _create => component._create;
+
+  @override
+  ProviderDispose<R>? get _configuredDispose => component._dispose;
+
+  @override
+  bool _watchInputs() {
+    _value1 = context.watch<T1?>();
+    _value2 = context.watch<T2?>();
+    _value3 = context.watch<T3?>();
+    _value4 = context.watch<T4?>();
+    return (_value1 != null || null is T1) &&
+        (_value2 != null || null is T2) &&
+        (_value3 != null || null is T3) &&
+        (_value4 != null || null is T4);
+  }
+
+  @override
+  R _runUpdate(R? previous) => component.update(
+    context,
+    _value1 as T1,
+    _value2 as T2,
+    _value3 as T3,
+    _value4 as T4,
+    previous,
+  );
+}
+
+/// Provides an [R] derived from five ambient values, by the rules of
+/// [ProxyProvider].
+final class ProxyProvider5<T1, T2, T3, T4, T5, R> extends InheritedProvider<R> {
   /// Creates a five-input proxy provider.
   const ProxyProvider5({
-    super.create,
+    ProviderCreate<R>? create,
     required this.update,
-    super.dispose,
+    ProviderDispose<R>? dispose,
     super.child,
     super.key,
-  });
+  }) : _create = create,
+       _dispose = dispose;
 
-  /// Derives the next [R] after all five dependencies resolve.
-  final ProxyProvider5Update<T1, T2, T3, T4, T5, R> update;
+  /// Derives the next [R] from all five inputs and the previous [R], which is
+  /// null when there is none.
+  final ProxyProviderBuilder5<T1, T2, T3, T4, T5, R> update;
+
+  final ProviderCreate<R>? _create;
+  final ProviderDispose<R>? _dispose;
 
   @override
-  R? _derive(BuildContext context, R? previous) {
-    // Watch every input before checking any. An early return would leave the
-    // later inputs without a dependency. A null for a non-nullable input
-    // withholds R; a nullable input passes it through.
-    final value1 = context.watch<T1?>();
-    final value2 = context.watch<T2?>();
-    final value3 = context.watch<T3?>();
-    final value4 = context.watch<T4?>();
-    final value5 = context.watch<T5?>();
-    if ((value1 == null && null is! T1) ||
-        (value2 == null && null is! T2) ||
-        (value3 == null && null is! T3) ||
-        (value4 == null && null is! T4) ||
-        (value5 == null && null is! T5)) {
-      return null;
-    }
-    return update(
-      context,
-      value1 as T1,
-      value2 as T2,
-      value3 as T3,
-      value4 as T4,
-      value5 as T5,
-      previous,
-    );
-  }
+  InheritedProviderState<R, ProxyProvider5<T1, T2, T3, T4, T5, R>>
+  createState() => _ProxyState5<T1, T2, T3, T4, T5, R>();
 }
 
-/// Provides an owned [R] derived from six ambient values.
-final class ProxyProvider6<T1, T2, T3, T4, T5, T6, R extends Object>
-    extends _ProxyProviderBase<R> {
+final class _ProxyState5<T1, T2, T3, T4, T5, R>
+    extends _ProxyState<R, ProxyProvider5<T1, T2, T3, T4, T5, R>> {
+  T1? _value1;
+  T2? _value2;
+  T3? _value3;
+  T4? _value4;
+  T5? _value5;
+
+  @override
+  ProviderCreate<R>? get _create => component._create;
+
+  @override
+  ProviderDispose<R>? get _configuredDispose => component._dispose;
+
+  @override
+  bool _watchInputs() {
+    _value1 = context.watch<T1?>();
+    _value2 = context.watch<T2?>();
+    _value3 = context.watch<T3?>();
+    _value4 = context.watch<T4?>();
+    _value5 = context.watch<T5?>();
+    return (_value1 != null || null is T1) &&
+        (_value2 != null || null is T2) &&
+        (_value3 != null || null is T3) &&
+        (_value4 != null || null is T4) &&
+        (_value5 != null || null is T5);
+  }
+
+  @override
+  R _runUpdate(R? previous) => component.update(
+    context,
+    _value1 as T1,
+    _value2 as T2,
+    _value3 as T3,
+    _value4 as T4,
+    _value5 as T5,
+    previous,
+  );
+}
+
+/// Provides an [R] derived from six ambient values, by the rules of
+/// [ProxyProvider].
+final class ProxyProvider6<T1, T2, T3, T4, T5, T6, R>
+    extends InheritedProvider<R> {
   /// Creates a six-input proxy provider.
   const ProxyProvider6({
-    super.create,
+    ProviderCreate<R>? create,
     required this.update,
-    super.dispose,
+    ProviderDispose<R>? dispose,
     super.child,
     super.key,
-  });
+  }) : _create = create,
+       _dispose = dispose;
 
-  /// Derives the next [R] after all six dependencies resolve.
-  final ProxyProvider6Update<T1, T2, T3, T4, T5, T6, R> update;
+  /// Derives the next [R] from all six inputs and the previous [R], which is
+  /// null when there is none.
+  final ProxyProviderBuilder6<T1, T2, T3, T4, T5, T6, R> update;
+
+  final ProviderCreate<R>? _create;
+  final ProviderDispose<R>? _dispose;
 
   @override
-  R? _derive(BuildContext context, R? previous) {
-    // Watch every input before checking any. An early return would leave the
-    // later inputs without a dependency. A null for a non-nullable input
-    // withholds R; a nullable input passes it through.
-    final value1 = context.watch<T1?>();
-    final value2 = context.watch<T2?>();
-    final value3 = context.watch<T3?>();
-    final value4 = context.watch<T4?>();
-    final value5 = context.watch<T5?>();
-    final value6 = context.watch<T6?>();
-    if ((value1 == null && null is! T1) ||
-        (value2 == null && null is! T2) ||
-        (value3 == null && null is! T3) ||
-        (value4 == null && null is! T4) ||
-        (value5 == null && null is! T5) ||
-        (value6 == null && null is! T6)) {
-      return null;
-    }
-    return update(
-      context,
-      value1 as T1,
-      value2 as T2,
-      value3 as T3,
-      value4 as T4,
-      value5 as T5,
-      value6 as T6,
-      previous,
-    );
-  }
+  InheritedProviderState<R, ProxyProvider6<T1, T2, T3, T4, T5, T6, R>>
+  createState() => _ProxyState6<T1, T2, T3, T4, T5, T6, R>();
 }
 
-// --- Proxy internals --------------------------------------------------------
+final class _ProxyState6<T1, T2, T3, T4, T5, T6, R>
+    extends _ProxyState<R, ProxyProvider6<T1, T2, T3, T4, T5, T6, R>> {
+  T1? _value1;
+  T2? _value2;
+  T3? _value3;
+  T4? _value4;
+  T5? _value5;
+  T6? _value6;
 
-/// Owns one derived value and its mount-captured disposal policy.
-///
-/// Every ProxyProvider arity uses this owner. Replacement installs the new
-/// value first, then disposes a distinct previous value; identity retention
-/// is not a replacement. Final disposal clears first, so every value is
-/// disposed at most once even when a callback throws.
-final class _ProviderValueOwner<R extends Object> {
-  _ProviderValueOwner(this._disposeValue);
+  @override
+  ProviderCreate<R>? get _create => component._create;
 
-  final ProviderDispose<R>? _disposeValue;
-  R? _value;
+  @override
+  ProviderDispose<R>? get _configuredDispose => component._dispose;
 
-  /// The inherited element that projects [value] now. A proxy that loses its
-  /// inputs and finds them again builds a second one over this same owner
-  /// while the first may still be waiting to be unmounted; only the current
-  /// one disposes.
-  Object? _projection;
-
-  R? get value => _value;
-
-  /// Installs [value]. A distinct previous value is disposed through
-  /// [after], which runs the disposal once the flush has unmounted what it
-  /// dropped; with no [after] it is disposed at once.
-  void _replace(R value, {void Function(VoidCallback work)? after}) {
-    final previous = _value;
-    if (identical(previous, value)) return;
-    _value = value;
-    final dispose = _disposeValue;
-    if (previous == null || dispose == null) return;
-    if (after == null) {
-      dispose(previous);
-    } else {
-      after(() => dispose(previous));
-    }
+  @override
+  bool _watchInputs() {
+    _value1 = context.watch<T1?>();
+    _value2 = context.watch<T2?>();
+    _value3 = context.watch<T3?>();
+    _value4 = context.watch<T4?>();
+    _value5 = context.watch<T5?>();
+    _value6 = context.watch<T6?>();
+    return (_value1 != null || null is T1) &&
+        (_value2 != null || null is T2) &&
+        (_value3 != null || null is T3) &&
+        (_value4 != null || null is T4) &&
+        (_value5 != null || null is T5) &&
+        (_value6 != null || null is T6);
   }
 
-  void _dispose() {
-    final value = _value;
-    _value = null;
-    if (value != null) _disposeValue?.call(value);
-  }
+  @override
+  R _runUpdate(R? previous) => component.update(
+    context,
+    _value1 as T1,
+    _value2 as T2,
+    _value3 as T3,
+    _value4 as T4,
+    _value5 as T5,
+    _value6 as T6,
+    previous,
+  );
 }
 
-/// The ownership/projection state of every ProxyProvider arity.
-final class _ProxyProviderState<R extends Object>
-    extends SingleChildState<_ProxyProviderBase<R>> {
-  _ProviderValueOwner<R>? _owner;
+/// The rules for `create`, `update` and `dispose` that every proxy shares. A
+/// subclass adds its typed inputs and its typed call.
+abstract class _ProxyState<R, P extends InheritedProvider<R>>
+    extends InheritedProviderState<R, P> {
+  /// The callbacks of the configuration the proxy has now.
+  ProviderCreate<R>? get _create;
+  ProviderDispose<R>? get _configuredDispose;
 
-  /// The tree's owner, set by [_ProviderElement] before every build.
-  BuildOwner? _treeOwner;
+  /// Watches and stores every input. False when a required one is absent.
+  ///
+  /// Watches all of them before it checks any: an early return would leave the
+  /// later ones without a dependency.
+  bool _watchInputs();
+
+  /// Calls `update` with the stored inputs and [previous].
+  R _runUpdate(R? previous);
+
+  /// The callback of the configuration the proxy was mounted with.
+  ProviderDispose<R>? _dispose;
+
+  /// What `create` returned, until an `update` has taken it. It is not
+  /// provided. A created value and a provided one are never held together.
+  R? _created;
+
+  /// The values that were provided and are not disposed yet: the one held, and
+  /// those whose disposal waits for the end of the flush.
+  final Set<R> _provided = Set.identity();
+
+  /// Whether a held value was lost with an input, so that `create` runs again
+  /// before the next `update`.
+  bool _createOwed = false;
+  bool _updateOwed = true;
+  bool _inputsPresent = false;
 
   @override
   void initState() {
-    final owner = _owner = _ProviderValueOwner<R>(component._dispose);
-    final create = component._create;
-    if (create != null) owner._replace(create(context));
+    _dispose = _configuredDispose;
+    _created = _create?.call(context);
   }
 
-  /// Resolves the value to project for this build, or null while the proxy is
-  /// still missing at least one dependency.
-  R? _valueForBuild(BuildContext context) {
-    final owner = _owner!;
-    final value = component._derive(context, owner.value);
-    if (value == null) return null;
-    // A state this flush drops kept the previous value and calls it from its
-    // dispose, which runs when the flush ends: dispose the value after that.
-    owner._replace(value, after: _treeOwner?.runAfterFinalize);
-    return owner.value;
-  }
+  @override
+  void didUpdateComponent(P oldComponent) => _updateOwed = true;
 
-  /// Final-disposal fallback for a value that no [_ProviderInherited]
-  /// projects when the proxy unmounts: its dependencies never resolved, or
-  /// were lost again, or its first build threw. For a projected value this is
-  /// a no-op, because that inherited element has already cleared the same
-  /// stable owner.
-  void _disposeOwnedAfterSubtree() => _owner?._dispose();
+  @override
+  void didChangeDependencies() {
+    _inputsPresent = _watchInputs();
+    _updateOwed = true;
+  }
 
   @override
   Component buildWithChild(BuildContext context, Component child) {
-    final value = _valueForBuild(context);
-    if (value == null) return child;
-    // Registered under the NULLABLE spelling `R?`: every lookup verb asks for
-    // `T?`, so `watch<R>()` and `watch<R?>()` resolve the same exact key.
-    return _ProviderInherited<R?>(value: value, child: child, owner: _owner!);
-  }
-}
-
-/// The proxy's element: a [SingleChildStatefulElement] that hands the tree's
-/// owner to its state and disposes a value that was never projected.
-///
-/// A proxy needs no unwind of its own for a mount that fails beneath it.
-/// The tree lets go of every element whose mount threw, with what it had
-/// mounted, and unmounts them when the flush ends (at once under
-/// [BuildOwner.mountRoot]). The owned value is then disposed where it always
-/// is: by the projecting element's unmount, after the states beneath it, or
-/// by this element's unmount when nothing was projected. Across a [Nest]
-/// chain that is still inner-before-outer.
-final class _ProviderElement extends SingleChildStatefulElement {
-  _ProviderElement(_ProxyProviderBase<Object> super.component);
-
-  @override
-  void performRebuild() {
-    (state as _ProxyProviderState)._treeOwner = owner;
-    super.performRebuild();
+    if (_updateOwed) _runOwed();
+    return child;
   }
 
-  @override
-  void unmount() {
-    super.unmount();
-    (state as _ProxyProviderState)._disposeOwnedAfterSubtree();
-  }
-}
-
-/// The proxy's projection over its child: a plain [InheritedComponent] whose
-/// element disposes the owned value after the subtree is unmounted.
-///
-/// [T] is always the nullable spelling of the provided type (`R?` for a proxy
-/// that provides `R`); the value itself is never null.
-final class _ProviderInherited<T> extends InheritedComponent<T> {
-  const _ProviderInherited({
-    required super.value,
-    required super.child,
-    required this.owner,
-  }) : assert(null is T, 'a provider registers under the nullable spelling');
-
-  /// The stable owner whose disposal policy was captured at mount.
-  final _ProviderValueOwner<Object> owner;
-
-  @override
-  InheritedElement<T> createElement() => _ProviderInheritedElement<T>(this);
-}
-
-final class _ProviderInheritedElement<T> extends InheritedElement<T> {
-  _ProviderInheritedElement(_ProviderInherited<T> super.component);
-
-  @override
-  void mount(Element? parent, Object? slot) {
-    (component as _ProviderInherited<T>).owner._projection = this;
-    super.mount(parent, slot);
-  }
-
-  @override
-  void unmount() {
-    final owner = (component as _ProviderInherited<T>).owner;
-    super.unmount();
-    // Dispose the value only now, with the subtree fully down: a
-    // descendant state that kept a handle to it could still call it from its
-    // own dispose, and across a Nest chain this element's subtree contained
-    // every inner provider — disposal therefore runs inner-before-outer,
-    // reverse creation order (an inner value built from an outer one goes
-    // down before its dependency). An element that the proxy replaced
-    // with another projection of the same owner leaves the value alone.
-    if (identical(owner._projection, this)) {
-      owner._projection = null;
-      owner._dispose();
+  void _runOwed() {
+    if (!_inputsPresent) {
+      if (hasValue) {
+        // Before the clear, which tells the dependents and may throw.
+        _createOwed = true;
+        clearValue();
+      }
+      _updateOwed = false;
+      return;
     }
+    // What is owed is noted as done after the callback has returned, so that
+    // one that threw runs again at the next rebuild.
+    if (_createOwed) {
+      final create = _create;
+      if (create != null) {
+        _created = runInInitStatePhase(this, () => create(context));
+      }
+      _createOwed = false;
+    }
+    final created = _created;
+    final next = _runUpdate(created ?? (hasValue ? value : null));
+    _updateOwed = false;
+    _created = null;
+    if (next != null) _provided.add(next);
+    try {
+      setValue(next);
+    } finally {
+      if (created != null && !identical(created, next)) {
+        _disposeCreated(created);
+      }
+    }
+  }
+
+  /// Disposes [created], which no `update` returned. Nobody has read it, so it
+  /// does not wait for the flush.
+  ///
+  /// A `create` that ran again may have returned a value that was provided
+  /// before and is not disposed yet. That one is left to the disposal that
+  /// waits for it: a state may have kept it.
+  void _disposeCreated(R created) {
+    if (!_provided.contains(created)) disposeValue(created);
+  }
+
+  /// Always true: the previous value is about to be disposed, so everyone who
+  /// kept it is told.
+  @override
+  bool updateShouldNotify(R previous, R current) => true;
+
+  @override
+  void disposeValue(R value) {
+    _provided.remove(value);
+    _dispose?.call(value);
+  }
+
+  @override
+  void dispose() {
+    final created = _created;
+    _created = null;
+    if (created != null) _disposeCreated(created);
   }
 }
