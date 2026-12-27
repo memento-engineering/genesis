@@ -85,6 +85,50 @@ void main() {
     expect(log, ['dispose made 1', 'dispose made 2']);
   });
 
+  test('a ProxyProvider whose update throws keeps its value, and hands it to '
+      'the next update', () {
+    final previous = <String?>[];
+    Component proxied(int input) => Provider<int>.value(
+      value: input,
+      child: ProxyProvider<int, String>(
+        create: (_) => 'created',
+        update: (_, n, before) {
+          previous.add(before);
+          return n < 0 ? throw StateError('update') : 'derived $n';
+        },
+        dispose: (value) => log.add('dispose $value'),
+        child: _Watcher((context) => context.watch<String>()),
+      ),
+    );
+    mount(proxied(1));
+    expect(shown(), ['derived 1']);
+    log.clear();
+    previous.clear();
+
+    for (final bad in [-1, -2]) {
+      host.show(proxied(bad));
+      owner.flush();
+      final report = owner.takeErrors().single;
+      expect(report.exception, isStateError);
+      expect(report.context, startsWith('building ProxyProvider<'));
+      expect(shown(), isEmpty);
+      expect(log, isEmpty);
+    }
+
+    host.show(proxied(2));
+    owner.flush();
+    expect(shown(), ['derived 2']);
+    expect(previous, ['derived 1', 'derived 1', 'derived 1']);
+    expect(log, ['dispose derived 1']);
+
+    // The value of a proxy that fails and is then unmounted goes once.
+    host.show(proxied(-3));
+    owner.flush();
+    expect(owner.takeErrors(), hasLength(1));
+    owner.unmountRoot();
+    expect(log, ['dispose derived 1', 'dispose derived 2']);
+  });
+
   group('a LifecycleProvider', () {
     Component watcher() =>
         _Watcher((context) => context.watch<_Participant>().name);

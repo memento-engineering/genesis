@@ -338,7 +338,8 @@ final class _ProviderValueOwner<R extends Object> {
   /// The inherited element that projects [value] now. A proxy that loses its
   /// inputs and finds them again builds a second one over this same owner
   /// while the first may still be waiting to be unmounted; only the current
-  /// one disposes.
+  /// one disposes. It is null while the proxy rebuilds, and stays so when that
+  /// rebuild fails: the proxy drops its child then and keeps the value.
   Object? _projection;
 
   R? get value => _value;
@@ -395,18 +396,28 @@ final class _ProxyProviderState<R extends Object>
 
   /// Final-disposal fallback for a value that no [_ProviderInherited]
   /// projects when the proxy unmounts: its dependencies never resolved, or
-  /// were lost again, or its first build threw. For a projected value this is
+  /// were lost again, or its last build threw. For a projected value this is
   /// a no-op, because that inherited element has already cleared the same
   /// stable owner.
   void _disposeOwnedAfterSubtree() => _owner?._dispose();
 
   @override
   Component buildWithChild(BuildContext context, Component child) {
+    final owner = _owner!;
+    // Until this rebuild has a projection again, nobody disposes the value: a
+    // projection that is dropped because the rebuild throws must not, since
+    // the next update is given the value.
+    final projection = owner._projection;
+    owner._projection = null;
     final value = _valueForBuild(context);
-    if (value == null) return child;
+    if (value == null) {
+      // The inputs are lost: the projection goes, and the value with it.
+      owner._projection = projection;
+      return child;
+    }
     // Registered under the NULLABLE spelling `R?`: every lookup verb asks for
     // `T?`, so `watch<R>()` and `watch<R?>()` resolve the same exact key.
-    return _ProviderInherited<R?>(value: value, child: child, owner: _owner!);
+    return _ProviderInherited<R?>(value: value, child: child, owner: owner);
   }
 }
 
@@ -462,6 +473,12 @@ final class _ProviderInheritedElement<T> extends InheritedElement<T> {
   void mount(Element? parent, Object? slot) {
     (component as _ProviderInherited<T>).owner._projection = this;
     super.mount(parent, slot);
+  }
+
+  @override
+  void update(Component newComponent) {
+    super.update(newComponent);
+    (component as _ProviderInherited<T>).owner._projection = this;
   }
 
   @override
