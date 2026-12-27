@@ -134,6 +134,13 @@ class _Says implements Exception {
   String toString() => text;
 }
 
+/// Thrown with no text: asking for it throws.
+class _CannotSay implements Exception {
+  const _CannotSay();
+  @override
+  String toString() => throw StateError('no text');
+}
+
 String _source(String path) {
   final file = File(path);
   if (!file.existsSync()) {
@@ -248,6 +255,32 @@ void main() {
       );
     });
 
+    test('is asked again by each element on the way up that holds errors', () {
+      final surface = _AnsweringOwner((_) => _throw('override'));
+      binding.attachRoot(
+        _StandInPart(
+          () => _Surface(
+            owner: surface,
+            child: _Life(
+              _LifeLog(),
+              describe: () => _Part(() => _throw('build')),
+            ),
+          ),
+        ),
+      );
+      final reports = owner.takeErrors();
+      expect(reports.map((report) => report.exception), [
+        _stateError('build'),
+        _stateError('override'),
+        _stateError('override'),
+      ]);
+      expect(surface.asked, [same(reports[0]), same(reports[1])]);
+      expect(
+        _childOf(elementOf<_StandInPart>()).component,
+        _errorComponentOf(reports.last),
+      );
+    });
+
     test('has its error reported by a flush that rebuilds the failed part, '
         'which has no child until it builds', () {
       var fails = false;
@@ -274,23 +307,49 @@ void main() {
   });
 
   test('a stand-in is dropped and not updated when the part builds a component '
-      'of its type', () {
+      'of its type, which is then a child like any other', () {
     var fails = true;
+    var failsBeneath = false;
     final log = _LifeLog();
+    final surface = _AnsweringOwner((_) => _Life(log));
     binding.attachRoot(
       _Surface(
-        owner: _AnsweringOwner((_) => _Life(log)),
-        child: _Part(() => fails ? _throw('build') : _Life(log)),
+        owner: surface,
+        child: _Part(
+          () => fails
+              ? _throw('build')
+              : _Life(
+                  log,
+                  describe: () =>
+                      failsBeneath ? _throw('beneath') : const Leaf('good'),
+                ),
+        ),
       ),
     );
     expect(takeExceptions(), [_stateError('build')]);
     expect(log.events, ['init 1']);
 
+    final part = elementOf<_Part>();
     fails = false;
-    elementOf<_Part>().markNeedsRebuild();
+    part.markNeedsRebuild();
     owner.flush();
     expect(log.events, ['init 1', 'init 2', 'dispose 1']);
     expect(log.states, hasLength(2));
+
+    // The part no longer holds a stand-in: it keeps the child it has.
+    part.markNeedsRebuild();
+    owner.flush();
+    expect(log.events, ['init 1', 'init 2', 'dispose 1']);
+
+    // Nor is what fails beneath it a part of one: the renderer is asked.
+    surface.asked.clear();
+    failsBeneath = true;
+    log.states.last.mark();
+    owner.flush();
+    final report = owner.takeErrors().single;
+    expect(report.exception, _stateError('beneath'));
+    expect(surface.asked.single, same(report));
+    expect(log.events.skip(3), ['init 3']);
   });
 
   group('a stand-in that fails itself', () {
@@ -332,6 +391,34 @@ void main() {
       part.markNeedsRebuild();
       owner.flush();
       expectHeld();
+    });
+
+    test('deep beneath its top is answered in the same way', () {
+      late final _AnsweringOwner surface;
+      // Asked a second time it answers well, so that a wrong ask ends.
+      surface = _AnsweringOwner(
+        (_) => surface.asked.length > 1
+            ? const Leaf('asked again')
+            : _StandInPart(
+                () => Group([
+                  const Leaf('fine'),
+                  _Life(_LifeLog(), describe: () => _throw('deep')),
+                ]),
+              ),
+      );
+      binding.attachRoot(
+        _Surface(owner: surface, child: _Part(() => _throw('build'))),
+      );
+      final reports = owner.takeErrors();
+      expect(reports.map((report) => report.exception), [
+        _stateError('build'),
+        _stateError('deep'),
+      ]);
+      expect(surface.asked, [same(reports.first)]);
+      expect(
+        _childOf(elementOf<_Life>()).component,
+        _errorComponentOf(reports.last),
+      );
     });
 
     test('only when it builds again is answered in the same way', () {
@@ -500,6 +587,21 @@ void main() {
       expect(takeExceptions(), [isFormatException]);
       expect('$out', contains('\uFFFD[31mred'));
       expect('$out', isNot(contains('\u001B')));
+    });
+
+    test('names the type of an exception that cannot say its text', () {
+      final out = StringBuffer();
+      binding.attachRoot(
+        Document(
+          painter: JsonPainter(out),
+          child: _Part(() => throw const _CannotSay()),
+        ),
+      );
+      final report = owner.takeErrors().single;
+      expect(identical(report.exception, const _CannotSay()), isTrue);
+      expect(jsonDecode('$out'), {
+        'error-1': {'message': '_CannotSay', 'context': report.context},
+      });
     });
 
     group('when a failed part builds again removes the error node and inserts '
