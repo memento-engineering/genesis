@@ -268,6 +268,17 @@ final class _Around extends StatelessComponent {
   Component build(BuildContext context) => child;
 }
 
+/// Shows one field for each alarm, and nothing while there is none.
+final class Alarms extends StatelessComponent {
+  const Alarms(this.names);
+
+  final List<String> names;
+
+  @override
+  Component build(BuildContext context) =>
+      Fragment(children: [for (final name in names) Field(name, 'on')]);
+}
+
 Component _stack() => MultiProvider(
   providers: [
     Provider<Settings>(create: (context) => Settings()),
@@ -580,6 +591,39 @@ void main() {
     });
   });
 
+  group('Alarms', () {
+    test(
+      'shows a field for each alarm beside the engine, and none without',
+      () {
+        final out = StringBuffer();
+        final painter = JsonPainter(out);
+        final owner = RecordingOwner();
+        final binding = TreeBinding(owner: owner);
+        addTearDown(binding.dispose);
+        Component beneath(List<String> names) => Document(
+          painter: painter,
+          child: Node(
+            'station',
+            children: [const Field('engine', 'on'), Alarms(names)],
+          ),
+        );
+        late HostState host;
+        binding.attachRoot(Host(beneath(const []), (state) => host = state));
+        expect(jsonDecode('$out'), {
+          'station': {'engine': 'on'},
+        });
+        out.clear();
+
+        host.show(beneath(const ['heat', 'smoke']));
+        binding.pump();
+        expect(jsonDecode('$out'), {
+          'station': {'engine': 'on', 'heat': 'on', 'smoke': 'on'},
+        });
+        expect(owner.reports, isEmpty);
+      },
+    );
+  });
+
   group('The code here is what is shown in', () {
     final source = File('test/readme_examples_test.dart').readAsStringSync();
 
@@ -594,6 +638,7 @@ void main() {
       ('Consumer<', '_consumer() => ', ';\n'),
       ('class RecordingOwner', '}\n\n', '\n\n/// Shows an engine'),
       ('class Station', '}\n\n', '\n\n/// Where the radio throws'),
+      ('class Alarms', '}\n\n', '\n\nComponent _stack()'),
     ]) {
       test('README.md, in the example with $text', () {
         final example = _example('README.md', text);

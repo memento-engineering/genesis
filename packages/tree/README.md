@@ -195,10 +195,32 @@ before 1.0:
   `useStream`, `useEffect`, `useMemo`): one class, state declared inline in
   `build`, no separate `State` class. Additive — `State<T>` and `Watch` stay;
 - `MultiChildComponent` — a config-declared multi-child container, keyed-reconciled
-  through the engine's `updateChildren` (fans out horizontally);
+  through the engine's `updateChildren` (fans out horizontally). Subclass it for a
+  container kind that means something. `Fragment` is the kind for children that
+  have no container of their own: it shows what they show, and
+  `const Fragment()` shows nothing;
 - `SingleChildStatelessComponent` / `SingleChildStatefulComponent` + `Nest` — the
   single-child *chain* vocabulary: each link wraps the next, and `Nest` stacks
   a list of links into a vertical spine down to one leaf (composes vertically).
+
+A build returns one component. With a `Fragment` it can show several data, or
+none, under a parent it does not know.
+
+```dart
+/// Shows one field for each alarm, and nothing while there is none.
+final class Alarms extends StatelessComponent {
+  const Alarms(this.names);
+
+  final List<String> names;
+
+  @override
+  Component build(BuildContext context) =>
+      Fragment(children: [for (final name in names) Field(name, 'on')]);
+}
+```
+
+A `Document` shows one datum at its top, so a `Fragment` directly under one may
+show one at most.
 
 ## Providers
 
@@ -472,6 +494,13 @@ outside its own hooks then, is held until the build step is over, and its
 watchers build in the next frame, unless the provider itself is rebuilt first:
 that rebuild takes the change at once, and its watchers build in the same
 frame. One binding serves any number of renderers in the same tree.
+
+A consumer that reads the artifact only now and then sets
+`binding.framesEnabled = false` and calls `binding.pump()` before each read.
+Until then changes mark elements, and nothing is built or painted for them. A
+frame that was already scheduled does not run and is owed. `attachRoot` still
+paints the first frame. Setting `framesEnabled` to true again schedules one
+frame when work is owed.
 
 A render step, a paint step or a held change that throws is reported to
 `BuildOwner.reportError`. The other renderers get their turn, and nothing is

@@ -30,7 +30,9 @@ import 'render_tree.dart';
 /// 3. **Paint.** Each [RenderOwner] whose tree changed paints.
 ///
 /// The first mark after a frame schedules the next one in a microtask.
-/// [pump] runs a frame at once, which is what a test calls.
+/// [pump] runs a frame at once, which is what a test calls. While
+/// [framesEnabled] is false a mark schedules none and leaves a frame owed, and
+/// [pump] still runs one.
 ///
 /// A build, a render step, a paint step or a mark held with [deferMark] that
 /// throws is reported to [BuildOwner.reportError], and the frame goes on. A
@@ -329,6 +331,16 @@ class TreeBinding {
   bool _inFrame = false;
   bool _detaching = false;
 
+  bool _framesEnabled = true;
+
+  // True when a frame was asked for, or withdrawn, while frames were disabled
+  // and none has run since.
+  bool _frameOwed = false;
+
+  // How often a scheduled frame was withdrawn. A microtask that was queued
+  // before a withdrawal runs no frame.
+  int _withdrawals = 0;
+
   // True when a frame was asked for while one ran.
   bool _frameRequested = false;
 
@@ -338,7 +350,55 @@ class TreeBinding {
   // True while the build step of a frame, or the mount of the root, runs.
   bool _building = false;
 
+  /// Whether this binding schedules frames by itself. True by default.
+  ///
+  /// Set it to false when the artifact is read only now and then, and call
+  /// [pump] before each read. While it is false, everything that would
+  /// schedule a frame leaves one owed instead: a mark, a paint a render object
+  /// asks for, a call of [scheduleFrame], and the work a frame left over.
+  /// [pump] still runs a frame, and so does [attachRoot], which has painted
+  /// once when it returns. A mark held with [deferMark] still runs in its
+  /// microtask, so elements become dirty as changes arrive.
+  ///
+  /// Setting it to false withdraws a frame that is scheduled and has not run:
+  /// it does not run, and is owed. Setting it to true schedules one frame when
+  /// one is owed, or when a build, a children list or a paint is, and none
+  /// otherwise. Set to true from inside a frame, or while [attachRoot] mounts
+  /// the root, it schedules none at once: that frame, or the first one, takes
+  /// the work and schedules the next for what it leaves.
+  ///
+  /// Turning it off and on does not lift the bound on follow-up frames that
+  /// [pump] describes. Setting it to the value it has, or after [dispose],
+  /// does nothing.
+  bool get framesEnabled => _framesEnabled;
+  set framesEnabled(bool value) {
+    if (_disposed || value == _framesEnabled) return;
+    _framesEnabled = value;
+    if (!value) {
+      if (!_frameScheduled) return;
+      _frameScheduled = false;
+      _withdrawals++;
+      _frameOwed = true;
+      return;
+    }
+    // The frame that runs, or the first frame of the mount, takes the work
+    // and schedules the next one for what it leaves.
+    if (_inFrame || _building) return;
+    final owed =
+        _frameOwed ||
+        owner.needsFlush ||
+        _renderOwners.any(
+          (renderOwner) => renderOwner.needsFlush || renderOwner.needsPaint,
+        );
+    _frameOwed = false;
+    if (owed) scheduleFrame();
+  }
+
   /// Schedules one frame in a microtask, unless one is scheduled already.
+  ///
+  /// While [framesEnabled] is false it schedules none and leaves a frame owed.
+  /// The next [pump] serves it, or the frame that is scheduled when
+  /// [framesEnabled] is set to true.
   ///
   /// The binding schedules one itself for every mark the owner announces
   /// and for every paint a render object asks for. Call it for a change
@@ -357,15 +417,25 @@ class TreeBinding {
       _frameRequested = true;
       return;
     }
+    if (!_framesEnabled) {
+      _frameOwed = true;
+      return;
+    }
     _frameScheduled = true;
+    final withdrawals = _withdrawals;
     scheduleMicrotask(() {
-      // A pump() since then has run the frame this was scheduled for.
+      // A pump() since then has run the frame this was scheduled for, or the
+      // frame was withdrawn.
       if (!_frameScheduled || _disposed) return;
+      if (withdrawals != _withdrawals) return;
       pump();
     });
   }
 
   /// Runs one frame now: build, render, paint.
+  ///
+  /// It runs one also while [framesEnabled] is false, and that frame serves
+  /// what was owed.
   ///
   /// **What it reports.** A build, a render step, a paint step or a mark held
   /// with [deferMark] that throws is reported to [BuildOwner.reportError], one
@@ -404,6 +474,13 @@ class TreeBinding {
   ///   neither does a frame that throws. What they leave stays owed and is
   ///   served by the next frame that is asked for from outside.
   ///
+  /// While [framesEnabled] is false none of these schedules a frame. Where one
+  /// would be scheduled it is owed instead, and after a frame in which an error
+  /// was reported the next is an ordinary frame and no follow-up. A follow-up
+  /// in which an error is reported too, and a frame that throws, leave none
+  /// owed for a call of [scheduleFrame] made in them, as they schedule none
+  /// while it is true: the call is to be made again.
+  ///
   /// A mark held with [deferMark] while a frame runs that throws or reports
   /// runs inside that frame, so it asks for no frame of its own. So does a
   /// mark that this one holds in turn. A longer chain waits for its microtask,
@@ -412,6 +489,7 @@ class TreeBinding {
     _checkNotDisposed('pump');
     _checkNotRunning('pump');
     _frameScheduled = false;
+    _frameOwed = false;
     _frameRequested = false;
     final isFollowUp = _followsReport;
     _followsReport = false;
@@ -531,7 +609,8 @@ class TreeBinding {
     if (reported()) {
       if (_markedInFrame) {
         scheduleFrame();
-        _followsReport = true;
+        // With frames disabled none was scheduled: the next is an ordinary one.
+        _followsReport = _frameScheduled;
       }
       return;
     }
