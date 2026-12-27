@@ -62,6 +62,9 @@ updates already bounds that call, and it is read like this:
 * When the error of a hook rises to a holder, the provider is dropped and
   made fresh. The new provider has a new state, so
   the failed hook of the dropped state never runs again.
+  There is one exception: a parent takes the provider by its `GlobalKey`
+  before the tree is finalized, as by D5 the parent that lost it to a failed
+  move does. The provider then keeps its state, and the hook runs again on it.
 * The call still holds, also when there is a holder above, for
   a hook that threw when the provider was rebuilt from the dirty queue.
   By D4 that error is reported, and the provider stays.
@@ -87,7 +90,8 @@ updates already bounds that call, and it is read like this:
 
 A `Provider` beneath a holder that is given the other kind, holds its own
 refusal and stays mounted, or a failed hook that runs again on the state of a
-provider that a holder dropped.
+provider that a holder dropped and that no parent took by its `GlobalKey`
+before the tree was finalized.
 
 ### Confirmation
 
@@ -95,4 +99,7 @@ provider that a holder dropped.
 and that the holder above drops the provider.
 `packages/tree/test/inherited_provider_test.dart` pins which failed hooks run
 again, and `packages/tree/test/held_build_test.dart` pins that a provider
-holds an error of its own build.
+holds an error of its own build. `packages/tree/test/proxy_provider_test.dart`
+pins that such a provider stays beneath a holder and describes its child again
+at its next rebuild. `packages/tree/test/held_keys_test.dart` pins that a
+parent takes a keyed child back with its state.
