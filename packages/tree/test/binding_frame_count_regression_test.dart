@@ -209,7 +209,7 @@ void main() {
             children: [
               _Probe(handle: target),
               StateNotifierProvider<_Counter, int>.value(
-                counter,
+                value: counter,
                 child: _Probe(
                   onBuild: (context) {
                     seen.add(context.watch<int>());
@@ -323,7 +323,7 @@ void main() {
       final handle = _Handle();
       final seen = <int>[];
       Component provide(int value) => Provider<int>.value(
-        value,
+        value: value,
         child: _Probe(
           handle: handle,
           onBuild: (context) {
@@ -429,7 +429,7 @@ void main() {
       _Probe(
         handle: host,
         onBuild: (_) => host.builds.isEven
-            ? Provider<int>.value(7, child: watcher)
+            ? Provider<int>.value(value: 7, child: watcher)
             : watcher,
       ),
     );
@@ -452,7 +452,7 @@ void main() {
     final seen = <int>[];
     final host = _Handle();
     final provider = StateNotifierProvider<_Counter, int>.value(
-      counter,
+      value: counter,
       key: key,
       child: _Probe(
         onBuild: (context) {
@@ -638,7 +638,7 @@ void main() {
     final writers = [_Handle(), _Handle()];
     var write = false;
     Component tree(int index) => StateNotifierProvider<_Counter, int>.value(
-      counter,
+      value: counter,
       child: _Group(
         children: [
           _Probe(

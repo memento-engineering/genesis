@@ -425,7 +425,7 @@ void main() {
   group('a stage among other components', () {
     test('shows a value that a provider above it holds', () async {
       Component app(String name) => Provider<String>.value(
-        name,
+        value: name,
         child: _App(
           Stage(
             width: 16,

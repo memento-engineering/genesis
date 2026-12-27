@@ -80,12 +80,12 @@ Component _places({Component? left, Component? right}) => Node(
   'root',
   children: [
     Provider<_Config>.value(
-      const _Config('left'),
+      value: const _Config('left'),
       key: const ValueKey('left'),
       child: Node('left', children: [?left]),
     ),
     Provider<_Config>.value(
-      const _Config('right'),
+      value: const _Config('right'),
       key: const ValueKey('right'),
       child: Node('right', children: [?right]),
     ),

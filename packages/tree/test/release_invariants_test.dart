@@ -353,7 +353,7 @@ void main() {
       owner.mountRoot(
         InheritedComponent<int>(
           value: 7,
-          child: Provider<int>.value(7, child: _LookupAtDispose(lookup)),
+          child: Provider<int>.value(value: 7, child: _LookupAtDispose(lookup)),
         ),
       );
       expect(

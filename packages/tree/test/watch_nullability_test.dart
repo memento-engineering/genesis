@@ -121,7 +121,9 @@ List<Object?> _mount(
   addTearDown(owner.dispose);
   final probe = child(outcomes);
   owner.mountRoot(
-    provided == null ? probe : Provider<_Config>.value(provided, child: probe),
+    provided == null
+        ? probe
+        : Provider<_Config>.value(value: provided, child: probe),
   );
   return outcomes;
 }
@@ -186,7 +188,7 @@ _Participant _mountParticipant({
   owner.mountRoot(
     provided == null
         ? lifecycle
-        : Provider<_Config>.value(provided, child: lifecycle),
+        : Provider<_Config>.value(value: provided, child: lifecycle),
   );
   return participant;
 }
@@ -263,13 +265,13 @@ void main() {
         _Host(
           onCreate: (state) => host = state,
           describe: () =>
-              Provider<_Config>.value(const _Config('a'), child: probe),
+              Provider<_Config>.value(value: const _Config('a'), child: probe),
         ),
       );
       expect(outcomes, ['a']);
 
       host.swap(
-        () => Provider<_Config>.value(const _Config('b'), child: probe),
+        () => Provider<_Config>.value(value: const _Config('b'), child: probe),
       );
       owner.flush();
       expect(outcomes, ['a', 'b']);
@@ -291,7 +293,8 @@ void main() {
       expect(outcomes, [_missNaming('watch', '_Config')]);
 
       host.swap(
-        () => Provider<_Config>.value(const _Config('late'), child: probe),
+        () =>
+            Provider<_Config>.value(value: const _Config('late'), child: probe),
       );
       owner.flush();
       await _pump();
@@ -421,7 +424,8 @@ void main() {
       expect(outcomes, [null], reason: 'no _Derived is projected');
 
       host.swap(
-        () => Provider<_Config>.value(const _Config('a'), child: proxy()),
+        () =>
+            Provider<_Config>.value(value: const _Config('a'), child: proxy()),
       );
       owner.flush();
       await _pump();
@@ -470,7 +474,8 @@ void main() {
       expect(outcomes, [null]);
 
       host.swap(
-        () => Provider<_Config>.value(const _Config('c'), child: proxy()),
+        () =>
+            Provider<_Config>.value(value: const _Config('c'), child: proxy()),
       );
       owner.flush();
       await _pump();
@@ -498,7 +503,10 @@ void main() {
       expect(updates, [null]);
 
       host.swap(
-        () => Provider<_Config>.value(const _Config('now'), child: proxy()),
+        () => Provider<_Config>.value(
+          value: const _Config('now'),
+          child: proxy(),
+        ),
       );
       owner.flush();
       await _pump();
@@ -512,7 +520,7 @@ void main() {
         'watch<String>() under it throws naming String and the element', () {
       final outcomes = _mount(
         (o) => Provider<int>.value(
-          7,
+          value: 7,
           child: _Probe(
             (context) => [
               context.watch<int>(),
@@ -529,7 +537,7 @@ void main() {
       ]);
       final missing = _mount(
         (o) => Provider<int>.value(
-          7,
+          value: 7,
           child: _Probe((context) => context.watch<String>(), o),
         ),
       );
@@ -546,7 +554,7 @@ void main() {
         InheritedComponent<_Absent>(
           value: const _Absent(),
           child: Provider<_Config>.value(
-            const _Config('provided'),
+            value: const _Config('provided'),
             child: _Probe(
               (context) => [
                 context.getInheritedValueOfExactType<_Config?>()?.name,
