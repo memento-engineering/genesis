@@ -66,14 +66,21 @@ final class _SnapshotReadVisitor extends SynchronousBodyVisitor {
 
   @override
   void visitMethodInvocation(MethodInvocation node) {
-    if (_isSnapshotRead(node)) rule.reportAtNode(node.methodName);
+    final name = _isInheritedSnapshot(node)
+        ? node.methodName
+        : providerReadName(node);
+    if (name != null) rule.reportAtNode(name);
     super.visitMethodInvocation(node);
+  }
+
+  @override
+  void visitFunctionExpressionInvocation(FunctionExpressionInvocation node) {
+    final name = providerReadName(node);
+    if (name != null) rule.reportAtNode(name);
+    super.visitFunctionExpressionInvocation(node);
   }
 }
 
-bool _isSnapshotRead(MethodInvocation node) {
-  if (node.methodName.name.startsWith('getInherited')) {
-    return isBuildContextType(node.realTarget?.staticType);
-  }
-  return isProviderRead(node);
-}
+bool _isInheritedSnapshot(MethodInvocation node) =>
+    node.methodName.name.startsWith('getInherited') &&
+    isBuildContextType(node.realTarget?.staticType);

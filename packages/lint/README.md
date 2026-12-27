@@ -73,6 +73,10 @@ the accumulator of a `fold` whose initial value is such a local value, as in
 `names.fold(<String, int>{}, (acc, name) => acc..[name] = name.length)`; a
 `fold` seeded with a field is still reported.
 
+An `InheritedProviderState` subclass has a build too: its `buildWithChild`.
+Such a subclass is the state of a provider. An effect in its `initState` is not
+reported. `watch_not_read_in_build` uses the same definition of a build.
+
 The rule checks the build's own body, a closure invoked on the spot, a closure handed
 to any `dart:core` or `dart:collection` method or to a `generate` or
 `fromIterable` constructor of those libraries, and a local function the
@@ -119,23 +123,34 @@ final config = context.watch<Config>();
 
 ## `no_stored_read`
 
-Rejects storing the result of the provider `read` where it outlives the
+Rejects storing the result of a provider read where it outlives the
 function: an `=` into a field, a top-level or static variable, or a property
 or index of an object the code did not just make, and a field or top-level
 variable initialized from it, in a constructor's initializer list too. The
-`read` counts through parentheses, a cast or a `!`. The first handle is kept
+read counts through parentheses, a cast or a `!`. The first handle is kept
 after its provider changes, so the code goes on using a stale one.
+
+A provider read has three forms:
+
+- `read` on a `BuildContext`;
+- the `read` that `LocatorMixin` of `state_notifier` gives a notifier;
+- `Provider.of(context, listen: false)`. It counts only when `listen` is the
+  literal `false`: a call that omits `listen`, or gives it `true` or anything
+  that is not a literal, is not reported.
 
 Take a handle that is kept with `watch` in `didChangeDependencies`, which runs
 again when the provider changes; the kept handle may then be used in
-`dispose`. `read` is for a call made now, and its result is not kept.
+`dispose`. A notifier takes it with the `watch` its `update` is given, and
+replaces it at each update. `read` is for a call made now, and its result is
+not kept.
 
 A local variable, a parameter and an argument are not reported. Neither is a
 value that reaches a field through a local, a stored
 `getInheritedValueOfExactType`, or a `??=`. `no_cached_dependency` reports a
-`??=` whose `read` is called on an explicit context, as in `context.read`; a
-`??=` from a bare `read<T>()` inside an extension on `BuildContext` is
-reported by neither rule.
+`??=` whose read is called on an explicit context, as in `context.read`, or is
+handed one, as in `Provider.of(context, listen: false)`; a `??=` from a bare
+`read<T>()` inside an extension on `BuildContext`, or from the `read` of a
+`LocatorMixin`, is reported by neither rule.
 
 A stored `read` in a build is reported by this rule and also by
 `watch_not_read_in_build`, for two different faults: the value is kept, and
@@ -158,11 +173,33 @@ void didChangeDependencies() {
 }
 ```
 
+In a notifier that mixes in `LocatorMixin`:
+
+```dart
+// Rejected: _service stays the first Service.
+@override
+void initState() {
+  _service = read<Service>();
+}
+
+// Accepted: _service is replaced at each update.
+@override
+void update(Locator watch) {
+  _service = watch<Service>();
+}
+
+// Accepted: the value is used at once.
+void save() => read<Service>().save(state);
+```
+
 ## `watch_not_read_in_build`
 
-Rejects `getInheritedValueOfExactType` and the provider `read` inside a
-build. A dependency-free read does not register the element as a dependent,
-so the build never reruns when the value changes. Use
+Rejects `getInheritedValueOfExactType`, the provider `read` and
+`Provider.of(context, listen: false)` inside a build. A provider read has the
+same three forms here as in `no_stored_read`, so a notifier's `LocatorMixin`
+`read` called in a build is reported too. A dependency-free read does not
+register the element as a dependent, so the build never reruns when the value
+changes. Use
 `dependOnInheritedValueOfExactType` or `watch` in a build; the snapshot reads
 belong in `initState`, callbacks and effects, where the value is used at once.
 A `read` that is stored is reported by `no_stored_read`.

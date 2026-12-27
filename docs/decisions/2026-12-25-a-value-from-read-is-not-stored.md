@@ -14,7 +14,8 @@ register:
   obsoletes: []
   updates: []
   obsoleted-by: null
-  updated-by: []
+  updated-by:
+    - the-lint-knows-the-locator-provider-of-and-a-provider-state
   bead: genesis-0vd
   legacy-id: null
 ---

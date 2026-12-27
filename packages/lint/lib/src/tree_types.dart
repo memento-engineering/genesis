@@ -31,26 +31,87 @@ bool isTreeSubtype(InterfaceElement? element, String name) {
   );
 }
 
-/// Whether [node] is the build method of a `genesis_tree` `Component` or
-/// `State` subclass.
+/// Whether [node] is a build: the build method of a `genesis_tree` `Component`
+/// or `State` subclass, or `buildWithChild` of an `InheritedProviderState`
+/// subclass, which is the state of a provider.
+///
+/// The rules that look into the body of a build, `no_effects_in_build` and
+/// `watch_not_read_in_build`, share this definition. A method named `build` on
+/// an `InheritedProviderState` is no build, because the tree never calls it.
 bool isTreeBuildMethod(MethodDeclaration node) {
   if (node.isStatic || node.isGetter || node.isSetter) return false;
-  if (!buildMethodNames.contains(node.name.lexeme)) return false;
+  final name = node.name.lexeme;
+  if (!buildMethodNames.contains(name)) return false;
   final owner = node.declaredFragment?.element.enclosingElement;
   if (owner is! InterfaceElement) return false;
-  return isTreeSubtype(owner, 'Component') || isTreeSubtype(owner, 'State');
+  return isTreeSubtype(owner, 'Component') ||
+      isTreeSubtype(owner, 'State') ||
+      (name == 'buildWithChild' &&
+          isTreeSubtype(owner, 'InheritedProviderState'));
 }
 
-/// Whether [node] calls the provider `read` of `genesis_tree`.
+/// The name to report [node] at when it is a provider read, or null when it is
+/// anything else.
 ///
-/// The match is by the declaring library of the extension, so a `read`
-/// declared by a class, or by an extension in any other package, is not a
-/// match.
-bool isProviderRead(MethodInvocation node) {
-  final element = node.methodName.element;
-  return node.methodName.name == 'read' &&
+/// A provider read takes a provided value and registers nothing. It has three
+/// forms:
+///
+/// - `context.read<T>()`, the extension method of `genesis_tree`;
+/// - `Provider.of<T>(context, listen: false)`, the static method of
+///   `genesis_tree`, only when `listen` is the literal `false`;
+/// - `read<T>()` in a notifier, a call through the getter that `LocatorMixin`
+///   of `state_notifier` declares.
+///
+/// The match is by the declaring library, so a `read` or an `of` declared by
+/// any other class or package is not a match.
+SimpleIdentifier? providerReadName(Expression node) => switch (node) {
+  MethodInvocation(:final methodName)
+      when _isContextRead(methodName) || _isProviderOfWithoutListen(node) =>
+    methodName,
+  FunctionExpressionInvocation(:final function) => _locatorReadName(function),
+  _ => null,
+};
+
+bool _isContextRead(SimpleIdentifier methodName) {
+  final element = methodName.element;
+  return methodName.name == 'read' &&
       element?.enclosingElement is ExtensionElement &&
       isDeclaredInPackage(element, 'genesis_tree');
+}
+
+bool _isProviderOfWithoutListen(MethodInvocation node) {
+  final element = node.methodName.element;
+  return element is MethodElement &&
+      element.isStatic &&
+      element.name == 'of' &&
+      element.enclosingElement?.name == 'Provider' &&
+      isDeclaredInPackage(element, 'genesis_tree') &&
+      node.argumentList.arguments.any(
+        (argument) => switch (argument) {
+          NamedArgument(
+            :final name,
+            argumentExpression: BooleanLiteral(value: false),
+          ) =>
+            name.lexeme == 'listen',
+          _ => false,
+        },
+      );
+}
+
+SimpleIdentifier? _locatorReadName(Expression function) {
+  final name = switch (function.unParenthesized) {
+    final SimpleIdentifier identifier => identifier,
+    PropertyAccess(:final propertyName) => propertyName,
+    PrefixedIdentifier(:final identifier) => identifier,
+    _ => null,
+  };
+  final element = name?.element;
+  final isLocatorRead =
+      element is GetterElement &&
+      element.name == 'read' &&
+      element.enclosingElement.name == 'LocatorMixin' &&
+      isDeclaredInPackage(element, 'state_notifier');
+  return isLocatorRead ? name : null;
 }
 
 /// Whether [type] is `Future`, `FutureOr`, or a subtype of `Future`.

@@ -26,6 +26,12 @@ class Host extends StatefulComponent {
 }
 ''';
 
+const _notifierPreamble = r'''
+import 'package:genesis_tree/genesis_tree.dart';
+
+class Service {}
+''';
+
 const _storedInInitState =
     _preamble +
     r'''
@@ -52,16 +58,19 @@ final class NoStoredReadRuleTest extends TreeRuleTest {
     super.setUp();
   }
 
-  /// Asserts that [source] draws one diagnostic, on the name of its only
-  /// `read` call, whose message names [target].
-  Future<void> _assertStored(String source, String target) =>
-      assertDiagnostics(source, [
-        lint(
-          source.indexOf('read<'),
-          'read'.length,
-          messageContainsAll: ["'$target'"],
-        ),
-      ]);
+  /// Asserts that [source] draws one diagnostic, on the [name] of its only
+  /// provider read, whose message names [target].
+  Future<void> _assertStored(
+    String source,
+    String target, {
+    String name = 'read',
+  }) => assertDiagnostics(source, [
+    lint(
+      source.indexOf('$name<'),
+      name.length,
+      messageContainsAll: ["'$target'"],
+    ),
+  ]);
 
   Future<void> test_field_in_init_state() async {
     await assertDiagnostics(_storedInInitState, [
@@ -71,7 +80,8 @@ final class NoStoredReadRuleTest extends TreeRuleTest {
         messageContainsAll: ["A value from read is stored in '_service'."],
         correctionContains:
             'Take a handle that is kept with watch in didChangeDependencies, '
-            'so that it is replaced when its provider changes.',
+            'or in the update of a notifier, so that it is replaced when its '
+            'provider changes.',
       ),
     ]);
   }
@@ -415,24 +425,282 @@ class HostState extends State<Host> {
     );
   }
 
-  Future<void> test_read_of_a_genesis_tree_class_is_silent() async {
-    await assertNoDiagnostics(
-      _preamble +
+  Future<void> test_locator_read_in_a_field() async {
+    await _assertStored(
+      _notifierPreamble +
           r'''
+class Counter extends StateNotifier<int> with LocatorMixin {
+  Counter() : super(0);
+
+  Service? service;
+
+  @override
+  void initState() {
+    service = read<Service>();
+  }
+}
+''',
+      'service',
+    );
+  }
+
+  Future<void> test_locator_read_in_a_late_variable() async {
+    await _assertStored(
+      _notifierPreamble +
+          r'''
+class Counter extends StateNotifier<int> with LocatorMixin {
+  Counter() : super(0);
+
+  late final Service _service = read<Service>();
+
+  Service get service => _service;
+}
+''',
+      '_service',
+    );
+  }
+
+  Future<void> test_locator_read_on_a_receiver() async {
+    await _assertStored(
+      _notifierPreamble +
+          r'''
+class Counter extends StateNotifier<int> with LocatorMixin {
+  Counter() : super(0);
+}
+
 class Snapshot {
   Service? service;
 
-  void capture(TreeSnapshotReader reader) {
-    service = reader.read<Service>();
+  void capture(Counter notifier) {
+    service = notifier.read<Service>();
   }
 }
+''',
+      'service',
+    );
+  }
 
+  Future<void> test_locator_read_through_wrappers() async {
+    const source =
+        _notifierPreamble +
+        r'''
+class Counter extends StateNotifier<int> with LocatorMixin {
+  Counter() : super(0);
+
+  Service? asserted;
+  Service? converted;
+
+  @override
+  void initState() {
+    asserted = (read<Service?>())!;
+    converted = this.read<Object>() as Service;
+  }
+}
+''';
+    await assertDiagnostics(source, [
+      lint(
+        source.indexOf('read<Service?>'),
+        'read'.length,
+        messageContainsAll: ["'asserted'"],
+      ),
+      lint(
+        source.indexOf('read<Object>'),
+        'read'.length,
+        messageContainsAll: ["'converted'"],
+      ),
+    ]);
+  }
+
+  Future<void> test_locator_read_correction_names_update() async {
+    const source =
+        _notifierPreamble +
+        r'''
+class Counter extends StateNotifier<int> with LocatorMixin {
+  Counter() : super(0);
+
+  Service? service;
+
+  @override
+  void initState() {
+    service = read<Service>();
+  }
+}
+''';
+    await assertDiagnostics(source, [
+      lint(
+        source.indexOf('read<Service>'),
+        'read'.length,
+        correctionContains: 'or in the update of a notifier',
+      ),
+    ]);
+  }
+
+  Future<void> test_locator_read_used_at_once_is_silent() async {
+    await assertNoDiagnostics(
+      _notifierPreamble +
+          r'''
+void run(Service service) {}
+
+class Counter extends StateNotifier<int> with LocatorMixin {
+  Counter() : super(0);
+
+  void increment() {
+    run(read<Service>());
+    final service = read<Service>();
+    run(service);
+  }
+}
+''',
+    );
+  }
+
+  Future<void> test_locator_read_in_a_null_aware_assignment_is_silent() async {
+    await assertNoDiagnostics(
+      _notifierPreamble +
+          r'''
+class Counter extends StateNotifier<int> with LocatorMixin {
+  Counter() : super(0);
+
+  Service? service;
+
+  @override
+  void initState() {
+    service ??= read<Service>();
+  }
+}
+''',
+    );
+  }
+
+  Future<void> test_locator_watch_in_update_is_silent() async {
+    await assertNoDiagnostics(
+      _notifierPreamble +
+          r'''
+class Counter extends StateNotifier<int> with LocatorMixin {
+  Counter() : super(0);
+
+  Service? service;
+
+  @override
+  void update(Locator watch) {
+    service = watch<Service>();
+  }
+}
+''',
+    );
+  }
+
+  Future<void> test_provider_of_in_a_field() async {
+    await _assertStored(
+      _preamble +
+          r'''
 class HostState extends State<Host> {
+  Service? service;
+
+  @override
+  void initState() {
+    service = Provider.of<Service>(context, listen: false);
+  }
+
+  @override
+  Component build(BuildContext context) => component;
+}
+''',
+      'service',
+      name: 'of',
+    );
+  }
+
+  Future<void> test_provider_of_through_wrappers() async {
+    const source =
+        _preamble +
+        r'''
+class HostState extends State<Host> {
+  Service? asserted;
+  Service? converted;
+
+  @override
+  void initState() {
+    asserted = (Provider.of<Service?>(context, listen: false))!;
+    converted = Provider.of<Object>(context, listen: false) as Service;
+  }
+
+  @override
+  Component build(BuildContext context) => component;
+}
+''';
+    await assertDiagnostics(source, [
+      lint(
+        source.indexOf('of<Service?>'),
+        'of'.length,
+        messageContainsAll: ["'asserted'"],
+      ),
+      lint(
+        source.indexOf('of<Object>'),
+        'of'.length,
+        messageContainsAll: ["'converted'"],
+      ),
+    ]);
+  }
+
+  Future<void> test_provider_of_that_listens_is_silent() async {
+    await assertNoDiagnostics(
+      _preamble +
+          r'''
+class HostState extends State<Host> {
+  bool listens = false;
+  Service? omitted;
+  Service? listening;
+  Service? unknown;
+
+  @override
+  void didChangeDependencies() {
+    omitted = Provider.of<Service>(context);
+    listening = Provider.of<Service>(context, listen: true);
+    unknown = Provider.of<Service>(context, listen: listens);
+  }
+
   @override
   Component build(BuildContext context) => component;
 }
 ''',
     );
+  }
+
+  Future<void> test_lookalike_reads_are_silent() async {
+    await assertNoDiagnostics(r'''
+import 'package:genesis_tree/genesis_tree.dart';
+import 'package:lookalike/lookalike.dart' as other;
+
+class Service {}
+
+class Located with other.LocatorMixin {
+  Service? own;
+
+  void capture() {
+    own = read<Service>();
+  }
+}
+
+class Snapshot {
+  Service? method;
+  Service? locator;
+  Service? getter;
+  Service? lookup;
+
+  void capture(
+    BuildContext context,
+    other.Reader reader,
+    Located located,
+    other.Cache cache,
+  ) {
+    method = reader.read<Service>();
+    locator = located.read<Service>();
+    getter = cache.read<Service>();
+    lookup = other.Provider.of<Service>(context, listen: false);
+  }
+}
+''');
   }
 
   Future<void> test_read_of_an_unrelated_extension_is_silent() async {
