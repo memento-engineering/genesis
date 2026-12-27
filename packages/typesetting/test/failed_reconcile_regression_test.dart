@@ -1,8 +1,6 @@
-// Guards what a stage shows after a build, or a direct update, throws part
-// way: the parts that were reconciled before the throw are shown the next time
-// they are painted.
-import 'dart:async';
-
+// Guards what a stage shows when a build throws part way through a frame or a
+// direct update: what was reconciled beside the failed build is shown in the
+// same frame.
 import 'package:genesis_tree/genesis_tree.dart';
 import 'package:genesis_typesetting/genesis_typesetting.dart';
 import 'package:test/test.dart';
@@ -78,7 +76,8 @@ Stage _reorderScene({
 }
 
 void main() {
-  group('a direct update of a stage that throws after a reorder', () {
+  group('a direct update of a stage in which a build throws after a '
+      'reorder', () {
     for (final (where, boxed) in [
       ('directly in the stage', false),
       ('inside a Box', true),
@@ -92,7 +91,8 @@ void main() {
           title: '',
           children: [_Live((s) => live = s, (n) => Text('n$n'))],
         );
-        final binding = TreeBinding()
+        final owner = RecordingBuildOwner();
+        final binding = TreeBinding(owner: owner)
           ..attachRoot(
             _reorderScene(
               liveBox: liveBox,
@@ -108,38 +108,38 @@ void main() {
             stage.grid.frontToString().replaceAll(RegExp('[^abnok0-9]'), '');
         expect(order(), 'abn0ok');
 
-        expect(
-          () => stage.update(
-            _reorderScene(
-              liveBox: liveBox,
-              flip: true,
-              fail: true,
-              boxed: boxed,
-              onFrame: records.add,
-            ),
+        stage.update(
+          _reorderScene(
+            liveBox: liveBox,
+            flip: true,
+            fail: true,
+            boxed: boxed,
+            onFrame: records.add,
           ),
-          throwsStateError,
         );
-        await pumpEventQueue();
-        // The throw itself takes no frame.
         expect(records, hasLength(1));
+        await pumpEventQueue();
+        expect(owner.errors.single.exception, isA<StateError>());
+        // The stand-in draws nothing.
+        expect(order(), 'ban0');
+        expect(records, hasLength(2));
 
         live.set(1);
         await pumpEventQueue();
 
-        expect(order(), 'ban1ok');
-        expect(records, hasLength(2));
-        expect(stage.lastFrame!.repainted, hasLength(4));
+        expect(order(), 'ban1');
+        expect(records, hasLength(3));
+        expect(stage.lastFrame!.repainted, hasLength(1));
       });
     }
   });
 
   group('a frame in which a build throws', () {
-    test('leaves a Box above the failed build with its new title for the next '
-        'paint', () async {
+    test('shows a Box above the failed build with its new title', () async {
       late _LiveState box;
       late _LiveState other;
-      final binding = TreeBinding()
+      final owner = RecordingBuildOwner();
+      final binding = TreeBinding(owner: owner)
         ..attachRoot(
           Stage(
             width: 20,
@@ -158,20 +158,20 @@ void main() {
       final stage = binding.rootElement! as StageElement;
       await pumpEventQueue();
 
-      // The box gets 'title1' and the build beneath it throws. The scheduled
-      // frame's error reaches the zone.
-      final errors = <Object>[];
-      await runZonedGuarded(() async {
-        box.set(1);
-        await pumpEventQueue();
-      }, (e, _) => errors.add(e));
+      // The box gets 'title1' and the build beneath it throws.
+      box.set(1);
+      await pumpEventQueue();
+      expect(owner.errors.map((e) => '${e.exception}'), ['Bad state: build']);
+      expect(stage.grid.frontToString(), contains('title1'));
+      expect(stage.grid.frontToString(), isNot(contains('ok')));
+
       // The next frame replaces a region of the stage, so the whole stage is
       // painted again.
       other.set(1);
       await pumpEventQueue();
 
       final shown = stage.grid.frontToString();
-      expect(errors.map((e) => '$e'), ['Bad state: build']);
+      expect(owner.errors, hasLength(1));
       expect(shown, contains('other1'));
       expect(shown, contains('title1'));
     });

@@ -2,6 +2,8 @@
 import 'package:test/test.dart';
 import 'package:genesis_tree/genesis_tree.dart';
 
+import 'src/recording_build_owner.dart';
+
 class _FakeS extends Component {
   const _FakeS({this.childConfig});
   final Component? childConfig;
@@ -100,23 +102,25 @@ class _Ledger {
   int count(String entry) => log.where((e) => e == entry).length;
 }
 
-class _BuildFailure implements Exception {}
+class _InitFailure implements Exception {}
 
 class _DisposeFailure implements Exception {}
 
+/// Records its life. Its `initState` throws [initError] when that is given,
+/// and no element between it and the one above holds such an error.
 class _Probe extends StatefulComponent {
   const _Probe(
     this.name,
     this.ledger, {
     this.child,
-    this.buildError,
+    this.initError,
     this.disposeError,
   });
 
   final String name;
   final _Ledger ledger;
   final Component? child;
-  final Object? buildError;
+  final Object? initError;
   final Object? disposeError;
 
   @override
@@ -129,6 +133,8 @@ class _ProbeState extends State<_Probe> {
     super.initState();
     component.ledger.log.add('init:${component.name}');
     component.ledger.contexts[component.name] = context;
+    final error = component.initError;
+    if (error != null) throw error;
   }
 
   @override
@@ -140,11 +146,7 @@ class _ProbeState extends State<_Probe> {
   }
 
   @override
-  Component build(BuildContext context) {
-    final error = component.buildError;
-    if (error != null) throw error;
-    return component.child ?? const _FakeS();
-  }
+  Component build(BuildContext context) => component.child ?? const _FakeS();
 }
 
 class _Row extends MultiChildComponent {
@@ -155,31 +157,26 @@ class _Resource {}
 
 void main() {
   group('BuildOwner.mountRoot failure unwind', () {
-    test('a third-level build throw rethrows it and disposes every mounted '
-        'State once, children first', () {
+    test('a third-level throw that nothing holds is rethrown and disposes '
+        'every mounted State once, children first', () {
       final ledger = _Ledger();
-      final failure = _BuildFailure();
+      final failure = _InitFailure();
       final owner = BuildOwner();
       Object? caught;
       StackTrace? trace;
       try {
         owner.mountRoot(
-          _Probe(
-            'a',
-            ledger,
-            child: _Probe(
-              'b',
-              ledger,
-              child: _Probe('c', ledger, buildError: failure),
-            ),
-          ),
+          _Row([
+            _Probe('a', ledger, child: _Probe('b', ledger)),
+            _Row([_Probe('c', ledger, initError: failure)]),
+          ]),
         );
       } catch (e, st) {
         caught = e;
         trace = st;
       }
       expect(caught, same(failure));
-      expect(trace.toString(), contains('_ProbeState.build'));
+      expect(trace.toString(), contains('_ProbeState.initState'));
       for (final name in ['a', 'b', 'c']) {
         expect(ledger.count('init:$name'), 1, reason: name);
         expect(ledger.count('dispose:$name'), 1, reason: name);
@@ -199,18 +196,17 @@ void main() {
       final owner = BuildOwner();
       expect(
         () => owner.mountRoot(
-          _Probe(
-            'root',
-            ledger,
-            child: _Row([
+          _Row([
+            _Probe('w', ledger),
+            _Row([
               _Probe('x', ledger, child: _Probe('x1', ledger)),
-              _Probe('y', ledger, buildError: _BuildFailure()),
+              _Probe('y', ledger, initError: _InitFailure()),
             ]),
-          ),
+          ]),
         ),
-        throwsA(isA<_BuildFailure>()),
+        throwsA(isA<_InitFailure>()),
       );
-      for (final name in ['root', 'x', 'x1', 'y']) {
+      for (final name in ['w', 'x', 'x1', 'y']) {
         expect(ledger.count('init:$name'), 1, reason: name);
         expect(ledger.count('dispose:$name'), 1, reason: name);
       }
@@ -220,41 +216,47 @@ void main() {
       }
     });
 
-    test('a Provider above the throwing child disposes its value once', () {
+    test('a Provider above the throwing child holds the error, and disposes '
+        'its value once when the tree goes', () {
       final ledger = _Ledger();
-      final failure = _BuildFailure();
+      final failure = _InitFailure();
       final resource = _Resource();
       final disposed = <_Resource>[];
-      final owner = BuildOwner();
-      expect(
-        () => owner.mountRoot(
-          _Probe(
-            'a',
-            ledger,
-            child: Provider<_Resource>(
-              create: (_) => resource,
-              dispose: disposed.add,
-              child: _Probe(
-                'b',
-                ledger,
-                child: _Probe('c', ledger, buildError: failure),
-              ),
-            ),
+      final owner = RecordingBuildOwner();
+      owner.mountRoot(
+        _Probe(
+          'a',
+          ledger,
+          child: Provider<_Resource>(
+            create: (_) => resource,
+            dispose: disposed.add,
+            child: _Row([
+              _Probe('b', ledger),
+              _Probe('c', ledger, initError: failure),
+            ]),
           ),
         ),
-        throwsA(same(failure)),
       );
+      expect(owner.takeErrors().single.exception, same(failure));
+      expect(disposed, isEmpty);
+      expect(ledger.log.where((e) => e.startsWith('dispose:')), [
+        'dispose:c',
+        'dispose:b',
+      ]);
+
+      owner.unmountRoot();
       expect(disposed, [same(resource)]);
       for (final name in ['a', 'b', 'c']) {
         expect(ledger.count('dispose:$name'), 1, reason: name);
       }
+      expect(owner.errors, isEmpty);
     });
 
     test(
       'a Provider beside a later failing sibling disposes its value once',
       () {
         final ledger = _Ledger();
-        final failure = _BuildFailure();
+        final failure = _InitFailure();
         final resource = _Resource();
         final disposed = <_Resource>[];
         final owner = BuildOwner();
@@ -266,7 +268,7 @@ void main() {
                 dispose: disposed.add,
                 child: const _FakeS(),
               ),
-              _Probe('y', ledger, buildError: failure),
+              _Probe('y', ledger, initError: failure),
             ]),
           ),
           throwsA(same(failure)),
@@ -282,13 +284,12 @@ void main() {
       final owner = BuildOwner();
       expect(
         () => owner.mountRoot(
-          _Probe(
-            'a',
-            ledger,
-            child: _Probe('b', ledger, buildError: _BuildFailure()),
-          ),
+          _Row([
+            _Probe('a', ledger),
+            _Probe('b', ledger, initError: _InitFailure()),
+          ]),
         ),
-        throwsA(isA<_BuildFailure>()),
+        throwsA(isA<_InitFailure>()),
       );
       final snapshot = List.of(ledger.log);
       expect(owner.dispose, returnsNormally);
@@ -302,22 +303,17 @@ void main() {
       expect(root.mounted, isFalse);
     });
 
-    test('a throwing dispose does not mask the build error', () {
+    test('a throwing dispose does not mask the error of the mount', () {
       final ledger = _Ledger();
-      final failure = _BuildFailure();
+      final failure = _InitFailure();
       final owner = BuildOwner();
       expect(
         () => owner.mountRoot(
-          _Probe(
-            'a',
-            ledger,
-            child: _Probe(
-              'b',
-              ledger,
-              disposeError: _DisposeFailure(),
-              child: _Probe('c', ledger, buildError: failure),
-            ),
-          ),
+          _Row([
+            _Probe('a', ledger),
+            _Probe('b', ledger, disposeError: _DisposeFailure()),
+            _Probe('c', ledger, initError: failure),
+          ]),
         ),
         throwsA(same(failure)),
       );
@@ -452,7 +448,7 @@ void main() {
     });
 
     test('deeper cousin dirty from a later cascade sibling is rejected', () {
-      final owner = BuildOwner();
+      final owner = RecordingBuildOwner();
       final root =
           owner.mountRoot(const _CascadeComponent()) as _CascadeElement;
       root.nextChildSeeds = [_CascadeComponent(), _CascadeComponent()];
@@ -471,18 +467,17 @@ void main() {
       root.nextChildSeeds = [_CascadeComponent(), _CascadeComponent()];
       root.markNeedsRebuild();
 
+      owner.flush();
       expect(
-        owner.flush,
-        throwsA(
-          isA<AssertionError>().having(
-            (error) => error.message,
-            'message',
-            allOf(
-              contains('element ${target.elementId}'),
-              contains('element ${laterSibling.elementId}'),
-              contains('descendant'),
-              contains('may not be visited in this flush pass'),
-            ),
+        owner.takeErrors().single.exception,
+        isA<AssertionError>().having(
+          (error) => error.message,
+          'message',
+          allOf(
+            contains('element ${target.elementId}'),
+            contains('element ${laterSibling.elementId}'),
+            contains('descendant'),
+            contains('may not be visited in this flush pass'),
           ),
         ),
       );
@@ -491,12 +486,18 @@ void main() {
     });
 
     test(
-      'pathological re-dirty: performRebuild re-dirties self throws StateError',
+      'pathological re-dirty: performRebuild that re-dirties self is refused '
+      'and reported, and the flush ends',
       () {
-        final owner = BuildOwner();
+        final owner = RecordingBuildOwner();
         final root = owner.mountRoot(_RedirtyS());
         root.markNeedsRebuild();
-        expect(() => owner.flush(), throwsA(isA<StateError>()));
+        expect(owner.flush(), [same(root)]);
+        final report = owner.takeErrors().single;
+        expect(report.exception, isStateError);
+        expect(report.context, 'while rebuilding dirty elements');
+        expect(owner.flush(), isEmpty);
+        expect(owner.errors, isEmpty);
         owner.dispose();
       },
     );

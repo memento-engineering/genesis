@@ -6,15 +6,18 @@ import 'package:meta/meta.dart';
 import 'build_context.dart';
 import 'component.dart';
 import 'element.dart';
+import 'holding_element.dart';
 
 /// A element that composes by building a single child [Component] — the
 /// ComponentElement analogue. Defines the rebuild hook as re-running [build],
 /// so a config update re-runs the builder.
-abstract class BuildableElement extends Element {
+///
+/// It holds an error that [build] throws, and one that rises from beneath it:
+/// its child is dropped, an `ErrorComponent` stands in its place, and the
+/// error is reported to `BuildOwner.reportError`.
+abstract class BuildableElement extends Element with HoldingElementMixin {
   /// Forwards [component] to [Element].
   BuildableElement(super.component);
-
-  Element? _child;
 
   // True while the call of [build] runs, and not while the child it returned
   // is reconciled.
@@ -22,7 +25,7 @@ abstract class BuildableElement extends Element {
 
   /// The mounted child element built by [build]. Exposed for testing.
   /// Do not use in production code.
-  Element? get child => _child;
+  Element? get child => heldChild;
 
   /// Builds the child configuration. [context] is this element's capability
   /// handle — never the element itself.
@@ -41,28 +44,14 @@ abstract class BuildableElement extends Element {
   }
 
   @override
-  void performRebuild() {
-    final Component built;
+  void performRebuild() => rebuildChild(() {
     _buildCallRunning = true;
     try {
-      built = build(context);
+      return build(context);
     } finally {
       _buildCallRunning = false;
     }
-    _child = updateChild(_child, built, 0);
-  }
-
-  @override
-  void visitChildren(void Function(Element child) visitor) {
-    final child = _child;
-    if (child != null) visitor(child);
-  }
-
-  @override
-  void forgetChild(Element child) {
-    if (identical(_child, child)) _child = null;
-    super.forgetChild(child);
-  }
+  });
 }
 
 /// Package-internal: whether the `build` call of [element] is running now.

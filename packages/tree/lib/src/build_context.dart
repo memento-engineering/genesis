@@ -19,8 +19,7 @@ abstract class BuildContext {
   /// An element that its parent dropped stays mounted until the flush ends,
   /// and its handle throws on every other member during that interval. A
   /// tree driven only by flushes has no such element between two of them; a
-  /// reconcile made outside a flush, or a flush that threw, leaves one until
-  /// the next flush.
+  /// reconcile made outside a flush leaves one until the next flush.
   bool get mounted;
 
   /// The [Key] of the bound element's `Component` config, or null if unkeyed.

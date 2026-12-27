@@ -441,29 +441,40 @@ class Fuzz {
 
   /// How many errors of a render or paint step were reported, how many of a
   /// disposal, and how many follow-up frames ran after a frame that reported.
+  /// The errors of builds are counted by frame, in [failedBuilds].
   int reportedSteps = 0;
   int reportedDisposals = 0;
   int followUps = 0;
 
-  /// Takes what was reported to [owner] and says whether that was anything.
-  /// It may only be an error that this test provokes in a disposal or, when a
-  /// frame ran, in one of its [steps].
-  bool takeReports(CountingOwner owner, {bool steps = false}) {
+  /// Takes what was reported to [owner], and says whether that was anything
+  /// and whether an error of a build was among it. It may only be an error
+  /// that this test provokes in a build, in a disposal or, when a frame ran,
+  /// in one of its [steps].
+  ({bool any, bool build}) takeReports(
+    CountingOwner owner, {
+    bool steps = false,
+  }) {
     final reports = owner.takeErrors();
+    var build = false;
     for (final report in reports) {
       switch (report.exception) {
         case Planned(what: 'dispose'):
           reportedDisposals++;
         case Planned(what: 'children' || 'paint') when steps:
           reportedSteps++;
+        case Planned(what: 'build' || 'update' || 'deactivate'):
+          build = true;
+        case StateError(:final message)
+            when message.contains('Duplicate GlobalKey'):
+          build = true;
         default:
           fail('an unexpected report: $report');
       }
     }
-    return reports.isNotEmpty;
+    return (any: reports.isNotEmpty, build: build);
   }
 
-  /// How many frames had a build that threw.
+  /// How many frames had a build that failed.
   int failedBuilds = 0;
   int good = 0;
   int awayMarks = 0;
@@ -574,42 +585,50 @@ void _run(Fuzz fuzz, int seed, {required int steps}) {
   var loose = false;
 
   final owner = binding.owner as CountingOwner;
-  // Whether the last frame threw or reported, and what it left waits to be
-  // asked for.
+  // Whether the last frame reported, and what it left waits to be asked for.
   var waiting = false;
 
-  // Runs [work], which runs one frame or none. A frame whose build threw
-  // paints nothing and schedules no other. One that reported an error
-  // schedules at most one, which runs here, and a follow-up that reports too
-  // schedules none.
+  // The trees agree after every frame, and every surface shows itself as it
+  // stands, unless a hook marked it since it was painted.
+  void checkFrame(String reason) {
+    expectAgreement(binding, fuzz.made, reason);
+    for (final element in elementsFrom(binding.rootElement!)) {
+      if (element is! SurfaceElement) continue;
+      final screen = element.screen;
+      if (screen.owner.needsFlush || screen.owner.needsPaint) continue;
+      if (screen.paints.isEmpty) fail('$reason: never painted');
+      expect(
+        screen.paints.last,
+        element.shape.describe(),
+        reason: '$reason: stale after a frame',
+      );
+    }
+  }
+
+  // Runs [work], which runs one frame or none. No frame throws, and each
+  // renders and paints, one with a failed build included. One that reported an
+  // error schedules at most one, which runs here, and a follow-up that reports
+  // too schedules none.
   void frame(String reason, void Function() work, {bool isFollowUp = false}) {
     final flushes = owner.flushes;
-    final surfaces = fuzz.made.whereType<SurfaceElement>();
-    final painted = {for (final s in surfaces) s: s.screen.paints.length};
-    final threw = fuzz.attempt(work);
-    if (owner.flushes == flushes) {
-      // A microtask whose frame a pump has run since.
-      if (threw) fail('$reason: threw outside a frame');
-      return;
-    }
+    if (fuzz.attempt(work)) fail('$reason: a frame threw ${fuzz.error}');
+    // A microtask whose frame a pump has run since.
+    if (owner.flushes == flushes) return;
     final reported = fuzz.takeReports(owner, steps: true);
-    waiting = threw || reported;
+    if (reported.build) {
+      fuzz.failedBuilds++;
+      fuzz.threw++;
+    }
+    checkFrame(reason);
+    waiting = reported.any;
     if (!waiting) return;
     loose = true;
-    if (threw) {
-      fuzz.failedBuilds++;
-      for (final surface in surfaces) {
-        if (surface.screen.paints.length != (painted[surface] ?? 0)) {
-          fail('$reason: painted after a build that threw');
-        }
-      }
-    }
     for (var left = fuzz.microtasks.length; left > 0; left--) {
       // One that a pump has overtaken runs no frame.
       final before = owner.flushes;
       frame(reason, fuzz.runMicrotask, isFollowUp: true);
       if (owner.flushes == before) continue;
-      if (threw) fail('$reason: a frame that threw scheduled another');
+
       if (isFollowUp) {
         fail('$reason: a follow-up that reported scheduled another');
       }
@@ -634,8 +653,8 @@ void _run(Fuzz fuzz, int seed, {required int steps}) {
     }
   }
 
-  // Runs what is scheduled, asks for a frame after one that threw, and fails
-  // when that does not end.
+  // Runs what is scheduled, asks for a frame after one that reported, and
+  // fails when that does not end.
   void settle(String reason) {
     for (var i = 0; waiting || fuzz.microtasks.isNotEmpty; i++) {
       if (i > 60) fail('$reason: frames without end');
@@ -720,6 +739,11 @@ void _run(Fuzz fuzz, int seed, {required int steps}) {
           outside++;
           late Element top;
           binding.rootElement!.visitChildren((child) => top = child);
+          if (top.component is ErrorComponent) {
+            // What stands for the tree that failed takes no other in place.
+            host.show(fuzz.tree());
+            continue;
+          }
           if (fuzz.attempt(() => top.update(fuzz.tree()))) loose = true;
           for (final element in fuzz.made) {
             if (element is SurfaceElement && element.mounted) {
@@ -796,9 +820,9 @@ void main() {
   const from = int.fromEnvironment('from');
 
   test('random changes to objects in and out of a tree, with several '
-      'reconciles between frames, are all painted once a frame does not '
-      'throw, and a frame that threw schedules none, one that reported at '
-      'most one, and a follow-up that reported none', () {
+      'reconciles between frames, are all painted in the next frame, also '
+      'when a build fails in it, and a frame that reported schedules at most '
+      'one, and a follow-up that reported none', () {
     var threw = 0;
     var good = 0;
     var away = 0;

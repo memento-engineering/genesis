@@ -3,8 +3,9 @@
 ///
 /// The record holds the frame count, the flush count, the bytes, rebuilt and
 /// repainted counts of every frame, the front buffer and the errors, step by
-/// step. But for that one more frame, it is what the library did before its
-/// elements and its regions were split.
+/// step. But for that one more frame, and for the two scenarios in which a build
+/// fails, it is what the library did before its elements and its regions were
+/// split. A failed build is reported in a frame that shows the rest.
 library;
 
 import 'dart:async';
@@ -339,14 +340,14 @@ const _expected = r'''
   calls=2 frames=3 flush=2 bytes=[16, 15, 16] rebuilt=[0, 1, 1] repainted=[2, 1, 1] | n101
   errors=[reported:Bad state: onFrame, reported:Bad state: onFrame]
 == a build throws while a sibling is marked
-  after throw: frames=1 flush=0 bytes=[24] rebuilt=[0] repainted=[3] | a0 / b0
-  after b.set(2): frames=2 flush=1 bytes=[24, 15] rebuilt=[0, 1] repainted=[3, 1] | a0 / b2
-  after a.set(3): frames=3 flush=2 bytes=[24, 15, 15] rebuilt=[0, 1, 1] repainted=[3, 1, 1] | a3 / b2
-  errors=[Bad state: build]
+  after throw: frames=2 flush=1 bytes=[24, 24] rebuilt=[0, 2] repainted=[3, 2] | b1
+  after b.set(2): frames=3 flush=2 bytes=[24, 24, 15] rebuilt=[0, 2, 1] repainted=[3, 2, 1] | b2
+  after a.set(3): frames=4 flush=3 bytes=[24, 24, 15, 24] rebuilt=[0, 2, 1, 1] repainted=[3, 2, 1, 3] | a3 / b2
+  errors=[reported:Bad state: build]
 == duplicate value keys in one frame
-  after dup: frames=1 flush=0 bytes=[172] rebuilt=[0] repainted=[3] | ┌─ b ──────────────┐ / │ ok0              │ / └──────────────────┘
-  after set(2): frames=2 flush=1 bytes=[172, 15] rebuilt=[0, 1] repainted=[3, 2] | ┌─ b ──────────────┐ / │ ok2              │ / └──────────────────┘
-  errors=[Bad state: Duplicate child key "[ValueKey<String> <'k'>]" am]
+  after dup: frames=2 flush=1 bytes=[172, 84] rebuilt=[0, 1] repainted=[3, 1] | 
+  after set(2): frames=3 flush=2 bytes=[172, 84, 172] rebuilt=[0, 1, 1] repainted=[3, 1, 3] | ┌─ b ──────────────┐ / │ ok2              │ / └──────────────────┘
+  errors=[reported:Bad state: Duplicate child key "[ValueKey<String> <]
 == layout throws once
   grow: frames=2 flush=1 bytes=[174, 104] rebuilt=[0, 1] repainted=[3, 4] | ┌─ b ──────────────┐ / │ line0            │ / │ line1            │ / └──────────────────┘
   shrink: frames=3 flush=2 bytes=[174, 104, 100] rebuilt=[0, 1, 1] repainted=[3, 4, 3] | ┌─ b ──────────────┐ / │ line0            │ / └──────────────────┘

@@ -43,6 +43,23 @@ class _Bomb extends StatelessComponent {
   Component build(BuildContext context) => throw StateError('bomb');
 }
 
+/// Throws from `initState`, so no element between it and the one above holds
+/// the error, and what stands beside it goes with it.
+class _InitBomb extends StatefulComponent {
+  const _InitBomb();
+
+  @override
+  State<_InitBomb> createState() => _InitBombState();
+}
+
+class _InitBombState extends State<_InitBomb> {
+  @override
+  void initState() => throw StateError('bomb');
+
+  @override
+  Component build(BuildContext context) => const _Group([]);
+}
+
 /// A sink that keeps each document written on it apart. A stock painter
 /// writes a JSON document in one write.
 class _Documents implements StringSink {
@@ -187,8 +204,8 @@ void main() {
       expect(painted.last, '{"root":{"n":{}}}');
     });
 
-    test('shows no children when a repaired build takes it again, and the '
-        'frame whose build threw paints nothing', () {
+    test('shows no children when it moved beside a build that fails, in that '
+        'frame and later', () {
       final key = GlobalKey();
       final documents = _Documents();
       final painted = documents.written;
@@ -206,24 +223,31 @@ void main() {
         ),
       );
 
-      final (binding, host) = _mount(tree([full], []));
+      final (binding, host) = _mount(
+        tree([full], []),
+        owner: RecordingBuildOwner(),
+      );
       expect(painted.last, '{"root":{"a":{"n":{"x":1}},"b":{}}}');
 
       host.show(tree([], [emptied, const _Bomb()]));
-      expect(binding.pump, throwsStateError);
-      expect(painted, hasLength(1));
-      // The node is in no render tree now.
+      expect(reportedBy(binding, binding.pump), [isStateError]);
+      expect(painted, hasLength(2));
+      expect(painted.last, '{"root":{"a":{},"b":{"n":{}}}}');
+
+      // This one costs the whole document, and the node with it.
+      host.show(tree([], [emptied, const _InitBomb()]));
+      expect(reportedBy(binding, binding.pump), [isStateError]);
+      expect(painted, hasLength(2));
       void visit(Element element) {
         expect(element.component.key, isNot(same(key)));
         element.visitChildren(visit);
       }
 
       visit(binding.rootElement!);
-      binding.pump();
-      expect(painted.last, '{"root":{"a":{},"b":{}}}');
 
       host.show(tree([], [emptied]));
       binding.pump();
+      expect(painted, hasLength(3));
       expect(painted.last, '{"root":{"a":{},"b":{"n":{}}}}');
     });
   });
@@ -241,16 +265,17 @@ void main() {
         _Group([document(1)]),
         const _Group([]),
       ]),
+      owner: RecordingBuildOwner(),
     );
     expect(painted, ['{"v":1}']);
 
     host.show(
       _Group([
         const _Group([]),
-        _Group([document(2), const _Bomb()]),
+        _Group([document(2), const _InitBomb()]),
       ]),
     );
-    expect(binding.pump, throwsStateError);
+    expect(reportedBy(binding, binding.pump), [isStateError]);
     // No active element shows a document after this frame.
     var shown = 0;
     void visit(Element element) {
@@ -261,8 +286,7 @@ void main() {
     visit(binding.rootElement!);
     expect(shown, 0);
     expect(painted, ['{"v":1}']);
-    // A failed build paints nothing in its own frame. The frame after it
-    // brings every renderer up to date, and must not paint this one either.
+    // The frame after it must not paint this one either.
     binding.pump();
     expect(painted, ['{"v":1}']);
   });
@@ -314,11 +338,12 @@ void main() {
           ),
         ],
       ),
+      owner: RecordingBuildOwner(),
     );
     expect(dropped.owner, isNotNull);
 
     host.show(_Box('root', onPaint: onPaint));
-    expect(binding.pump, throwsStateError);
+    expect(reportedBy(binding, binding.pump), [isStateError]);
     binding.pump();
     final before = paints;
 

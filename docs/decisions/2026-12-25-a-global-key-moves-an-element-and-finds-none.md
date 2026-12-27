@@ -17,7 +17,8 @@ register:
     - "a40-first-class-key-type-on-the-spine-seed-key-typed-key-del"
     - "release-mode-tree-invariants-throw-in-release"
   obsoleted-by: null
-  updated-by: []
+  updated-by:
+    - a-build-that-throws-is-held-at-its-element
   bead: "genesis-ztf"
   legacy-id: null
 ---

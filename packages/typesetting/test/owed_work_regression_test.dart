@@ -2,7 +2,6 @@
 // asked for too late for the running frame, a repaint the running paint step
 // still serves, the record of the first build after a failed one, and a
 // childrenChanged hook that threw before it could run to the end.
-import 'dart:async';
 
 import 'package:genesis_tree/genesis_tree.dart';
 import 'package:genesis_tree/rendering.dart';
@@ -497,7 +496,7 @@ void main() {
       final records = <FrameRecord>[];
       late _LiveState failing;
       late _LiveState sibling;
-      final binding = TreeBinding();
+      final binding = TreeBinding(owner: RecordingBuildOwner());
       addTearDown(binding.dispose);
       binding.attachRoot(
         Stage(
@@ -516,21 +515,23 @@ void main() {
       );
       final stage = binding.rootElement! as StageElement;
       failing.set(1);
-      expect(binding.pump, throwsStateError);
+      expect(reportedBy(binding, binding.pump), [isA<StateError>()]);
+      expect(_front(stage), 'b///');
 
       sibling.set(2);
       binding.pump();
 
-      expect(records, hasLength(2));
-      expect(stage.flushCount, 1);
-      expect(stage.lastFrame!.rebuilt, hasLength(1));
+      expect([for (final f in records) f.rebuilt.length], [0, 1, 1]);
+      expect(stage.flushCount, 2);
+      expect(stage.lastFrame!.repainted, isEmpty);
     });
 
     test('is recorded when the component that failed builds again in a '
         'scheduled frame', () async {
       final records = <FrameRecord>[];
       late _LiveState live;
-      final binding = TreeBinding()
+      final owner = RecordingBuildOwner();
+      final binding = TreeBinding(owner: owner)
         ..attachRoot(
           Stage(
             width: 10,
@@ -548,18 +549,17 @@ void main() {
       addTearDown(binding.dispose);
       final stage = binding.rootElement! as StageElement;
       await pumpEventQueue();
-      // The scheduled frame's error reaches the zone.
-      await runZonedGuarded(() async {
-        live.set(1);
-        await pumpEventQueue();
-      }, (_, _) {});
+      live.set(1);
+      await pumpEventQueue();
+      expect(owner.errors.single.exception, isA<StateError>());
+      expect(_front(stage), '/');
 
       live.set(2);
       await pumpEventQueue();
 
-      expect(records, hasLength(2));
-      expect(stage.flushCount, 1);
-      expect([for (final f in records) f.rebuilt.length], [0, 1]);
+      expect(stage.flushCount, 2);
+      expect([for (final f in records) f.rebuilt.length], [0, 1, 1]);
+      expect(_front(stage), 'x/');
     });
   });
 

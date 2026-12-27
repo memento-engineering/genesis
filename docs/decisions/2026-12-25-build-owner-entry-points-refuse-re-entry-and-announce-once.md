@@ -17,6 +17,7 @@ register:
     - "release-mode-tree-invariants-throw-in-release"
   obsoleted-by: null
   updated-by:
+    - a-build-that-throws-is-held-at-its-element
     - a-step-that-throws-is-reported-and-buys-one-follow-up-frame
   bead: "genesis-ztf"
   legacy-id: null

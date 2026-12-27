@@ -12,7 +12,7 @@ import 'package:genesis_tree/genesis_tree.dart';
 import 'package:genesis_typesetting/genesis_typesetting.dart';
 import 'package:test/test.dart';
 
-import 'src/fixtures.dart' show RecordingSink;
+import 'src/fixtures.dart' show RecordingBuildOwner, RecordingSink, reportedBy;
 
 /// Holds what a [_Swap] shows, so a test can show something else.
 class _Slot {
@@ -382,47 +382,70 @@ void main() {
       expect(sink.payloads, hasLength(1));
     });
 
-    test('a stage inside another stage throws when it mounts', () {
+    final nested = [
+      isA<StateError>().having(
+        (error) => error.message,
+        'message',
+        contains('A Stage cannot stand inside another Stage'),
+      ),
+    ];
+
+    test('a stage that mounts inside another stage is reported, and only the '
+        'outer one is shown', () {
       final outer = RecordingSink();
       final inner = RecordingSink();
-      final binding = _binding();
+      final binding = TreeBinding(owner: RecordingBuildOwner());
+      addTearDown(binding.dispose);
 
       expect(
-        () => binding.attachRoot(
-          Stage(
-            width: 12,
-            height: 5,
-            sink: outer,
-            children: [
-              Box(
-                title: 'b',
-                children: [_App(Stage(width: 4, height: 1, sink: inner))],
-              ),
-            ],
+        reportedBy(
+          binding,
+          () => binding.attachRoot(
+            Stage(
+              width: 12,
+              height: 5,
+              sink: outer,
+              children: [
+                Box(
+                  title: 'b',
+                  children: [_App(Stage(width: 4, height: 1, sink: inner))],
+                ),
+              ],
+            ),
           ),
         ),
-        throwsStateError,
+        nested,
       );
-      expect(binding.rootElement, isNull);
-      expect(outer.payloads, isEmpty);
+      expect(
+        _all<StageElement>(binding).single.grid.frontToString(),
+        contains('b'),
+      );
+      expect(
+        _all<Element>(
+          binding,
+        ).where((element) => element.component is ErrorComponent),
+        hasLength(1),
+      );
+      expect(outer.payloads, hasLength(1));
       expect(inner.payloads, isEmpty);
     });
 
-    test('a stage that a later frame mounts inside a stage throws', () {
+    test('a stage that a later frame mounts inside a stage is reported', () {
       final inner = RecordingSink();
       final slot = _Slot(const Text('hi'));
-      final binding = _binding()
-        ..attachRoot(
-          Stage(
-            width: 12,
-            height: 5,
-            sink: RecordingSink(),
-            children: [_Swap(slot)],
-          ),
-        );
+      final binding = TreeBinding(owner: RecordingBuildOwner());
+      addTearDown(binding.dispose);
+      binding.attachRoot(
+        Stage(
+          width: 12,
+          height: 5,
+          sink: RecordingSink(),
+          children: [_Swap(slot)],
+        ),
+      );
 
       slot.show(Stage(width: 4, height: 1, sink: inner));
-      expect(binding.pump, throwsStateError);
+      expect(reportedBy(binding, binding.pump), nested);
       expect(inner.payloads, isEmpty);
       expect(_all<StageElement>(binding), hasLength(1));
     });

@@ -4,6 +4,7 @@ import 'package:genesis_tree/genesis_tree.dart';
 import 'package:test/test.dart';
 
 import 'src/fixtures.dart';
+import 'src/recording_build_owner.dart';
 
 /// Throws from its build while [fails] is set; [repair] rebuilds it alone.
 class _Gate extends StatefulComponent {
@@ -46,6 +47,21 @@ class _LifeState extends State<_Life> {
   }
 }
 
+/// Throws `StateError('bomb')` from `initState`, so no element between it and
+/// the one above holds the error.
+class _InitBomb extends StatefulComponent {
+  const _InitBomb();
+  @override
+  State<_InitBomb> createState() => _InitBombState();
+}
+
+class _InitBombState extends State<_InitBomb> {
+  @override
+  void initState() => throw StateError('bomb');
+  @override
+  Component build(BuildContext context) => const Leaf('never');
+}
+
 class _TwoEffects extends HookComponent {
   const _TwoEffects(this.log);
   final List<String> log;
@@ -63,19 +79,30 @@ class _TwoEffects extends HookComponent {
   }
 }
 
-final _throwsDuplicate = throwsA(
-  isA<StateError>().having(
-    (e) => e.message,
-    'message',
-    contains('Duplicate GlobalKey'),
-  ),
-);
+/// Flushes [owner] and returns the message of the one [StateError] that was
+/// reported in it.
+String _reportedByFlush(RecordingBuildOwner owner) {
+  owner.flush();
+  return (owner.takeErrors().single.exception as StateError).message;
+}
+
+/// Flushes [owner], expects one report of a key at two places, and expects
+/// the flush after it to say nothing.
+void _expectDuplicate(RecordingBuildOwner owner) {
+  expect(_reportedByFlush(owner), contains('Duplicate GlobalKey'));
+  owner.flush();
+  expect(owner.errors, isEmpty);
+}
 
 Matcher _throwsMessage(String message) =>
     throwsA(isA<StateError>().having((e) => e.message, 'message', message));
 
-List<Element> _keyed(Element root, Key key) =>
-    elementsWhere(root, (e) => e.key == key);
+/// The names of the nodes above the one element that carries [key].
+List<String> _holderOf(Element root, Key key) => [
+  for (final node in elementsWhere(root, (e) => e is NodeElement))
+    if (elementsWhere(node, (e) => e.key == key).isNotEmpty)
+      (node.component as Node).name,
+];
 
 List<String> _tags(Element root) => [
   for (final e in elementsWhere(root, (e) => e is LeafElement))
@@ -84,37 +111,41 @@ List<String> _tags(Element root) => [
 
 void main() {
   for (final sameType in [true, false]) {
-    test('a key at two places throws after a failed build was repaired by the '
-        'setState of the element that threw '
-        '(${sameType ? 'same type' : 'another type'})', () {
-      final k = GlobalKey();
-      late HostState f;
-      late HostState b;
-      late _GateState gate;
-      Component tree() => Node(
-        'r',
-        children: [
-          Node('A', children: [Leaf('x', key: k)]),
-          Host(const Leaf('b'), (s) => b = s),
-          _Gate((s) => gate = s),
-        ],
-      );
-      final owner = BuildOwner();
-      owner.mountRoot(Host(tree(), (s) => f = s));
+    test(
+      'a key at two places is reported after a failed build was repaired by the '
+      'setState of the element that threw '
+      '(${sameType ? 'same type' : 'another type'})',
+      () {
+        final k = GlobalKey();
+        late HostState f;
+        late HostState b;
+        late _GateState gate;
+        Component tree() => Node(
+          'r',
+          children: [
+            Node('A', children: [Leaf('x', key: k)]),
+            Host(const Leaf('b'), (s) => b = s),
+            _Gate((s) => gate = s),
+          ],
+        );
+        final owner = RecordingBuildOwner();
+        owner.mountRoot(Host(tree(), (s) => f = s));
 
-      gate.fails = true;
-      f.show(tree());
-      expect(owner.flush, _throwsMessage('gate'));
-      gate.repair();
-      owner.flush();
+        gate.fails = true;
+        f.show(tree());
+        expect(_reportedByFlush(owner), 'gate');
+        gate.repair();
+        owner.flush();
+        expect(owner.errors, isEmpty);
 
-      b.show(sameType ? Leaf('x', key: k) : Node('T2', key: k));
-      expect(owner.flush, _throwsDuplicate);
-    });
+        b.show(sameType ? Leaf('x', key: k) : Node('T2', key: k));
+        _expectDuplicate(owner);
+      },
+    );
   }
 
-  test('a move that failed and was reverted leaves the child with the parent '
-      'that declares it', () {
+  test('a move beside a build that failed, once it is reverted, leaves the '
+      'child with the parent that declares it', () {
     final k = GlobalKey();
     final log = <String>[];
     late HostState f;
@@ -123,7 +154,7 @@ void main() {
       key: const ValueKey('a'),
       children: [_Life(log: log, key: k)],
     );
-    final owner = BuildOwner();
+    final owner = RecordingBuildOwner();
     final root = owner.mountRoot(Host(Node('r', children: [a]), (s) => f = s));
 
     f.show(
@@ -141,20 +172,25 @@ void main() {
         ],
       ),
     );
-    expect(owner.flush, _throwsMessage('bomb'));
+    expect(_reportedByFlush(owner), 'bomb');
+    expect(_holderOf(root, k), ['r', 'B']);
+    expect(elementsWhere(root, (e) => e.component is ErrorComponent), [
+      isA<Element>(),
+    ]);
 
     f.show(Node('r', children: [a]));
-    expect(owner.flush, returnsNormally);
-    expect(_keyed(root, k), hasLength(1));
+    owner.flush();
+    expect(owner.errors, isEmpty);
+    expect(_holderOf(root, k), ['r', 'A']);
     expect(log, ['init']);
   });
 
-  test('a second duplicate of a key throws after the first was reported and '
-      'removed', () {
+  test('a second duplicate of a key is reported after the first was reported '
+      'and removed', () {
     final k = GlobalKey();
     late HostState b;
     late HostState c;
-    final owner = BuildOwner();
+    final owner = RecordingBuildOwner();
     owner.mountRoot(
       Node(
         'r',
@@ -166,12 +202,13 @@ void main() {
       ),
     );
     b.show(Node('T2', key: k));
-    expect(owner.flush, _throwsDuplicate);
+    _expectDuplicate(owner);
     b.show(const Leaf('b'));
     owner.flush();
+    expect(owner.errors, isEmpty);
 
     c.show(Leaf('x', key: k));
-    expect(owner.flush, _throwsDuplicate);
+    _expectDuplicate(owner);
   });
 
   test('two keys duplicated in one flush are both named by that flush, '
@@ -179,7 +216,7 @@ void main() {
     final k = GlobalKey();
     final k2 = GlobalKey();
     late HostState b;
-    final owner = BuildOwner();
+    final owner = RecordingBuildOwner();
     owner.mountRoot(
       Node(
         'r',
@@ -200,23 +237,14 @@ void main() {
       ),
     );
     expect(
-      owner.flush,
-      throwsA(
-        isA<StateError>().having(
-          (e) => e.message,
-          'message',
-          allOf(
-            contains('Duplicate GlobalKey'),
-            contains('$k'),
-            contains('$k2'),
-          ),
-        ),
-      ),
+      _reportedByFlush(owner),
+      allOf(contains('Duplicate GlobalKey'), contains('$k'), contains('$k2')),
     );
 
     // The second key is still at two places, and was named already.
     b.show(Node('B', children: [Node('T', key: k2)]));
-    expect(owner.flush, returnsNormally);
+    owner.flush();
+    expect(owner.errors, isEmpty);
   });
 
   test('a state change is built by the next flush when onNeedsFlush threw', () {
@@ -265,7 +293,7 @@ void main() {
                 attempt('unmountRoot', owner.unmountRoot);
               },
             ),
-            const Bomb(),
+            const _InitBomb(),
           ],
         ),
       ),

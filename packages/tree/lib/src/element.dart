@@ -215,7 +215,6 @@ abstract class Element with Diagnosticable, DiagnosticableTree {
       }
       final enclosing = _rebuilding;
       _rebuilding = true;
-      final hadFailed = _buildFailed;
       try {
         owner.runElementBuild(this, performRebuild);
         _buildFailed = false;
@@ -225,54 +224,17 @@ abstract class Element with Diagnosticable, DiagnosticableTree {
       } finally {
         _rebuilding = enclosing;
       }
-      if (hadFailed) _retryFailedAncestors();
     }
-  }
-
-  // Set when another parent takes this element by its GlobalKey while its
-  // last build has failed: the topmost element above its old place that was
-  // building when it threw. That element can finish once this one builds.
-  Element? _failedAbove;
-
-  // This element's build threw earlier and has now returned. The elements
-  // above it that were building when it threw never finished: they stored a
-  // new component and reconciled only the children before this one. The
-  // topmost of them is filed for rebuild, and its rebuild reaches the rest.
-  // One that is rebuilding now is finishing already.
-  void _retryFailedAncestors() {
-    final owner = this.owner!;
-    final top = _topFailedFrom(_parent);
-    if (top != null) owner.retryFailedBuild(top);
-    // Where it failed, if another parent has taken it since.
-    final elsewhere = _failedAbove;
-    _failedAbove = null;
-    if (elsewhere != null &&
-        elsewhere._buildFailed &&
-        !identical(elsewhere, top)) {
-      owner.retryFailedBuild(elsewhere);
-    }
-  }
-
-  // The topmost of the failed elements that follow each other upward from
-  // [start], or null. One that is rebuilding now is finishing already.
-  static Element? _topFailedFrom(Element? start) {
-    Element? top;
-    for (
-      var e = start;
-      e != null && e._buildFailed && !e._rebuilding;
-      e = e._parent
-    ) {
-      top = e;
-    }
-    return top;
   }
 
   // True while [rebuild] runs [performRebuild] for this element.
   bool _rebuilding = false;
 
-  // True from a rebuild that threw until one that returns. Such an element
-  // holds the component it was given without having built it, so a reconcile
-  // never skips it for carrying an identical component.
+  // True from a rebuild that threw until one that returns, and for a parent
+  // that a finalize left without a child it declares. The children of such an
+  // element are not all reconciled with its component, so a reconcile never
+  // skips it for carrying an identical one. Nothing builds it again before
+  // its next ordinary rebuild. A rebuild that held its error has returned.
   bool _buildFailed = false;
 
   /// The single rebuild hook. `Element` core attaches no meaning to it; the
@@ -403,6 +365,10 @@ abstract class Element with Diagnosticable, DiagnosticableTree {
   /// [component] already in place. What the hook does is layered — components
   /// re-run `build()`; non-component elements respond with their own
   /// rebuild semantics.
+  ///
+  /// An error of the rebuild is held by this element or by one beneath it when
+  /// that one has one child and shows nothing itself, and is reported. Any
+  /// other error leaves this call.
   ///
   /// Throws [StateError] when [Component.canUpdate] is false — in release builds
   /// too, because swapping in an incompatible config silently corrupts the
@@ -578,8 +544,14 @@ abstract class Element with Diagnosticable, DiagnosticableTree {
   /// consults [Component.operator==], so components remain free to define value
   /// equality (e.g. for wire diffing) without changing reconcile semantics.
   ///
-  /// A child whose last build threw is never skipped: it holds the component
-  /// without having built it, so the same instance builds it again.
+  /// A child is never skipped while its children are not all reconciled: when
+  /// an error left its last rebuild, or a move that failed took a child it
+  /// declares. The same instance builds it again. A child that holds an error,
+  /// with an `ErrorComponent` in place of its own child, has finished its
+  /// build and is skipped like any other.
+  ///
+  /// An error that the reconcile throws rises to the nearest element above
+  /// that has one child and shows nothing itself. That element holds it.
   ///
   /// The skip is reconciliation's concern only: [update] keeps its
   /// force-rebuild semantics, so a direct `element.update(sameInstance)` still
@@ -653,7 +625,9 @@ abstract class Element with Diagnosticable, DiagnosticableTree {
             taken.update(newComponent);
           }
         } catch (_) {
-          // It keeps its state and its key: the next flush may take it.
+          // It keeps its state and its key until the finalize, so that the
+          // parent it was taken from can have it back when moved keys are
+          // settled. A finalize that finds it inactive unmounts it.
           _letGo(taken);
           rethrow;
         }
@@ -665,7 +639,7 @@ abstract class Element with Diagnosticable, DiagnosticableTree {
       element.mount(this, slot);
     } catch (_) {
       // A mount that threw is not finished, so the element must not be found
-      // by its key again: a retry makes a new one.
+      // by its key again: the next build makes a new one.
       if (key is GlobalKey) owner!.unregisterGlobalKey(key, element);
       _letGo(element);
       rethrow;
@@ -749,7 +723,6 @@ abstract class Element with Diagnosticable, DiagnosticableTree {
       // the parent is in the tree then. That holds for a parent that is
       // inactive now too, since its subtree may be taken back unchanged.
       if (!parent._rebuilding) owner.expectRebuild(key, parent);
-      if (element._buildFailed) element._failedAbove ??= _topFailedFrom(parent);
       try {
         // Its place stays until every State.deactivate in it has run.
         deactivateRecursively(element);
@@ -782,7 +755,11 @@ abstract class Element with Diagnosticable, DiagnosticableTree {
   /// When the reconcile throws, the caller keeps the list it passed in. Every
   /// child that left it is removed from it through [forgetChild], and every
   /// element made for the new list is dropped, so the next reconcile starts
-  /// from children this element really holds.
+  /// from children this element really holds. The error rises to the nearest
+  /// element above that has one child and shows nothing itself, which holds it
+  /// and loses that whole child, the siblings of the one that failed included.
+  /// When this element was built from the dirty queue, the error is reported by
+  /// `BuildOwner.flush` and the children it reached stay.
   List<Element> updateChildren(
     List<Element> oldChildren,
     List<Component> newComponents,
@@ -923,10 +900,20 @@ bool mayBeStalePlaces(Element first, Element second) {
   return unfinished(first) || unfinished(second);
 }
 
-/// Package-internal: marks [element] dirty without filing or announcing it.
-/// The owner files it itself.
+/// Package-internal: marks [element] as one whose children are not all
+/// reconciled, because it is left without a child it declares. The next
+/// reconcile from above does not skip it.
 @internal
-void markDirtyUnscheduled(Element element) => element._dirty = true;
+void markBuildFailed(Element element) => element._buildFailed = true;
+
+/// Package-internal: lets go of [child], which [parent] held when a build
+/// failed, and hands it to the owner. Does nothing when [child] has left
+/// [parent] already. An error from a `State.deactivate` on the way is dropped:
+/// the error that led here is the one reported.
+@internal
+void dropFailedChild(Element parent, Element child) {
+  if (identical(child._parent, parent)) parent._letGo(child);
+}
 
 /// Package-internal: the order in which [element] mounted under its owner.
 @internal
@@ -1018,8 +1005,10 @@ List<String> describeElementChain(Element element, Element? parent) {
   return chain;
 }
 
-/// Package-internal: whether the last build of [element] threw, so that it
-/// holds a component it has not built.
+/// Package-internal: whether an error left the last rebuild of [element], so
+/// that it holds a component it has not built.
+///
+/// False for an element that held its error: that rebuild returned.
 @internal
 bool lastBuildFailed(Element element) => element._buildFailed;
 

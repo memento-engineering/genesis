@@ -402,22 +402,28 @@ void main() {
         final paints = Paints();
         final signal = Signal();
         Object value = 1;
-        final binding = mount(
+        final binding = TreeBinding(owner: RecordingBuildOwner());
+        addTearDown(binding.dispose);
+        binding.attachRoot(
           Document(
             painter: paints.painter,
             child: Host(signal, () => Node('n', children: [Field('a', value)])),
           ),
         );
+        expect(paints.last, 'n{a=1}');
 
+        // The host holds the refusal, so its whole child is gone.
         value = bad;
         signal.rebuild();
-        expect(binding.pump, throwsArgumentError);
-        expect(describe(paints.roots.last), 'n{a=1}');
+        expect(reportedBy(binding, binding.pump), [isArgumentError]);
+        expect(paints.count, 2);
+        expect(paints.contexts.last.root, isNull);
 
         value = 2;
         signal.rebuild();
         binding.pump();
-        expect(paints.last, 'n{a=2}');
+        expect(paints.count, 3);
+        expect(describe(paints.contexts.last.root!), 'n{a=2}');
       });
     }
 

@@ -32,13 +32,15 @@ export 'src/element.dart'
         buildFailedAtOrAbove,
         deactivateRecursively,
         describeElementChain,
+        dropFailedChild,
         inactiveElementError,
         lastBuildFailed,
-        markDirtyUnscheduled,
+        markBuildFailed,
         mayBeStalePlaces,
         mountOrderOf,
         parentOf,
         unmountRecursively;
+export 'src/error_component.dart';
 export 'src/error_details.dart';
 export 'src/hook_component.dart';
 export 'src/inherited.dart';

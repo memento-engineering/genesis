@@ -2,6 +2,7 @@ import 'package:genesis_tree/genesis_tree.dart';
 import 'package:test/test.dart';
 
 import 'src/fixtures.dart';
+import 'src/recording_build_owner.dart';
 
 final class _Foo {
   const _Foo(this.name);
@@ -177,29 +178,32 @@ void main() {
       expect(_labels(root), ['consumer', 'frame', 'leaf']);
     });
 
-    test('with no value of a non-nullable type, throws the error of watch', () {
+    test('with no value of a non-nullable type, holds the error of watch', () {
       var calls = 0;
-      final owner = BuildOwner();
+      final owner = RecordingBuildOwner();
       addTearDown(owner.dispose);
+      final root = owner.mountRoot(
+        Consumer<_Foo>(
+          builder: (context, foo, child) {
+            calls++;
+            return Leaf(foo.name);
+          },
+        ),
+      );
       expect(
-        () => owner.mountRoot(
-          Consumer<_Foo>(
-            builder: (context, foo, child) {
-              calls++;
-              return Leaf(foo.name);
-            },
+        owner.takeErrors().single.exception,
+        isA<StateError>().having(
+          (error) => error.message,
+          'message',
+          allOf(
+            contains('watch<_Foo>() found no provider of _Foo'),
+            contains('watch<_Foo?>()'),
           ),
         ),
-        throwsA(
-          isA<StateError>().having(
-            (error) => error.message,
-            'message',
-            allOf(
-              contains('watch<_Foo>() found no provider of _Foo'),
-              contains('watch<_Foo?>()'),
-            ),
-          ),
-        ),
+      );
+      expect(
+        elementsWhere(root, (e) => e.component is ErrorComponent),
+        hasLength(1),
       );
       expect(calls, 0);
     });

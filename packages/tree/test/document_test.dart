@@ -685,8 +685,8 @@ void main() {
     }
   });
 
-  test('what frames whose build threw changed is held for the next paint, '
-      'and no longer', () {
+  test('a document beside a build that fails is painted in each frame, and '
+      'keeps nothing', () {
     var frame = 0;
     var fails = false;
     final scene = Scene(
@@ -695,23 +695,25 @@ void main() {
           painter: painter,
           child: Node('n', children: [Field('a', frame, key: ValueKey(frame))]),
         ),
-        if (fails) const Bomb(),
+        // Another instance each time: the identical one is not built again.
+        // ignore: prefer_const_constructors
+        if (fails) Bomb(),
       ]),
     );
     final owner = scene.paints.single.context.root!.owner! as DocumentOwner;
     fails = true;
-    for (frame = 1; frame <= 3; frame++) {
-      expect(scene.pump, throwsStateError);
+    for (frame = 1; frame <= 4; frame++) {
+      fails = frame < 4;
+      late final Paint paint;
+      expect(reportedBy(scene.binding, () => paint = scene.paint()), [
+        if (fails) isStateError,
+      ]);
+      expect(
+        paint,
+        isPaint(shown: 'n{a=$frame}', isWhole: false, names: ['n', 'a']),
+      );
+      expect(owner.debugRecordedCount, 0);
     }
-    expect(scene.paints, hasLength(1));
-    expect(owner.debugRecordedCount, greaterThan(0));
-
-    fails = false;
-    expect(
-      scene.paint(),
-      isPaint(shown: 'n{a=4}', isWhole: false, names: ['n', 'a']),
-    );
-    expect(owner.debugRecordedCount, 0);
   });
 
   group('a document that shows nothing', () {
@@ -956,18 +958,70 @@ void main() {
       expect(log, ['second asked', 'second [a]']);
     });
 
-    test('whose shouldRepaint throws takes nothing over', () {
+    test('whose shouldRepaint throws beneath a holder goes with its '
+        'document', () {
       final first = painter;
       final bomb = StateError('bomb');
       shown = named('second', answer: () => throw bomb);
-      expect(scene.pump, throwsA(same(bomb)));
+      value = 1;
+      expect(reportedBy(scene.binding, scene.pump), [same(bomb)]);
       expect(log, ['second asked']);
+      final host = scene.binding.rootElement! as BuildableElement;
+      expect(host.child!.component, isA<ErrorComponent>());
 
       shown = first;
       scene.pump();
-      value = 1;
+      expect(log, ['second asked', 'first whole']);
+      value = 2;
       scene.pump();
-      expect(log, ['second asked', 'first [a]']);
+      expect(log.last, 'first [a]');
+    });
+
+    test('whose shouldRepaint throws in a direct update leaves the first one '
+        'painting', () {
+      final bomb = StateError('bomb');
+      final handle = Handle();
+      var held = 0;
+      late RenderData root;
+      final keeping = RecordingPainter((context) {
+        root = context.root!;
+        log.add(context.isWhole ? 'whole' : '${Paint(context).names}');
+      });
+      final binding = TreeBinding(owner: RecordingBuildOwner());
+      addTearDown(binding.dispose);
+      // One instance, so the update below would not rebuild it.
+      final child = Host(handle, () => Node('n', children: [Field('a', held)]));
+      binding.attachRoot(Document(painter: keeping, child: child));
+      expect(log, ['whole']);
+
+      expect(
+        reportedBy(
+          binding,
+          () => expect(
+            () => binding.rootElement!.update(
+              Document(
+                painter: RecordingPainter(
+                  (_) => fail('painted'),
+                  onShouldRepaint: (_) => throw bomb,
+                ),
+                child: const Field('other', 1),
+              ),
+            ),
+            throwsA(same(bomb)),
+          ),
+        ),
+        isEmpty,
+      );
+      binding.pump();
+      expect(describe(root), 'n{a=0}');
+      expect(elementOf(binding, 'n').active, isTrue);
+
+      held = 1;
+      handle.rebuild();
+      binding.pump();
+      expect(log, ['whole', '[a]']);
+      expect(describe(root), 'n{a=1}');
+      expect((binding.owner as RecordingBuildOwner).errors, isEmpty);
     });
   });
 

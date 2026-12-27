@@ -603,28 +603,56 @@ void main() {
       }
     });
 
-    test('refused with a new name keeps its old name and value, and shows '
-        'the next good ones', () {
-      final handle = Handle();
-      var field = const Field('old', 1);
-      late RenderField object;
+    test('refused with a new name in a direct update keeps its old name and '
+        'value, and shows the next good ones', () {
+      RenderField? object;
+      final painter = RecordingPainter((context) {
+        final root = context.root! as RenderField;
+        expect(object ?? root, same(root));
+        object = root;
+      });
       final binding = TreeBinding();
       addTearDown(binding.dispose);
       binding.attachRoot(
+        Document(painter: painter, child: const Field('old', 1)),
+      );
+      final root = binding.rootElement!;
+      expect(
+        () => root.update(
+          Document(painter: painter, child: const Field('new', [1])),
+        ),
+        throwsArgumentError,
+      );
+      expect((object!.name, object!.value), ('old', 1));
+
+      root.update(Document(painter: painter, child: const Field('new', 2)));
+      binding.pump();
+      expect((object!.name, object!.value), ('new', 2));
+    });
+
+    test('refused beneath a holder leaves the document empty, and a new '
+        'object shows the next good one', () {
+      final handle = Handle();
+      var field = const Field('old', 1);
+      final roots = <RenderData?>[];
+      final binding = TreeBinding(owner: RecordingBuildOwner());
+      addTearDown(binding.dispose);
+      binding.attachRoot(
         Document(
-          painter: RecordingPainter(
-            (context) => object = context.root! as RenderField,
-          ),
+          painter: RecordingPainter((context) => roots.add(context.root)),
           child: Host(handle, () => field),
         ),
       );
       handle.change(() => field = const Field('new', [1]));
-      expect(binding.pump, throwsArgumentError);
-      expect((object.name, object.value), ('old', 1));
+      expect(reportedBy(binding, binding.pump), [isArgumentError]);
+      expect(roots, [isA<RenderField>(), isNull]);
 
       handle.change(() => field = const Field('new', 2));
       binding.pump();
-      expect((object.name, object.value), ('new', 2));
+      expect(roots, hasLength(3));
+      final shown = roots.last! as RenderField;
+      expect(shown, isNot(same(roots.first)));
+      expect((shown.name, shown.value), ('new', 2));
     });
   });
 

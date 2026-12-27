@@ -1,6 +1,6 @@
 // Drives a renderer through moves, nested roots, failing builds with their
 // repair, and updates made outside a frame, and compares the render tree with
-// the element tree after each frame whose build did not throw.
+// the element tree after each frame, one with a failed build included.
 import 'dart:math' show Random;
 
 import 'package:genesis_tree/genesis_tree.dart';
@@ -297,6 +297,22 @@ class TurnerState extends State<Turner> {
   }
 }
 
+/// Throws from `initState`, so no element between it and the one above holds
+/// the error.
+class InitBomb extends StatefulComponent {
+  const InitBomb();
+  @override
+  State<InitBomb> createState() => InitBombState();
+}
+
+class InitBombState extends State<InitBomb> {
+  @override
+  void initState() => throw Planned('initState');
+
+  @override
+  Component build(BuildContext context) => const Group([]);
+}
+
 class Host extends StatefulComponent {
   const Host(this.initial, this.onCreate);
   final Component initial;
@@ -375,8 +391,7 @@ void expectAgreement(
   });
   made.forEach((element, shape) {
     if (seen.contains(element)) return;
-    // A root that a failed frame dropped keeps its owner until it unmounts.
-    if (element is Root && element.mounted) return;
+
     expect(shape.parent, isNull, reason: '$reason: parent of one that left');
     expect(shape.owner, isNull, reason: '$reason: owner of one that left');
   });
@@ -505,8 +520,16 @@ class Fuzz {
   }
 }
 
-/// Returns how many frames and updates threw, how many frames did not, and in
-/// how many frames the build threw.
+/// Whether [error] is one that this test provokes in a build: a trap that
+/// springs, or a render object under one of another kind.
+bool isOfBuild(Object error) => switch (error) {
+  Planned(:final what) => what != 'childrenChanged',
+  StateError(:final message) => message.contains('cannot stand beneath'),
+  _ => false,
+};
+
+/// Returns how many frames and updates met an error, how many frames did not,
+/// and in how many frames a build failed.
 (int, int, int) run(int seed, {int steps = 14}) {
   final fuzz = Fuzz(seed);
   final owner = RecordingBuildOwner();
@@ -537,50 +560,35 @@ class Fuzz {
     }
   }
 
-  // Runs one frame, and returns whether its build step was good. The trees
-  // are compared after a good build: one that threw shows nothing.
+  // Runs one frame, compares the trees, and returns whether every build in it
+  // was good.
   bool frame(String reason) {
-    final painted = {
-      for (final root in fuzz.made.keys.whereType<Root>())
-        root: root.paints.length,
-    };
-    var built = false;
-    try {
-      binding.pump();
-      built = true;
-    } on Planned {
-      threw++;
-    } on StateError catch (error) {
-      if (!error.message.contains('cannot stand beneath')) rethrow;
-      threw++;
-    }
-    // The one trap that springs in the render step. Each root may report one.
+    binding.pump();
+    // Failed builds, and the one trap that springs in the render step.
+    var built = true;
     final reports = owner.takeErrors();
     for (final report in reports) {
+      if (isOfBuild(report.exception)) {
+        built = false;
+        continue;
+      }
       expect(
         report.exception,
         isA<Planned>().having((e) => e.what, 'what', 'childrenChanged'),
         reason: reason,
       );
     }
-    final failed = !built || reports.isNotEmpty;
-    if (reports.isNotEmpty) threw++;
-    if (!failed) good++;
-    if (failed) unsettled = true;
-    if (!built) {
-      failedBuilds++;
-      for (final root in fuzz.made.keys.whereType<Root>()) {
-        expect(
-          root.paints,
-          hasLength(painted[root] ?? 0),
-          reason: '$reason: painted after a build that threw',
-        );
-      }
-      return false;
+    final failed = reports.isNotEmpty;
+    if (failed) {
+      threw++;
+      unsettled = true;
+    } else {
+      good++;
     }
+    if (!built) failedBuilds++;
     check(reason);
     unsettled = failed;
-    return true;
+    return built;
   }
 
   // Asks for frames until one has a good build.
@@ -613,6 +621,11 @@ class Fuzz {
         final boxes = elementsFrom(
           binding.rootElement!,
         ).whereType<BoxElement>().toList();
+        if (boxes.isEmpty) {
+          // A stand-in is all there is.
+          host.show(fuzz.tree());
+          break;
+        }
         final element = boxes[fuzz.random.nextInt(boxes.length)];
         final free = fuzz.keysIn(element.box)..remove(element.box.key);
         try {
@@ -631,8 +644,8 @@ class Fuzz {
       default:
         host.show(fuzz.tree());
     }
-    // Half of the failed builds are left as they are, for the repair or the
-    // next step to meet.
+    // Half of the stand-ins of failed builds are left for the repair or the
+    // next step to meet right after that frame.
     var settled = frame(reason);
     if (!settled && fuzz.chance(50)) {
       settle(reason);
@@ -662,8 +675,8 @@ class Fuzz {
 
 void main() {
   test('random moves, nested roots, failing builds, repairs and updates '
-      'outside a frame keep the trees in agreement after every frame whose '
-      'build is good, and a failed build paints nothing', () {
+      'outside a frame keep the trees in agreement and painted after every '
+      'frame, one with a failed build included', () {
     var threw = 0;
     var good = 0;
     var failedBuilds = 0;
@@ -700,11 +713,14 @@ void main() {
       Group([?outside]),
     ]);
 
-    final (binding, host) = mount(tree(inside: box));
+    final (binding, _) = mount(tree(inside: box));
+    late Element top;
+    binding.rootElement!.visitChildren((child) => top = child);
+    // No element holds the error of a direct update, so the element of the
+    // box waits for a place until the frame ends.
     trap.armed = true;
-    host.show(tree(outside: box));
-    expect(binding.pump, throwsA(isA<Planned>()));
-    host.show(tree(outside: box));
+    expect(() => top.update(tree(outside: box)), throwsA(isA<Planned>()));
+    top.update(tree(outside: box));
     binding.pump();
 
     final paints = log.paints.length;
@@ -714,12 +730,11 @@ void main() {
     expectAgreement(binding, made, 'after the second frame');
   });
 
-  test('a change made to an object under another root is painted when a '
-      'failed build is repaired and the object is back where it was', () {
+  test('a change made to an object under another root is painted when an '
+      'update that failed is repaired and the object is back where it was', () {
     final boxKey = GlobalKey();
     final rootKey = GlobalKey();
     final log = SurfaceLog();
-    final trap = Trap()..armed = true;
     Box box(String label) => Box(label, key: boxKey);
     Surface root(Component child) =>
         Surface('root', log, key: rootKey, children: [child]);
@@ -727,21 +742,25 @@ void main() {
     Component tree(List<Component> first, List<Component> second) =>
         Group([Group(first), Group(second)]);
 
-    final (binding, host) = mount(tree([root(box('old'))], []));
+    final (binding, _) = mount(tree([root(box('old'))], []));
+    late Element top;
+    binding.rootElement!.visitChildren((child) => top = child);
     expect(log.paints.last, contains('old'));
 
     // The root is dropped, its object goes to another root and changes there,
-    // and the build fails.
-    host.show(
-      tree([], [
-        Surface('other', SurfaceLog(), children: [box('new')]),
-        Turner(const [], trap, {}),
-      ]),
+    // and the update fails with nothing above that holds the error.
+    expect(
+      () => top.update(
+        tree([], [
+          Surface('other', SurfaceLog(), children: [box('new')]),
+          const InitBomb(),
+        ]),
+      ),
+      throwsA(isA<Planned>()),
     );
-    expect(binding.pump, throwsA(isA<Planned>()));
 
-    // The next frame takes both back, before either has unmounted.
-    host.show(tree([root(box('new'))], []));
+    // The next update takes both back, before either has unmounted.
+    top.update(tree([root(box('new'))], []));
     binding.pump();
     final shown = (log.owner!.root! as Shape).describe();
     expect(shown, contains('new'));

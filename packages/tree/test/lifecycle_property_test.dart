@@ -22,7 +22,8 @@ const _seedCount = 4000;
 /// The steps one seed takes at most.
 const _maxSteps = 8;
 
-/// The flushes a driver may need before nothing is owed.
+/// The flushes a driver may need before nothing is owed, when a disposal
+/// throws. Otherwise one is enough.
 const _maxFlushes = 8;
 
 /// Hosts below this index always stand under the root. The others are placed
@@ -139,12 +140,6 @@ class LifecycleRun {
   int _reachesLeft = 0;
   bool _fired = false;
 
-  // The errors met since the last step that left no failed build behind.
-  int _failures = 0;
-
-  // The state whose build threw, until it builds again.
-  _TrackedState? _thrower;
-
   int _step = 0;
 
   final List<String Function()> _history = [];
@@ -158,13 +153,9 @@ class LifecycleRun {
 
   /// Called wherever a [fault] may be injected; throws when it is armed.
   void _reach(_Fault fault, _TrackedState state) {
-    if (_armed != fault || _reachesLeft-- > 0) {
-      if (fault == _Fault.build && identical(state, _thrower)) _thrower = null;
-      return;
-    }
+    if (_armed != fault || _reachesLeft-- > 0) return;
     _armed = null;
     _fired = true;
-    if (fault == _Fault.build) _thrower = state;
     throw _Injected(fault);
   }
 
@@ -434,13 +425,21 @@ class LifecycleRun {
 
   // --- The tree --------------------------------------------------------------
 
-  /// The topmost element of each chain whose last build threw. Building it
-  /// again reaches the rest of the chain.
-  List<Element> _failedTops() => elementsWhere(root, (element) {
-    final parent = parentOf(element);
-    return buildFailedAtOrAbove(element) &&
-        (parent == null || !buildFailedAtOrAbove(parent));
-  });
+  /// Whether [element] has the stand-in for a failed build as its child.
+  static bool _holdsStandIn(Element element) {
+    var found = false;
+    element.visitChildren((child) {
+      found = found || child.component is ErrorComponent;
+    });
+    return found;
+  }
+
+  /// The elements to build again after a failure: each that has a stand-in,
+  /// and each whose reconcile did not finish because nothing held the error.
+  List<Element> _failed() => elementsWhere(
+    root,
+    (element) => _holdsStandIn(element) || buildFailedAtOrAbove(element),
+  );
 
   Iterable<_TrackedState> get _liveStates =>
       _initCounts.keys.where((state) => !_disposeCounts.containsKey(state));
@@ -494,6 +493,7 @@ class LifecycleRun {
     }
   }
 
+  /// Compares the tree with the model, but for what a stand-in replaces.
   void _checkMatchesModel() {
     void match(Element element, Component component) {
       if (!identical(element.component, component)) {
@@ -510,6 +510,8 @@ class LifecycleRun {
       };
       final children = <Element>[];
       element.visitChildren(children.add);
+      final holds = component is _ModelHost || component is _Cell;
+      if (holds && children.length == 1 && _holdsStandIn(element)) return;
       if (children.length != declared.length) {
         _fail(
           'element ${element.elementId} has ${children.length} children and '
@@ -527,9 +529,15 @@ class LifecycleRun {
 
   // --- Steps -----------------------------------------------------------------
 
-  /// Takes the errors reported since the last call. The only one that may be
-  /// reported is an injected dispose fault, caught by a finalize, and, when
-  /// the root was [takenDown], an injected deactivate fault.
+  /// Whether an error with this [context] was caught where it was built, by an
+  /// element that holds or by the flush.
+  static bool _isOfBuild(String? context) =>
+      context == 'while rebuilding dirty elements' ||
+      context != null && context.startsWith('building ');
+
+  /// Takes the errors reported since the last call. Those that may be reported
+  /// are an injected fault, where that kind is caught, and a key at two
+  /// places. When the root was [takenDown], only faults of that remain.
   List<Object> _takeReported({bool takenDown = false}) => [
     for (final report in owner.takeErrors())
       switch ((report.exception, report.context)) {
@@ -538,13 +546,22 @@ class LifecycleRun {
         (_Injected(fault: _Fault.deactivate), 'taking the tree down')
             when takenDown =>
           report.exception,
+        (_Injected(fault: _Fault.build || _Fault.deactivate), final context)
+            when !takenDown && _isOfBuild(context) =>
+          report.exception,
+        (final error, final context)
+            when !takenDown &&
+                _isDuplicateKeyError(error) &&
+                (context == 'finalizing the tree' || _isOfBuild(context)) =>
+          error,
         _ => _fail('an unexpected report: $report'),
       },
   ];
 
   /// Runs [work] and then flushes until nothing is owed, or [_maxFlushes]
-  /// times, as a driver that catches errors does. Returns the errors, those
-  /// that were reported included.
+  /// times, as a driver that catches errors does. Only the work may throw, and
+  /// after a flush in which no disposal threw nothing may be owed. Returns the
+  /// errors, those that were reported included.
   List<Object> _drive(List<void Function()> work) {
     final errors = <Object>[];
     void attempt(void Function() call) {
@@ -562,8 +579,24 @@ class LifecycleRun {
     work.forEach(attempt);
     var flushes = 0;
     do {
-      attempt(owner.flush);
+      final before = errors.length;
+      try {
+        owner.flush();
+      } catch (error) {
+        _fail('a flush threw: $error');
+      }
+      final reported = _takeReported();
+      errors.addAll(reported);
       flushes++;
+      final disposalThrew = reported.any(
+        (error) => error is _Injected && error.fault == _Fault.dispose,
+      );
+      if (owner.needsFlush && !disposalThrew) {
+        _fail(
+          'a flush left one owed, in which no disposal threw: '
+          '${errors.sublist(before)}',
+        );
+      }
     } while (owner.needsFlush && flushes < _maxFlushes);
     return errors;
   }
@@ -603,22 +636,15 @@ class LifecycleRun {
   }
 
   void _takeStep() {
-    final wasFailed = _failedTops();
+    final wasFailed = _failed();
     final statesBefore = wasFailed.isEmpty && _duplicateSince.isEmpty
         ? _keyedCells()
         : const <Key, State>{};
+    final hadDuplicates = _duplicateSince.isNotEmpty;
     final before = List.of(shown);
 
-    // An element whose build threw is built again: by itself, where it still
-    // stands in the tree, or from the top of what failed with it.
+    // The element that has the stand-in is marked, and builds again.
     final repairs = wasFailed.isNotEmpty && !_chance(4);
-    final thrower = _thrower;
-    final repairsThrower =
-        repairs &&
-        _failures == 1 &&
-        thrower != null &&
-        _liveStates.contains(thrower) &&
-        _chance(2);
 
     // The model changes.
     final mutated = <int>{};
@@ -652,11 +678,6 @@ class LifecycleRun {
       rootComponent = Node('root', children: List.of(_tops));
     }
 
-    // One failed build is repeated from its top. Of several, one may hide
-    // beneath another, so everything beneath them is built again.
-    final rebuilt = _failures == 1
-        ? wasFailed
-        : elementsWhere(root, buildFailedAtOrAbove);
     _fired = false;
     _armed = null;
     _Fault? fault;
@@ -670,18 +691,15 @@ class LifecycleRun {
     final throws = fault == null
         ? ''
         : ', ${fault.name} throws after $_reachesLeft';
-    final repair = switch ((wasFailed.isNotEmpty, repairs, repairsThrower)) {
-      (false, _, _) => '',
-      (_, false, _) => ', not repaired',
-      (_, _, true) => ', repaired where it threw',
+    final repair = switch ((wasFailed.isNotEmpty, repairs)) {
+      (false, _) => '',
+      (_, false) => ', not repaired',
       _ => ', repaired',
     };
     _record('${updatesRoot ? 'update and ' : ''}mark $marked$throws$repair');
     final errors = _drive([
-      if (repairsThrower)
-        thrower.refresh
-      else if (repairs)
-        for (final element in rebuilt) element.markNeedsRebuild,
+      if (repairs)
+        for (final element in wasFailed) element.markNeedsRebuild,
       for (final state in _liveStates.whereType<_ModelHostState>().toList())
         if (marked.contains(state.component.index)) state.refresh,
       if (updatesRoot) ...[
@@ -693,26 +711,22 @@ class LifecycleRun {
     if (owner.needsFlush) {
       _fail('a flush is still owed after $_maxFlushes flushes: $errors');
     }
-    if (errors.isNotEmpty) _history.add(() => '      threw $errors');
+    if (errors.isNotEmpty) _history.add(() => '      errors $errors');
     if (errors.any(_isDuplicateKeyError)) _lastDuplicateError = _step;
 
     _checkStructure();
     _checkStateCounts();
 
-    final failed = _failedTops();
-    if (failed.isEmpty) {
-      _thrower = null;
-      _failures = 0;
-    } else {
-      _failures += errors.length;
-    }
+    final failed = _failed();
+    // A reconcile that did not finish, because nothing held its error, may
+    // still have a place that the model gave up.
+    final unfinished = elementsWhere(root, buildFailedAtOrAbove).isNotEmpty;
     // A dispose runs after the build pass, so its throw leaves the tree whole.
     final sound =
         (wasFailed.isEmpty || repairs) && (!_fired || fault == _Fault.dispose);
     final duplicates = _keysAtTwoPlaces();
     final certain = _keysAtTwoPlaces(certain: true);
-    // A failed build may still hold a place that the model gave up.
-    if (failed.isEmpty) {
+    if (!unfinished) {
       _duplicateSince.removeWhere((key, _) => !duplicates.contains(key));
     }
     for (final key in duplicates) {
@@ -720,13 +734,15 @@ class LifecycleRun {
     }
 
     if (duplicates.isEmpty) {
-      if (sound) {
-        if (failed.isNotEmpty) _fail('a repaired build is still failed');
-        if (errors.any(_isDuplicateKeyError)) {
-          _fail('a key at one place was reported as a duplicate');
-        }
+      if (sound && failed.isNotEmpty) {
+        _fail('a repaired build is still failed');
       }
-      if (failed.isEmpty) _checkMatchesModel();
+      // A finalize before the flush may build a parent that still declares
+      // what the model of the last step had twice.
+      if ((sound || !hadDuplicates) && errors.any(_isDuplicateKeyError)) {
+        _fail('a key at one place was reported as a duplicate');
+      }
+      if (!unfinished) _checkMatchesModel();
       if (sound && !_fired) {
         final statesNow = _keyedCells();
         for (final MapEntry(:key, value: state) in statesBefore.entries) {
@@ -780,8 +796,8 @@ void main() {
   );
 
   test(
-    'the tree is whole after a throw, and is what the model declares once '
-    'the build that threw is repeated',
+    'the tree is what the model declares after a throw, but for the stand-in '
+    'of what failed, and wholly once that is built again',
     () => runSeeds(LifecycleMode.throws),
   );
 

@@ -19,6 +19,7 @@ register:
     - "render-tree-and-binding-build-calls-made-without-the-owner"
   obsoleted-by: null
   updated-by:
+    - a-build-that-throws-is-held-at-its-element
     - a-stage-keeps-only-its-last-frame-record
     - a-step-that-throws-is-reported-and-buys-one-follow-up-frame
   bead: "genesis-0pd"

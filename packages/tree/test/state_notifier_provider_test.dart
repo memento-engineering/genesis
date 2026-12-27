@@ -7,6 +7,8 @@ import 'dart:io';
 import 'package:genesis_tree/genesis_tree.dart';
 import 'package:test/test.dart';
 
+import 'src/recording_build_owner.dart';
+
 /// The fake notifier: counts its disposals and can write to a shared event
 /// list.
 final class Counter extends StateNotifier<int> {
@@ -247,13 +249,26 @@ Element _onlyChild(Element element) {
   return children.single;
 }
 
-Matcher _throwsStateError(String message) => throwsA(
-  isA<StateError>().having((e) => e.message, 'message', contains(message)),
-);
+Matcher _isStateError(String message) =>
+    isA<StateError>().having((e) => e.message, 'message', contains(message));
 
-BuildOwner _owner() {
-  final owner = BuildOwner();
-  addTearDown(owner.dispose);
+Matcher _throwsStateError(String message) => throwsA(_isStateError(message));
+
+/// Flushes [owner], and expects one report that matches [error] and a
+/// stand-in in the place of the whole child of [holder].
+void _flushHolding(RecordingBuildOwner owner, Element holder, Matcher error) {
+  owner.flush();
+  expect(owner.takeErrors().single.exception, error);
+  expect(_onlyChild(holder).component, isA<ErrorComponent>());
+}
+
+/// An owner that keeps its reports. A test fails for one it did not take.
+RecordingBuildOwner _owner() {
+  final owner = RecordingBuildOwner();
+  addTearDown(() {
+    owner.dispose();
+    expect(owner.errors, isEmpty, reason: 'reports that no test took');
+  });
   return owner;
 }
 
@@ -571,12 +586,12 @@ void main() {
         StateNotifierProvider<Counter, int>.value(value: first, child: child),
       );
       final owner = _owner();
-      owner.mountRoot(_Host(host));
+      final root = owner.mountRoot(_Host(host));
 
       host.swap(
         StateNotifierProvider<Counter, int>.value(value: gone, child: child),
       );
-      expect(owner.flush, throwsStateError);
+      _flushHolding(owner, _onlyChild(root), isStateError);
 
       host.swap(
         StateNotifierProvider<Counter, int>.value(value: first, child: child),
@@ -667,8 +682,8 @@ void main() {
           child: const _Leaf(),
         ),
       );
-      final owner = BuildOwner();
-      owner.mountRoot(_Host(host));
+      final owner = _owner();
+      final root = owner.mountRoot(_Host(host));
 
       host.swap(
         StateNotifierProvider<Counter, int>.value(
@@ -676,8 +691,9 @@ void main() {
           child: const _Leaf(),
         ),
       );
-      expect(owner.flush, _throwsStateError('the provider kind is fixed'));
-      expect(created.disposals, 0);
+      // The host drops the provider, so its notifier goes in that flush.
+      _flushHolding(owner, root, _isStateError('the provider kind is fixed'));
+      expect(created.disposals, 1);
 
       owner.dispose();
       expect(created.disposals, 1);
@@ -694,8 +710,8 @@ void main() {
           child: const _Leaf(),
         ),
       );
-      final owner = BuildOwner();
-      owner.mountRoot(_Host(host));
+      final owner = _owner();
+      final root = owner.mountRoot(_Host(host));
 
       host.swap(
         StateNotifierProvider<Counter, int>(
@@ -706,7 +722,7 @@ void main() {
           child: const _Leaf(),
         ),
       );
-      expect(owner.flush, _throwsStateError('the provider kind is fixed'));
+      _flushHolding(owner, root, _isStateError('the provider kind is fixed'));
       expect(creates, 0);
 
       owner.dispose();
@@ -716,36 +732,57 @@ void main() {
   });
 
   group('a mount that fails', () {
-    test('a create that throws fails mountRoot and leaves nothing '
-        'mounted', () {
+    test('a create that throws is held by the element above the provider, and '
+        'costs nothing beside that element', () {
       final events = <String>[];
-      final owner = _owner();
-      expect(
-        () => owner.mountRoot(
-          _Slots([
-            _Tracked(events: events),
-            StateNotifierProvider<Counter, int>(
-              create: (_) => throw const _Boom(),
-              child: const _Leaf(),
-            ),
-          ]),
-        ),
-        throwsA(isA<_Boom>()),
-      );
-      expect(events, ['dispose state']);
-      expect(owner.mountRoot(const _Leaf()).mounted, isTrue);
+      final owner = RecordingBuildOwner();
+      addTearDown(owner.dispose);
+      final root =
+          owner.mountRoot(
+                _Slots([
+                  _Tracked(events: events),
+                  _Tracked(
+                    child: StateNotifierProvider<Counter, int>(
+                      create: (_) => throw const _Boom(),
+                      child: const _Leaf(),
+                    ),
+                  ),
+                ]),
+              )
+              as MultiChildElement;
+      expect(owner.takeErrors().single.exception, isA<_Boom>());
+      expect(events, isEmpty);
+      expect(_onlyChild(root.children.last).component, isA<ErrorComponent>());
     });
 
-    test('a throw beneath the provider disposes the created notifier '
-        'once', () {
+    test('a build that throws beneath the provider leaves the created '
+        'notifier, which goes once with the tree', () {
+      final counter = Counter();
+      final owner = RecordingBuildOwner();
+      owner.mountRoot(
+        StateNotifierProvider<Counter, int>(
+          create: (_) => counter,
+          child: const _Throws(),
+        ),
+      );
+      expect(owner.takeErrors().single.exception, isA<_Boom>());
+      expect(counter.disposals, 0);
+      owner.unmountRoot();
+      expect(counter.disposals, 1);
+    });
+
+    test('a failed mountRoot disposes the created notifier once', () {
       final counter = Counter();
       final owner = _owner();
       expect(
         () => owner.mountRoot(
-          StateNotifierProvider<Counter, int>(
-            create: (_) => counter,
-            child: const _Throws(),
-          ),
+          _Slots([
+            StateNotifierProvider<Counter, int>(
+              create: (_) => counter,
+              child: const _Leaf(),
+            ),
+            _Tracked(onInit: (_) => throw const _Boom()),
+          ]),
         ),
         throwsA(isA<_Boom>()),
       );
@@ -1041,14 +1078,20 @@ void main() {
           seen.add(config);
         },
       );
+      // One instance, so that only its dependency rebuilds the provider: from
+      // the dirty queue, with no element above to hold the error.
+      final provider = _created(notifier);
       Component describe(_Config config) =>
-          Provider<_Config>.value(value: config, child: _created(notifier));
+          Provider<_Config>.value(value: config, child: provider);
       final host = _HostState(describe(_Config('first')));
       final owner = _owner();
       owner.mountRoot(_Host(host));
 
       host.swap(describe(second));
-      expect(owner.flush, throwsA(isA<_Boom>()));
+      owner.flush();
+      final report = owner.takeErrors().single;
+      expect(report.exception, isA<_Boom>());
+      expect(report.context, 'while rebuilding dirty elements');
       expect(notifier.updates, 2);
       expect(notifier.find<_Config>(), same(second));
       expect(() => kept<_Config>(), _throwsStateError('called after'));
@@ -1187,8 +1230,13 @@ void main() {
       expect(events, ['dispose state', 'dispose state', 'dispose notifier']);
     });
 
-    for (final (place, notifier, child, updates) in [
-      ('beneath the provider', _Locating(), const _Throws(), 1),
+    for (final (place, notifier, beside, updates) in [
+      (
+        'beside the provider',
+        _Locating(),
+        _Tracked(onInit: (_) => throw const _Boom()),
+        1,
+      ),
       (
         'in its initState',
         _Locating(onInit: (_) => throw const _Boom()),
@@ -1205,7 +1253,7 @@ void main() {
       test('a mount that throws $place disposes it once', () {
         final owner = _owner();
         expect(
-          () => owner.mountRoot(_created(notifier, child: child)),
+          () => owner.mountRoot(_Slots([_created(notifier), beside])),
           throwsA(isA<_Boom>()),
         );
         expect(notifier.inits, 1);

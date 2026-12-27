@@ -58,19 +58,25 @@ typedef ProviderDispose<T> = void Function(T value);
 /// [Provider.value] provider ADOPTS an instance held by another owner and
 /// never disposes it.
 ///
-/// **Failed mount.** A `create` that throws fails the whole mount, and the
-/// unwind strands no owned value: every provider whose own mount encloses the
-/// failure — each earlier link of the same [Nest] chain, every provider
-/// ancestor — is unmounted, and disposes what it already created in reverse
-/// creation order. Under [BuildOwner.mountRoot] that is before the error
-/// rethrows, and inside a flush when a flush next ends.
+/// **Failed mount.** An error of `create` leaves the provider, and the nearest
+/// element above that has one child and shows nothing itself holds it: the
+/// provider goes, with everything between the two, an `ErrorComponent` stands
+/// in its place, and the error is reported to [BuildOwner.reportError]. In a
+/// [Nest] that element is the link of the provider, so the earlier links stay
+/// and keep what they created. The next rebuild of that element runs `create`
+/// again. With no such element above, the error fails [BuildOwner.mountRoot],
+/// and the unwind strands no owned value: every provider that is unmounted
+/// disposes what it created, in reverse creation order, before the error
+/// rethrows.
 ///
 /// **Reconcile.** Same runtimeType + key updates in place. A `.value` update
 /// provides the new instance, and rebuilds those who watch it when it is not
 /// equal to the old one by `==`. A create-provider never re-runs `create` on
 /// update. A type or key change is unmount + remount by substrate rules — the
 /// provider's kind (create vs `.value`) is therefore fixed for the life of a
-/// mounted element, and an update from one to the other throws a [StateError].
+/// mounted element. An update from one to the other throws a [StateError],
+/// which the element above holds: the provider is dropped, what it owns is
+/// disposed, and the next rebuild of that element mounts it fresh.
 ///
 /// **Availability.** Descendants bind with [ProviderBuildContext.watch] —
 /// nullable when asked: `watch<T>()` throws [StateError] when no provider of

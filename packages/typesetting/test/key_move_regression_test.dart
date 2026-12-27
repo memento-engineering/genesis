@@ -287,9 +287,9 @@ void main() {
   test('a relayout asked for while a keyed region is out of the tree is done '
       'when the region is taken back at its place', () {
     late _LiveState live;
-    late _LiveState failing;
     final region = _Region('a');
     final kept = _Shown(region, key: GlobalKey());
+    bool? outOfTree;
     final binding = TreeBinding()
       ..attachRoot(
         Stage(
@@ -299,34 +299,30 @@ void main() {
           children: [
             _Live(
               (s) => live = s,
-              (n) => switch (n) {
-                0 => kept,
-                1 => const Text('gone'),
-                _ => _Wrapper(kept),
-              },
+              // At 1, another component stands in the place of the region, so
+              // the region has left the tree when that component builds.
+              (n) => n == 0
+                  ? kept
+                  : _Live((_) {}, (_) {
+                      outOfTree = region.owner == null;
+                      region
+                        ..rows = 3
+                        ..markNeedsLayout();
+                      return kept;
+                    }),
             ),
-            _Live(
-              (s) => failing = s,
-              (n) => n == 1 ? throw StateError('build') : const Text('x'),
-            ),
+            const Text('x'),
           ],
         ),
       );
     addTearDown(binding.dispose);
-    // The failed build ends the frame with the region still out of the tree.
-    live.set(1);
-    failing.set(1);
-    expect(binding.pump, throwsStateError);
-    region
-      ..rows = 3
-      ..markNeedsLayout();
 
-    live.set(2);
-    failing.set(2);
+    live.set(1);
     binding
       ..pump()
       ..pump();
 
+    expect(outOfTree, isTrue);
     expect(_front(binding.rootElement! as StageElement), 'a///x/');
   });
 
@@ -449,7 +445,7 @@ void main() {
     ]);
 
     late _LiveState live;
-    final binding = TreeBinding()
+    final binding = TreeBinding(owner: RecordingBuildOwner())
       ..attachRoot(_Live((s) => live = s, (n) => tree(moved: n > 0)));
     addTearDown(binding.dispose);
     // The tree that is moved to mounts from nothing without an error.
@@ -460,11 +456,7 @@ void main() {
     final errors = <Object>[];
     for (var i = 1; i <= 4; i++) {
       live.set(i);
-      try {
-        binding.pump();
-      } on StateError catch (error) {
-        errors.add(error);
-      }
+      errors.addAll(reportedBy(binding, binding.pump));
     }
 
     expect(errors, isEmpty);

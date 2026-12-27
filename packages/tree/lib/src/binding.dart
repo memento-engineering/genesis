@@ -32,13 +32,15 @@ import 'render_tree.dart';
 /// The first mark after a frame schedules the next one in a microtask.
 /// [pump] runs a frame at once, which is what a test calls.
 ///
-/// A render step, a paint step or a mark held with [deferMark] that throws is
-/// reported to [BuildOwner.reportError], and the frame goes on: the other
-/// renderers get their turn and nothing is drawn in its place. A frame in
-/// which an error was reported schedules at most one follow-up frame, for
-/// what was marked during it, and a follow-up in which one is reported too
-/// schedules none. A build that throws still leaves the frame, which then
-/// schedules no other. See [pump].
+/// A build, a render step, a paint step or a mark held with [deferMark] that
+/// throws is reported to [BuildOwner.reportError], and the frame goes on. An
+/// `ErrorComponent` stands where a build failed, and the rest of the tree is
+/// built, rendered and painted in that frame. When a render or paint step
+/// throws, the other renderers get their turn and nothing is drawn in its
+/// place. A frame in which an error was reported schedules at most one
+/// follow-up frame, for what was marked during it, and a follow-up in which
+/// one is reported too schedules none. A build that failed is no mark: nothing
+/// builds it again by itself. See [pump].
 ///
 /// The errors the tree caught during [pump], [attachRoot], [detachRoot] or
 /// [dispose] are delivered to [BuildOwner.reportError] as the last thing that
@@ -121,11 +123,15 @@ class TreeBinding {
   /// Mounts [root] as the root of the tree and runs one frame, so a renderer
   /// in it has painted once when this returns.
   ///
-  /// Throws [StateError] when a root is attached already. When the mount
-  /// throws, nothing stays mounted and the error is rethrown. When the mount
-  /// succeeds and a render or paint step of the first frame throws, that is
-  /// reported and this returns. What [pump] throws leaves this call too, and
-  /// the root stays attached.
+  /// Throws [StateError] when a root is attached already. A build that throws
+  /// does not fail the mount: an `ErrorComponent` stands where it failed, it is
+  /// reported, and this returns. The mount throws when an error reaches the
+  /// root with no element on its way that holds it, as [BuildOwner.mountRoot]
+  /// describes: from the `State.initState` of the root, for example. Then
+  /// nothing stays mounted and the error is rethrown. When the mount succeeds
+  /// and a render or paint step of the first frame throws, that is reported
+  /// and this returns. What [pump] throws leaves this call too, and the root
+  /// stays attached.
   ///
   /// The errors the tree caught during the mount are delivered with those of
   /// the first frame, when that frame is over. An override of
@@ -340,9 +346,10 @@ class TreeBinding {
   ///
   /// A call made while a frame runs schedules the next frame when that one
   /// is over. In a frame in which an error is reported the call counts as a
-  /// mark: it schedules the one follow-up frame. In a follow-up in which an
-  /// error is reported too, and in a frame that throws, it schedules none,
-  /// and the call is to be made again. A call made while [attachRoot] mounts
+  /// mark: it schedules the one follow-up frame. That holds for a frame in
+  /// which a build failed too. In a follow-up in which an error is reported
+  /// too, and in a frame that throws, it schedules none, and the call is to be
+  /// made again. A call made while [attachRoot] mounts
   /// the root is served by the frame [attachRoot] runs.
   void scheduleFrame() {
     if (_frameScheduled || _disposed) return;
@@ -360,9 +367,11 @@ class TreeBinding {
 
   /// Runs one frame now: build, render, paint.
   ///
-  /// **What it reports.** A render step, a paint step or a mark held with
-  /// [deferMark] that throws is reported to [BuildOwner.reportError], one
-  /// report for each. Every other renderer and every other mark still gets
+  /// **What it reports.** A build, a render step, a paint step or a mark held
+  /// with [deferMark] that throws is reported to [BuildOwner.reportError], one
+  /// report for each, and so is a [GlobalKey] left at two places. The render
+  /// and paint steps run also when a build failed, and show the tree with an
+  /// `ErrorComponent` where it failed. Every other renderer and every other mark still gets
   /// its turn, and nothing is drawn in place of a paint that threw. These
   /// reports, and those of the errors the tree caught, are delivered last,
   /// after the paint step, also in a frame that throws. All of them are
@@ -370,11 +379,10 @@ class TreeBinding {
   ///
   /// **What it throws**, once the frame is over, and the first of them only:
   ///
-  /// - What [BuildOwner.flush] throws: the error of a build, or of a
-  ///   [GlobalKey] left at two places. The tree may be half reconciled then,
-  ///   so no renderer is brought up to date or painted in this frame. The
-  ///   next frame makes every children list again. The error of a disposal is
-  ///   reported and is not among these.
+  /// - What [BuildOwner.flush] throws, which is no error of a build: that is
+  ///   reported. A flush throws when it is refused, or when a subclass of the
+  ///   owner throws from it. No renderer is brought up to date or painted
+  ///   then, and the next frame makes every children list again.
   /// - What an override of [BuildOwner.reportError] throws. The reports that
   ///   are left are still delivered.
   /// - A [StateError] when it is called from inside a frame, or while the
@@ -389,7 +397,7 @@ class TreeBinding {
   ///   when something was marked during it that it did not serve: by a
   ///   painter, by an override of [BuildOwner.reportError], or by a call of
   ///   [scheduleFrame]. What a step that threw left undone is no mark and
-  ///   asks for no frame.
+  ///   asks for no frame, and neither is a build that failed.
   /// - A follow-up in which an error is reported too schedules none, and
   ///   neither does a frame that throws. What they leave stays owed and is
   ///   served by the next frame that is asked for from outside.
@@ -429,9 +437,13 @@ class TreeBinding {
       _building = true;
       try {
         rebuilt = owner.flush();
+        // A reconcile stopped part way, or a parent was built since the last
+        // frame to get its child back: that list does not tell all of it.
+        if (owner.takeListsLost()) _listsLost = true;
       } catch (error, stackTrace) {
         keep(error, stackTrace);
-        // The list of what this build rebuilt is lost.
+        // A call that was refused, or an override that threw. The list of
+        // what this build rebuilt is lost.
         _listsLost = true;
       } finally {
         _building = false;
@@ -570,8 +582,8 @@ class TreeBinding {
         ),
       );
 
-  // True when a build threw, until a render step has made every children
-  // list again.
+  // True when the lists of what was rebuilt do not tell all of it, until a
+  // render step has made every children list again.
   bool _listsLost = false;
 
   // --- Marks that arrive during a build ---
@@ -692,4 +704,16 @@ final class _BindingScope extends InheritedComponent<_BindingRef> {
   @override
   bool updateShouldNotify(InheritedComponent<_BindingRef> oldComponent) =>
       false;
+
+  @override
+  InheritedElement<_BindingRef> createElement() => _BindingScopeElement(this);
+}
+
+final class _BindingScopeElement extends InheritedElement<_BindingRef> {
+  _BindingScopeElement(_BindingScope super.component);
+
+  // An error that reaches the wrapper met no holder on its way to the root,
+  // so the root cannot mount, and attachRoot throws it.
+  @override
+  bool get holdsFailures => false;
 }

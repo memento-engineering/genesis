@@ -219,6 +219,21 @@ class Bomb extends StatelessComponent {
   Component build(BuildContext context) => throw StateError('bomb');
 }
 
+/// Throws from `initState`, so no element between it and the one above holds
+/// the error, and what stands beside it goes with it.
+class InitBomb extends StatefulComponent {
+  const InitBomb();
+  @override
+  State<InitBomb> createState() => InitBombState();
+}
+
+class InitBombState extends State<InitBomb> {
+  @override
+  void initState() => throw StateError('bomb');
+  @override
+  Component build(BuildContext context) => const Tile('never');
+}
+
 /// Shows what its handle says.
 class Host extends StatefulComponent {
   const Host(this.handle, {super.key});
@@ -337,13 +352,14 @@ class _Above extends Element {
   void visitChildren(void Function(Element child) visitor) => visitor(child);
 }
 
-Matcher throwsStateErrorNaming(List<String> parts) => throwsA(
-  isA<StateError>().having(
-    (e) => e.message,
-    'message',
-    allOf([for (final part in parts) contains(part)]),
-  ),
+Matcher stateErrorNaming(List<String> parts) => isA<StateError>().having(
+  (e) => e.message,
+  'message',
+  allOf([for (final part in parts) contains(part)]),
 );
+
+Matcher throwsStateErrorNaming(List<String> parts) =>
+    throwsA(stateErrorNaming(parts));
 
 void main() {
   group('attaching', () {
@@ -434,13 +450,17 @@ void main() {
     test('an inactive element has no enclosing render object to ask for', () {
       final log = SurfaceLog();
       final handle = Handle(const LateAsker('late'));
-      final binding = attach(Surface('root', log, children: [Host(handle)]));
+      final binding = attach(
+        Surface('root', log, children: [Host(handle)]),
+        owner: RecordingBuildOwner(),
+      );
 
       handle.show(const Box('other'));
-      expect(
-        binding.pump,
-        throwsStateErrorNaming(['enclosingRenderObject()', 'inactive']),
-      );
+      expect(reportedBy(binding, binding.pump), [
+        stateErrorNaming(['enclosingRenderObject()', 'inactive']),
+      ]);
+      expect(log.tree, 'root');
+      expectTreesAgree(binding);
     });
 
     test('a render element under an object of another protocol throws an '
@@ -806,8 +826,8 @@ void main() {
       expect(log.tree, 'root(moved)');
     });
 
-    test('that a failed build cut short brings a list up to date that the '
-        'failed build emptied', () {
+    test('beside a build that fails brings a list up to date that the move '
+        'emptied', () {
       final moving = GlobalKey();
       final full = Box('moved', key: moving, children: const [Tile('leaf')]);
       final empty = Box('moved', key: moving);
@@ -816,14 +836,38 @@ void main() {
       final to = Handle(const Group([]));
       final binding = attach(
         Surface('root', log, children: [Host(from), Host(to)]),
+        owner: RecordingBuildOwner(),
       );
       from.show(const Group([]));
       to.show(Group([empty, const Bomb()]));
-      expect(binding.pump, throwsStateError);
+      expect(reportedBy(binding, binding.pump), [isStateError]);
+      expect(log.tree, 'root(moved)');
+      expectTreesAgree(binding);
+
       to.show(Group([empty]));
       binding.pump();
-
       expect(log.tree, 'root(moved)');
+      expectTreesAgree(binding);
+    });
+
+    test('that a failure takes back in the same frame brings a list up to '
+        'date that the failed place emptied', () {
+      final moving = GlobalKey();
+      final full = Box('moved', key: moving, children: const [Tile('leaf')]);
+      final empty = Box('moved', key: moving);
+      final log = SurfaceLog();
+      final to = Handle(const Group([]));
+      final binding = attach(
+        Surface('root', log, children: [Host(Handle(full)), Host(to)]),
+        owner: RecordingBuildOwner(),
+      );
+      final moved = log.find('moved');
+      to.show(Group([empty, const InitBomb()]));
+      expect(reportedBy(binding, binding.pump), [isStateError]);
+
+      expect(log.tree, 'root(moved(leaf))');
+      expect(log.find('moved'), same(moved));
+      expectTreesAgree(binding);
     });
   });
 
@@ -938,8 +982,8 @@ void main() {
   });
 
   group('after a build that throws', () {
-    test('the lists stay as they were, and match the element tree after the '
-        'next frame and once it is repaired', () async {
+    test('the lists match the element tree in that frame, and once it is '
+        'repaired', () async {
       final log = SurfaceLog();
       final reordered = Handle(Group([tile('a'), tile('b')]));
       final failing = Handle(const Tile('c'));
@@ -952,16 +996,19 @@ void main() {
             Box('box', children: [Host(failing)]),
           ],
         ),
+        owner: RecordingBuildOwner(),
       );
 
       reordered.show(Group([tile('b'), tile('a')]));
       failing.show(const Group([Tile('d'), Bomb()]));
-      expect(binding.pump, throwsStateError);
+      expect(reportedBy(binding, binding.pump), [isStateError]);
+      expect(log.tree, 'root(b a box(d))');
+      expectTreesAgree(binding);
       await pumpEventQueue();
-      expect(log.tree, 'root(a b box(c))');
-      expect(log.paints, ['root(a b box(c))']);
+      expect(log.paints, ['root(a b box(c))', 'root(b a box(d))']);
 
-      binding.pump();
+      failing.show(const Group([Tile('d'), InitBomb()]));
+      expect(reportedBy(binding, binding.pump), [isStateError]);
       expect(log.tree, 'root(b a box)');
       expectTreesAgree(binding);
 
@@ -979,10 +1026,13 @@ void main() {
     test('a box whose own mount failed leaves nothing attached', () {
       final log = SurfaceLog();
       final handle = Handle(const Group([]));
-      final binding = attach(Surface('root', log, children: [Host(handle)]));
+      final binding = attach(
+        Surface('root', log, children: [Host(handle)]),
+        owner: RecordingBuildOwner(),
+      );
 
-      handle.show(const Box('box', children: [Tile('a'), Bomb()]));
-      expect(binding.pump, throwsStateError);
+      handle.show(const Box('box', children: [Tile('a'), InitBomb()]));
+      expect(reportedBy(binding, binding.pump), [isStateError]);
       expect(log.tree, 'root');
       expectTreesAgree(binding);
 
@@ -993,19 +1043,22 @@ void main() {
     });
 
     test('an element refused by an object of another protocol leaves nothing '
-        'attached once the next frame has run', () async {
+        'attached', () async {
       final log = SurfaceLog();
       final handle = Handle(const Tile('a'));
-      final binding = attach(Surface('root', log, children: [Host(handle)]));
+      final binding = attach(
+        Surface('root', log, children: [Host(handle)]),
+        owner: RecordingBuildOwner(),
+      );
 
       handle.show(const Group([Tile('b'), ForeignTile()]));
-      expect(binding.pump, throwsStateErrorNaming(['Foreign ', 'Shape']));
-      await pumpEventQueue();
-      expect(log.paints, ['root(a)']);
-
-      binding.pump();
+      expect(reportedBy(binding, binding.pump), [
+        stateErrorNaming(['Foreign ', 'Shape']),
+      ]);
       expect(log.tree, 'root');
       expectTreesAgree(binding);
+      await pumpEventQueue();
+      expect(log.paints, ['root(a)', 'root']);
 
       handle.show(const Tile('c'));
       binding.pump();
@@ -1016,10 +1069,13 @@ void main() {
     test('a render root whose mount failed is not painted', () {
       final log = SurfaceLog();
       final handle = Handle(const Group([]));
-      final binding = attach(Host(handle));
+      final binding = attach(Host(handle), owner: RecordingBuildOwner());
 
-      handle.show(Surface('root', log, children: const [Tile('a'), Bomb()]));
-      expect(binding.pump, throwsStateError);
+      handle.show(
+        Surface('root', log, children: const [Tile('a'), InitBomb()]),
+      );
+      expect(reportedBy(binding, binding.pump), [isStateError]);
+      expect(log.paints, isEmpty);
       handle.show(const Group([]));
       binding.pump();
 
@@ -1038,7 +1094,7 @@ void main() {
     final cache = <String, Component>{};
 
     // A forest for each host that uses every key at most once.
-    List<Component> arrange({required bool withBomb}) {
+    List<Component> arrange({Component? bomb}) {
       final slots = [for (var i = 0; i < 5; i++) <Component>[]];
       final free = [0, 1, 2, 3, 10, 11]..shuffle(random);
       free.removeRange(random.nextInt(free.length + 1), free.length);
@@ -1073,12 +1129,12 @@ void main() {
         final id = free.removeLast();
         slots[random.nextInt(5)].add(build(id, 0));
       }
-      if (withBomb) slots[random.nextInt(5)].add(const Bomb());
+      if (bomb != null) slots[random.nextInt(5)].add(bomb);
       return [for (final slot in slots) Group(slot)];
     }
 
-    final hosts = [for (final shown in arrange(withBomb: false)) Handle(shown)];
-    final binding = TreeBinding();
+    final hosts = [for (final shown in arrange()) Handle(shown)];
+    final binding = TreeBinding(owner: RecordingBuildOwner());
     try {
       binding.attachRoot(
         Group([
@@ -1103,17 +1159,20 @@ void main() {
       );
       expectTreesAgree(binding, reason: 'seed $seed, mount');
       for (var step = 0; step < 8; step++) {
-        final bomb = faults && random.nextInt(3) == 0;
-        final next = arrange(withBomb: bomb);
+        final fails = faults && random.nextInt(3) == 0;
+        // One is held where it stands, and one costs all that its host shows.
+        // Another instance each time: the identical one is not built again.
+        // ignore: prefer_const_constructors
+        final bomb = random.nextBool() ? Bomb() : InitBomb();
+        final next = arrange(bomb: fails ? bomb : null);
         for (var i = 0; i < 5; i++) {
           hosts[i].show(next[i]);
         }
-        if (bomb) {
-          expect(binding.pump, throwsStateError);
-          continue;
-        }
-        binding.pump();
-        expectTreesAgree(binding, reason: 'seed $seed, step $step');
+        final reason = 'seed $seed, step $step';
+        expect(reportedBy(binding, binding.pump), [
+          if (fails) isStateError,
+        ], reason: reason);
+        expectTreesAgree(binding, reason: reason);
       }
     } finally {
       binding.dispose();

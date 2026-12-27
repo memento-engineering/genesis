@@ -23,10 +23,13 @@ class Handle {
 
 /// Builds what [onBuild] returns, and counts its builds on [handle].
 class Probe extends StatefulComponent {
-  const Probe(this.handle, this.onBuild, {this.onDispose});
+  const Probe(this.handle, this.onBuild, {this.onInit, this.onDispose});
 
   final Handle handle;
   final Component Function(BuildContext context) onBuild;
+
+  /// No element between this one and the one above holds what it throws.
+  final void Function()? onInit;
   final void Function()? onDispose;
 
   @override
@@ -35,7 +38,10 @@ class Probe extends StatefulComponent {
 
 class _ProbeState extends State<Probe> {
   @override
-  void initState() => component.handle._state = this;
+  void initState() {
+    component.handle._state = this;
+    component.onInit?.call();
+  }
 
   @override
   Component build(BuildContext context) {
@@ -355,7 +361,7 @@ void main() {
     });
 
     test('refuses a pump made from a build', () {
-      final binding = TreeBinding();
+      final binding = TreeBinding(owner: RecordingBuildOwner());
       addTearDown(binding.dispose);
       final handle = Handle();
       var nested = false;
@@ -367,7 +373,7 @@ void main() {
       );
       nested = true;
       handle.mark();
-      expect(binding.pump, throwsStateError);
+      expect(reportedBy(binding, binding.pump), [isStateError]);
       nested = false;
       handle.mark();
       binding.pump();
@@ -375,18 +381,23 @@ void main() {
     });
 
     test('refuses a pump made from the build of the first mount', () {
-      final binding = TreeBinding();
+      final binding = TreeBinding(owner: RecordingBuildOwner());
       addTearDown(binding.dispose);
       expect(
-        () => binding.attachRoot(
-          Probe(Handle(), (_) {
-            binding.pump();
-            return _empty;
-          }),
+        reportedBy(
+          binding,
+          () => binding.attachRoot(
+            Probe(Handle(), (_) {
+              binding.pump();
+              return _empty;
+            }),
+          ),
         ),
-        throwsStateError,
+        [isStateError],
       );
-      expect(binding.rootElement, isNull);
+      final root = binding.rootElement! as BuildableElement;
+      expect(root.component, isA<Probe>());
+      expect(root.child!.component, isA<ErrorComponent>());
     });
 
     test('refuses a pump, a detach and a dispose made from a painter', () {
@@ -536,7 +547,11 @@ void main() {
         () => binding.attachRoot(
           Screen(
             failed,
-            child: Probe(Handle(), (_) => throw StateError('bomb')),
+            child: Probe(
+              Handle(),
+              (_) => _empty,
+              onInit: () => throw StateError('bomb'),
+            ),
           ),
         ),
         throwsStateError,
@@ -735,14 +750,13 @@ void main() {
   });
 
   group('a step that throws', () {
-    test('in a build is rethrown, nothing is rendered or painted, and what '
-        'the build did not reach waits for the next frame that is asked '
-        'for', () async {
+    test('in a build is reported, what else was marked is built, the frame '
+        'renders and paints, and no other follows', () async {
       final log = ScreenLog();
       final bad = Handle();
       final good = Handle();
       var fail = false;
-      final binding = TreeBinding()
+      final binding = TreeBinding(owner: RecordingBuildOwner())
         ..attachRoot(
           Screen(
             log,
@@ -758,29 +772,24 @@ void main() {
       bad.mark();
       good.mark();
       log.owner!.root!.markNeedsPaint();
-      expect(
-        binding.pump,
-        throwsA(isA<StateError>().having((e) => e.message, 'message', 'bomb')),
-      );
-      await pumpEventQueue();
-      expect(log.events, isEmpty);
-      expect(good.builds, 1);
-      expect(binding.owner.needsFlush, isTrue);
-
-      binding.scheduleFrame();
-      await pumpEventQueue();
+      expect(reportedBy(binding, binding.pump), [
+        isA<StateError>().having((e) => e.message, 'message', 'bomb'),
+      ]);
       expect(good.builds, 2);
+      expect(log.events, ['render', 'paint']);
+      expect(binding.owner.needsFlush, isFalse);
+
+      await pumpEventQueue();
       expect(log.events, ['render', 'paint']);
     });
 
-    test('in a build keeps every renderer from its render and paint steps, '
-        'and the next frame runs both for each', () {
+    test('in a build keeps no renderer from its render and paint steps', () {
       final events = <String>[];
       final first = ScreenLog(name: ' a', events: events);
       final second = ScreenLog(name: ' b', events: events);
       final bad = Handle();
       var fail = false;
-      final binding = TreeBinding()
+      final binding = TreeBinding(owner: RecordingBuildOwner())
         ..attachRoot(
           Row([
             Screen(first),
@@ -795,15 +804,12 @@ void main() {
       }
       fail = true;
       bad.mark();
-      expect(binding.pump, throwsStateError);
-      expect(events, isEmpty);
-
-      binding.pump();
+      expect(reportedBy(binding, binding.pump), [isStateError]);
       expect(events, ['render a', 'render b', 'paint a', 'paint b']);
     });
 
-    test('in a build schedules no frame for the builds still owed, and the '
-        'next setState gets one frame that serves both', () async {
+    test('in a build leaves no other build owed, and the next setState gets '
+        'one frame', () async {
       final log = ScreenLog();
       final bad = Handle();
       final owed = Handle();
@@ -831,22 +837,23 @@ void main() {
         [isStateError],
       );
       expect(bad.builds, 2);
-      expect((owed.builds, other.builds), (1, 1));
-      expect(binding.owner.needsFlush, isTrue);
+      expect((owed.builds, other.builds), (2, 1));
+      expect(binding.owner.needsFlush, isFalse);
+      expect(log.frames, 2);
 
       other.mark();
       await pumpEventQueue();
       expect((owed.builds, other.builds), (2, 2));
-      expect(log.frames, 2);
+      expect(log.frames, 3);
     });
 
-    test('in a build delivers the marks it held, and the next setState still '
-        'gets a frame, which builds what they marked', () async {
+    test('in a build delivers the marks it held, and one more frame builds '
+        'what they marked', () async {
       final log = ScreenLog();
       final bad = Handle();
       final marked = Handle();
       final other = Handle();
-      final binding = TreeBinding();
+      final binding = TreeBinding(owner: RecordingBuildOwner());
       addTearDown(binding.dispose);
       var fail = false;
       binding.attachRoot(
@@ -869,15 +876,17 @@ void main() {
       log.events.clear();
       fail = true;
       bad.mark();
-      expect(binding.pump, throwsStateError);
-      expect(log.events, ['mark']);
-      await pumpEventQueue();
+      expect(reportedBy(binding, binding.pump), [isStateError]);
+      expect(log.events, ['mark', 'render']);
       expect(marked.builds, 1);
+      await pumpEventQueue();
+      expect(marked.builds, 2);
+      expect(log.frames, 3);
 
       other.mark();
       await pumpEventQueue();
       expect((marked.builds, other.builds), (2, 2));
-      expect(log.frames, 2);
+      expect(log.frames, 4);
     });
 
     test('in a painter that marks its own tree every time runs twice for each '
@@ -959,7 +968,7 @@ void main() {
       addTearDown(counter.dispose);
       var fail = false;
       int? shown;
-      final binding = TreeBinding()
+      final binding = TreeBinding(owner: RecordingBuildOwner())
         ..attachRoot(
           StateNotifierProvider<Counter, int>.value(
             value: counter,
@@ -979,7 +988,7 @@ void main() {
       addTearDown(binding.dispose);
       fail = true;
       writer.mark();
-      expect(binding.pump, throwsStateError);
+      expect(reportedBy(binding, binding.pump), [isStateError]);
       expect(shown, 0);
       binding.pump();
       expect(shown, 1);

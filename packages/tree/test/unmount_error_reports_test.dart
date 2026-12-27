@@ -37,6 +37,23 @@ class _LifeState extends State<_Life> {
   void dispose() => component.onDispose?.call();
 }
 
+/// Throws `StateError('bomb')` from `initState`, so no element between it and
+/// the one above holds the error.
+class _InitBomb extends StatefulComponent {
+  const _InitBomb();
+
+  @override
+  State<_InitBomb> createState() => _InitBombState();
+}
+
+class _InitBombState extends State<_InitBomb> {
+  @override
+  void initState() => throw StateError('bomb');
+
+  @override
+  Component build(BuildContext context) => const Leaf('never');
+}
+
 /// Declares three effects, each with a cleanup that throws.
 class _ThreeCleanups extends HookComponent {
   const _ThreeCleanups();
@@ -302,25 +319,62 @@ void main() {
     expect(all.where((element) => element.mounted), isEmpty);
   });
 
-  test('a deactivate that throws in a reconcile is thrown and not '
-      'reported', () {
+  // Two states, one in the other, whose deactivates both throw, and what
+  // each disposal logs.
+  Component twoThrowing(List<String> disposed) => _Life(
+    onDeactivate: _throws('outer'),
+    onDispose: () => disposed.add('outer'),
+    child: _Life(
+      onDeactivate: _throws('inner'),
+      onDispose: () => disposed.add('inner'),
+    ),
+  );
+
+  test('a deactivate that throws beneath a holder is one report', () {
     final owner = RecordingBuildOwner();
     addTearDown(owner.dispose);
+    final disposed = <String>[];
     late HostState host;
-    owner.mountRoot(
-      Host(
-        _Life(
-          onDeactivate: _throws('outer'),
-          child: _Life(onDeactivate: _throws('inner')),
-        ),
-        (state) => host = state,
-      ),
+    final root = owner.mountRoot(
+      Host(twoThrowing(disposed), (state) => host = state),
     );
+    final dropped = _all(root)..remove(root);
 
     host.show(const Leaf('empty'));
+    owner.flush();
 
-    expect(owner.flush, throwsA(_stateError('outer')));
+    expect(owner.takeErrors(), [
+      _report('outer', 'building ${_name(root)}', [_name(root)]),
+    ]);
+    expect((root as BuildableElement).child!.component, isA<ErrorComponent>());
+    expect(dropped.where((element) => element.mounted), isEmpty);
+    expect(disposed, ['inner', 'outer']);
+
+    owner.unmountRoot();
     expect(owner.errors, isEmpty);
+    expect(disposed, hasLength(2));
+  });
+
+  test('a deactivate that throws in a direct update with no holder is thrown '
+      'and not reported', () {
+    final owner = RecordingBuildOwner();
+    addTearDown(owner.dispose);
+    final disposed = <String>[];
+    final root = owner.mountRoot(
+      Node('root', children: [twoThrowing(disposed)]),
+    );
+    final dropped = _all(root)..remove(root);
+
+    expect(
+      () => root.update(const Node('root')),
+      throwsA(_stateError('outer')),
+    );
+    expect(dropped.where((element) => element.active), isEmpty);
+
+    owner.flush();
+    expect(owner.errors, isEmpty);
+    expect(dropped.where((element) => element.mounted), isEmpty);
+    expect(disposed, ['inner', 'outer']);
   });
 
   test('on a plain owner a disposal error reaches the zone', () {
@@ -375,7 +429,7 @@ void main() {
           children: [
             _Life(onDispose: logged('state')),
             _Listening(_SilentStream(logged('hook'))),
-            const Bomb(),
+            const _InitBomb(),
           ],
         ),
       ),

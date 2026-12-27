@@ -447,8 +447,8 @@ void main() {
     expect(owner.flushes, lessThanOrEqualTo(4));
   });
 
-  test('a notifier that changes while a failed build keeps its keyed watcher '
-      'out of the tree reaches the watcher when it is back', () async {
+  test('a notifier that changes in a failed build that costs its keyed watcher '
+      'the place is read by the watcher that is there next', () async {
     final counter = _Counter();
     final key = GlobalKey();
     final seen = <int>[];
@@ -479,18 +479,18 @@ void main() {
       ),
     );
     host.mark();
-    expect(binding.pump, throwsStateError);
+    expect(reportedBy(binding, binding.pump), [isStateError]);
     host.mark();
     binding.pump();
     await pumpEventQueue();
     expect(seen.last, 1);
+    expect(owner.errors, isEmpty);
   });
 
   group('errors', () {
-    test('a mark, a render step and a paint step that throw are each reported, '
-        'a build that throws is rethrown and keeps the render and paint steps '
-        'from running, and the next frame that is asked for serves what is '
-        'owed', () async {
+    test('a build, a mark, a render step and a paint step that throw are each '
+        'reported, none keeps another from running, and no frame follows by '
+        'itself', () async {
       final hooks = _Hooks();
       final handle = _Handle();
       var fail = false;
@@ -515,68 +515,50 @@ void main() {
         handle.mark();
       }
 
-      // One frame that reports [reported] and throws [thrown], and none after
-      // it.
-      Future<void> expectOneFrame({
-        List<String> reported = const [],
-        String? thrown,
-      }) async {
+      // One frame that reports [reported], runs both hooks, and is followed by
+      // none.
+      Future<void> expectOneFrame(List<String> reported) async {
         final before = owner.flushes;
-        String? caught;
-        try {
-          binding.pump();
-        } on StateError catch (error) {
-          caught = error.message;
-        }
-        expect(caught, thrown);
+        binding.pump();
         await pumpEventQueue();
         expect(owner.flushes, before + 1);
         expect([
           for (final report in owner.takeErrors())
             (report.exception as StateError).message,
         ], reported);
+        expect(hooks.onRender, isNull);
+        expect(hooks.onPaint, isNull);
       }
 
       void failMark() => throw StateError('mark');
-      final stepsLeft = (isNotNull, isNotNull);
-      void expectHooks((Matcher, Matcher) left) {
-        expect(hooks.onRender, left.$1);
-        expect(hooks.onPaint, left.$2);
-      }
 
-      // Every step but the build throws: each of them ran.
+      // Every step but the build throws.
       arm(build: false);
       binding.deferMark(failMark);
-      await expectOneFrame(reported: ['mark', 'render', 'paint']);
-      expectHooks((isNull, isNull));
+      await expectOneFrame(['mark', 'render', 'paint']);
       expect(hooks.paints, 2);
 
       arm(build: false);
-      await expectOneFrame(reported: ['render', 'paint']);
-      expectHooks((isNull, isNull));
+      await expectOneFrame(['render', 'paint']);
       expect(hooks.paints, 3);
 
-      // The build throws too: nothing after it ran.
+      // The build throws too, and every step after it ran.
       arm(build: true);
       binding.deferMark(failMark);
-      await expectOneFrame(reported: ['mark'], thrown: 'build');
-      expectHooks(stepsLeft);
-      expect(hooks.paints, 3);
+      await expectOneFrame(['mark', 'build', 'render', 'paint']);
+      expect(hooks.paints, 4);
 
       arm(build: true);
-      await expectOneFrame(thrown: 'build');
-      expectHooks(stepsLeft);
-      expect(hooks.paints, 3);
+      await expectOneFrame(['build', 'render', 'paint']);
+      expect(hooks.paints, 5);
 
       fail = false;
-      hooks
-        ..onRender = null
-        ..onPaint = null;
       final (builds, flushes) = (handle.builds, owner.flushes);
       handle.mark();
       await pumpEventQueue();
-      expect((handle.builds, hooks.paints), (builds + 1, 4));
+      expect((handle.builds, hooks.paints), (builds + 1, 5));
       expect(owner.flushes, flushes + 1);
+      expect(owner.errors, isEmpty);
     });
   });
 

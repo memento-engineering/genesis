@@ -106,9 +106,12 @@ class _CellHook extends HookComponent {
 
 const _takingDown = 'taking the tree down';
 
-final _throwsBomb = throwsA(
-  isA<StateError>().having((e) => e.message, 'message', 'bomb'),
-);
+/// Flushes [owner] and returns the message of the one [StateError] that was
+/// reported in it.
+String _reportedByFlush(RecordingBuildOwner owner) {
+  owner.flush();
+  return (owner.takeErrors().single.exception as StateError).message;
+}
 
 Component _leaf(_BoxState _) => const Leaf('leaf');
 
@@ -135,15 +138,34 @@ class _Panel extends StatelessComponent {
   }
 }
 
+/// Its `initState` throws while [_panelFails] is set, so no element between
+/// it and the one above holds the error.
+class _InitPanel extends StatefulComponent {
+  const _InitPanel(this.text);
+  final String text;
+  @override
+  State<_InitPanel> createState() => _InitPanelState();
+}
+
+class _InitPanelState extends State<_InitPanel> {
+  @override
+  void initState() {
+    if (_panelFails) throw StateError('panel');
+  }
+
+  @override
+  Component build(BuildContext context) => Leaf(component.text);
+}
+
 List<String> _tags(Element root) => [
   for (final e in elementsWhere(root, (e) => e is LeafElement))
     (e.component as Leaf).tag,
 ];
 
 void main() {
-  test('a mark made after a flush that threw is announced', () {
+  test('a mark made after a flush in which a build failed is announced', () {
     final log = <String>[];
-    final owner = BuildOwner();
+    final owner = RecordingBuildOwner();
     var announced = 0;
     var fail = false;
     late _BoxState p;
@@ -159,7 +181,7 @@ void main() {
     fail = true;
     p.refresh();
     expect(announced, 1);
-    expect(owner.flush, _throwsBomb);
+    expect(_reportedByFlush(owner), 'bomb');
     expect(announced, 1);
 
     fail = false;
@@ -218,10 +240,9 @@ void main() {
       expect(owner.errors, isEmpty);
     });
 
-    test('in a flush still drops the subtree, which the next flush '
-        'unmounts', () {
+    test('in a flush still drops the subtree, which that flush unmounts', () {
       final log = <String>[];
-      final owner = BuildOwner();
+      final owner = RecordingBuildOwner();
       var drop = false;
       late _BoxState r;
       final root = owner.mountRoot(
@@ -243,21 +264,22 @@ void main() {
       drop = true;
       r.refresh();
 
-      expect(owner.flush, _throwsBomb);
-      expect(dropped.map((e) => e.active), [false, false]);
-      expect(_boxes(root, 'B'), isEmpty);
-      expect(_disposals(log), isEmpty);
-
-      owner.flush();
+      expect(_reportedByFlush(owner), 'bomb');
+      expect(
+        (root as BuildableElement).child!.component,
+        isA<ErrorComponent>(),
+      );
       expect(_disposals(log), ['dispose B1', 'dispose B']);
       expect(dropped.map((e) => e.mounted), [false, false]);
+      expect(owner.flush(), isEmpty);
+      expect(owner.errors, isEmpty);
     });
   });
 
-  test('a child dropped by a reconcile that then throws belongs to no parent, '
-      'so another parent takes it and keeps it', () {
+  test('a child dropped by a place that then shows a failed build belongs to '
+      'no parent, so another parent takes it in that flush and keeps it', () {
     final log = <String>[];
-    final owner = BuildOwner();
+    final owner = RecordingBuildOwner();
     final g = GlobalKey();
     var pFails = false;
     var qHolds = false;
@@ -304,10 +326,9 @@ void main() {
 
     pFails = true;
     p.refresh();
-    expect(owner.flush, _throwsBomb);
     qHolds = true;
     q.refresh();
-    owner.flush();
+    expect(_reportedByFlush(owner), 'bomb');
     expect(_boxes(_boxes(root, 'Q').single, 'G'), [same(element)]);
     expect(built.last, same(built.first));
 
@@ -321,14 +342,14 @@ void main() {
     expect(log, isNot(contains('dispose G')));
   });
 
-  group('a retry after a build that threw while mounting a child', () {
+  group('the next good build after one whose child failed', () {
     for (final (name, retried) in [
       ('of the type the child had', 'A'),
       ('of another type', 'leaf'),
     ]) {
       test('builds a fresh, active child $name', () {
         final log = <String>[];
-        final owner = BuildOwner();
+        final owner = RecordingBuildOwner();
         var step = 0;
         late _BoxState p;
         final root = owner.mountRoot(
@@ -348,15 +369,16 @@ void main() {
 
         step = 1;
         p.refresh();
-        expect(owner.flush, _throwsBomb);
+        expect(_reportedByFlush(owner), 'bomb');
+        expect(first.mounted, isFalse);
         step = 2;
         p.refresh();
         owner.flush();
+        expect(owner.errors, isEmpty);
 
         final child = (root as BuildableElement).child!;
         expect(child, isNot(same(first)));
         expect(child.active, isTrue);
-        expect(first.mounted, isFalse);
         if (retried == 'A') {
           expect((child.component as _Box).name, 'A');
           expect(log.where((e) => e == 'init A'), hasLength(2));
@@ -559,10 +581,10 @@ void main() {
     expect(lookups(byFlush: true), ['v', 'v']);
   });
 
-  test('unmountRoot called from a build is refused by name, and the tree stays '
-      'whole', () {
+  test('unmountRoot called from a build is refused by name, and the element '
+      'that called it stays with a stand-in', () {
     final log = <String>[];
-    final owner = BuildOwner();
+    final owner = RecordingBuildOwner();
     var shutdown = false;
     late _BoxState r;
     final root = owner.mountRoot(
@@ -585,44 +607,47 @@ void main() {
     r.refresh();
 
     expect(
-      owner.flush,
-      throwsA(
-        isA<StateError>().having(
-          (e) => e.message,
-          'message',
-          contains('BuildOwner.unmountRoot() called while'),
-        ),
-      ),
+      _reportedByFlush(owner),
+      contains('BuildOwner.unmountRoot() called while'),
     );
-    expect(_boxes(root, 'C0').map((e) => e.active), [true]);
+    expect((root as BuildableElement).child!.component, isA<ErrorComponent>());
     expect(root.active, isTrue);
+    expect(_disposals(log), ['dispose C0']);
     expect(log, isNot(contains('init C1')));
 
     owner.unmountRoot();
     expect(_disposals(log), ['dispose C0', 'dispose R']);
   });
 
-  group('a retry with the component instance whose build threw', () {
+  group('the component instance whose build threw,', () {
     setUp(() => _panelFails = false);
 
-    test('rebuilds the element', () {
+    test('handed over again, leaves the stand-in in place, and another '
+        'instance replaces it', () {
       late HostState host;
-      final owner = BuildOwner();
+      final owner = RecordingBuildOwner();
       final root = owner.mountRoot(Host(const _Panel('1'), (s) => host = s));
+      const second = _Panel('2');
       _panelFails = true;
-      host.show(const _Panel('2'));
-      expect(owner.flush, throwsStateError);
+      host.show(second);
+      expect(_reportedByFlush(owner), 'panel');
       _panelFails = false;
-      host.show(const _Panel('2'));
+      host.show(second);
+      owner.flush();
+      expect(_tags(root), isEmpty);
+
+      // ignore: prefer_const_constructors, another instance
+      host.show(_Panel('2'));
       owner.flush();
       expect(_tags(root), ['2']);
+      expect(owner.errors, isEmpty);
     });
 
-    test('rebuilds an element let go after its update threw, when that '
-        'instance takes it back', () {
+    test('moved by its key to the place that shows its stand-in, is built '
+        'there by the next mark', () {
       final g = GlobalKey(debugLabel: 'k');
       late HostState a, b;
-      final owner = BuildOwner();
+      final owner = RecordingBuildOwner();
       final root = owner.mountRoot(
         Node(
           'root',
@@ -632,24 +657,50 @@ void main() {
           ],
         ),
       );
-      final second = _Panel('2', key: g);
+      final panel = elementsWhere(root, (e) => e.key == g).single;
       _panelFails = true;
-      a.show(second);
+      a.show(_Panel('2', key: g));
       b.show(const Leaf('b'));
-      expect(owner.flush, throwsStateError);
+      expect(_reportedByFlush(owner), 'panel');
+      expect(elementsWhere(root, (e) => e.key == g), [same(panel)]);
+      expect(_tags(root), ['b']);
       _panelFails = false;
-      a.show(second);
+      panel.markNeedsRebuild();
       owner.flush();
       expect(_tags(root), ['2', 'b']);
+      expect(owner.errors, isEmpty);
+    });
+
+    test('takes back an element that was let go after its update threw, and '
+        'builds it', () {
+      final g = GlobalKey(debugLabel: 'k');
+      final owner = RecordingBuildOwner();
+      final root = owner.mountRoot(Node('root', children: [Node('1', key: g)]));
+      final taken = elementsWhere(root, (e) => e.key == g).single;
+      final second = Node('2', key: g, children: const [_InitPanel('2')]);
+      Component moved() => Node(
+        'root',
+        children: [
+          Node('in', children: [second]),
+        ],
+      );
+      _panelFails = true;
+      expect(() => root.update(moved()), throwsStateError);
+      _panelFails = false;
+      root.update(moved());
+      owner.flush();
+      expect(_tags(root), ['2']);
+      expect(elementsWhere(root, (e) => e.key == g), [same(taken)]);
+      expect(owner.errors, isEmpty);
     });
   });
 
-  test('setState works again after a setState during build threw', () {
+  test('setState works again after a setState during build was refused', () {
     late _BoxState state;
     var pokeInBuild = false;
     var builds = 0;
     var announced = 0;
-    final owner = BuildOwner();
+    final owner = RecordingBuildOwner();
     final root = owner.mountRoot(
       _Box(
         'S',
@@ -665,7 +716,7 @@ void main() {
     owner.onNeedsFlush = () => announced++;
     pokeInBuild = true;
     state.refresh();
-    expect(owner.flush, throwsStateError);
+    expect(_reportedByFlush(owner), contains('setState during build'));
     pokeInBuild = false;
     announced = 0;
     state.refresh();
@@ -702,34 +753,33 @@ void main() {
 
     test('a flush orphans no State', () {
       final log = <String>[];
-      final owner = BuildOwner();
+      final owner = RecordingBuildOwner();
       var flushed = false;
-      try {
-        owner.mountRoot(
-          _Box(
-            'R',
+      owner.mountRoot(
+        _Box(
+          'R',
+          log,
+          onInit: (s) => s.refresh(),
+          builder: (_) => _Box(
+            'B',
             log,
-            onInit: (s) => s.refresh(),
             builder: (_) => _Box(
-              'B',
+              'C',
               log,
-              builder: (_) => _Box(
-                'C',
-                log,
-                builder: (_) {
-                  if (!flushed) {
-                    flushed = true;
-                    owner.flush();
-                  }
-                  return const Leaf('x');
-                },
-              ),
+              builder: (_) {
+                if (!flushed) {
+                  flushed = true;
+                  owner.flush();
+                }
+                return const Leaf('x');
+              },
             ),
           ),
-        );
-      } on StateError catch (_) {
-        // The refusal the contract asks for; the mount is then unwound.
-      }
+        ),
+      );
+      // The refusal the contract asks for, which the element C holds.
+      expect(owner.takeErrors().single.exception, isStateError);
+      expect(owner.hasRoot, isTrue);
       owner.unmountRoot();
       expect(
         log.where((e) => e == 'dispose B').length,

@@ -42,6 +42,10 @@ abstract class HookComponent extends Component {
   /// A changed hook count or a type change at a position throws; a same-shape
   /// reorder (same count and types) cannot be detected, so keep call order
   /// stable.
+  ///
+  /// When it throws, the element holds the error and keeps the hooks this
+  /// build reached, with their state. An effect the build reached does not
+  /// run: it is owed to the next build that returns, whatever its keys.
   @protected
   Component build(HookBuildContext context);
 
@@ -122,14 +126,42 @@ class HookElement extends BuildableElement {
 
   final List<_HookState> _hooks = [];
   int _cursor = 0;
+  // Until a build has returned: a hook past those registered is new then.
   bool _firstBuild = true;
   bool _debugInBuild = false;
   List<_EffectHook>? _pendingEffects;
+
+  // The effects that the running build reached and that are to run once it
+  // has returned.
+  final List<(_EffectHook, Dispose? Function())> _reachedEffects = [];
   late final HookBuildContext _hookContext = _createHookBuildContext(this);
 
   @override
   Component build(BuildContext context) {
     _cursor = 0;
+    try {
+      final child = _runBuild();
+      for (final (hook, effect) in _reachedEffects) {
+        hook
+          ..owed = false
+          ..pendingEffect = effect;
+        (_pendingEffects ??= []).add(hook);
+      }
+      _firstBuild = false;
+      return child;
+    } catch (_) {
+      // The hooks have taken the keys of this build, so the next one would
+      // see no change. One that an earlier build left pending still runs.
+      for (final (hook, _) in _reachedEffects) {
+        hook.owed = true;
+      }
+      rethrow;
+    } finally {
+      _reachedEffects.clear();
+    }
+  }
+
+  Component _runBuild() {
     assert(() {
       _debugInBuild = true;
       return true;
@@ -153,7 +185,6 @@ class HookElement extends BuildableElement {
         'order every build (no conditional or early-returned hooks).',
       );
     }
-    _firstBuild = false;
     return child;
   }
 
@@ -197,9 +228,13 @@ class HookElement extends BuildableElement {
 
   // --- hook dispatch (private; reached via _SproutContext, same library) ---
 
+  // Whether the hook now called has no slot yet. A first build that threw
+  // left those it reached, and the next build reads them.
+  bool get _isNewHook => _firstBuild && _cursor == _hooks.length;
+
   StateCell<T> _useState<T>(T initial) {
     assert(_debugInBuild, _outsideBuildMessage('useState'));
-    if (_firstBuild) {
+    if (_isNewHook) {
       final cell = StateCell<T>._(initial, this);
       _hooks.add(_StateHook<T>(cell));
       _cursor++;
@@ -210,7 +245,7 @@ class HookElement extends BuildableElement {
 
   T _useStream<T>(Stream<T> source, T initial) {
     assert(_debugInBuild, _outsideBuildMessage('useStream'));
-    if (_firstBuild) {
+    if (_isNewHook) {
       final hook = _StreamHook<T>(source, initial);
       hook.subscription = source.listen((event) {
         hook.value = event;
@@ -240,25 +275,22 @@ class HookElement extends BuildableElement {
 
   void _useEffect(Dispose? Function() effect, List<Object?>? keys) {
     assert(_debugInBuild, _outsideBuildMessage('useEffect'));
-    if (_firstBuild) {
-      final hook = _EffectHook(keys)..pendingEffect = effect;
+    if (_isNewHook) {
+      final hook = _EffectHook(keys);
       _hooks.add(hook);
       _cursor++;
-      (_pendingEffects ??= []).add(hook);
+      _reachedEffects.add((hook, effect));
       return;
     }
     final hook = _slotAt<_EffectHook>(_cursor++);
-    final shouldRun = keys == null || !_keysEqual(hook.keys, keys);
+    final shouldRun = keys == null || hook.owed || !_keysEqual(hook.keys, keys);
     hook.keys = keys;
-    if (shouldRun) {
-      hook.pendingEffect = effect;
-      (_pendingEffects ??= []).add(hook);
-    }
+    if (shouldRun) _reachedEffects.add((hook, effect));
   }
 
   T _useMemo<T>(T Function() create, List<Object?> keys) {
     assert(_debugInBuild, _outsideBuildMessage('useMemo'));
-    if (_firstBuild) {
+    if (_isNewHook) {
       final value = create();
       _hooks.add(_MemoHook<T>(value, keys));
       _cursor++;
@@ -461,6 +493,10 @@ final class _EffectHook extends _HookState {
   List<Object?>? keys;
   Dispose? cleanup;
   Dispose? Function()? pendingEffect;
+
+  // Whether a build that threw reached it, so that the next build that
+  // returns queues it whatever its keys.
+  bool owed = false;
 
   @override
   void dispose() => cleanup?.call();
