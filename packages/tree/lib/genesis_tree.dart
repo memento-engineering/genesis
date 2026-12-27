@@ -42,6 +42,7 @@ export 'src/key.dart';
 export 'src/lifecycle_provider.dart';
 export 'src/multi_child.dart';
 export 'src/provider.dart';
+export 'src/proxy_provider.dart';
 export 'src/single_child.dart';
 export 'src/state_notifier_provider.dart';
 export 'src/stateful.dart';
