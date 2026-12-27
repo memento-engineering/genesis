@@ -1,3 +1,5 @@
+import 'package:characters/characters.dart';
+
 import 'cell.dart';
 
 /// Double-buffered W x H cell grid.
@@ -50,8 +52,10 @@ class CellGrid {
   }
 
   /// Writes [text] into the back buffer starting at ([x], [y]); clips at
-  /// grid edges. One rune == one column (no wide-glyph awareness — deferred
-  /// to the backlog).
+  /// grid edges. One grapheme cluster, what a reader sees as one character,
+  /// takes one cell. A terminal shows some characters two columns wide (most
+  /// emoji, East Asian wide characters), which this library does not account
+  /// for.
   void putText(
     int x,
     int y,
@@ -61,8 +65,10 @@ class CellGrid {
     bool bold = false,
   }) {
     var cx = x;
-    for (final rune in text.runes) {
-      set(cx, y, Cell(rune, fg: fg, bg: bg, bold: bold));
+    for (final cluster in text.characters) {
+      final rune = cluster.runes.first;
+      final rest = cluster.substring(rune > 0xFFFF ? 2 : 1);
+      set(cx, y, Cell(rune, rest: rest, fg: fg, bg: bg, bold: bold));
       cx++;
     }
   }
@@ -104,8 +110,7 @@ class CellGrid {
       }
     }
     if (title != null && w > 5) {
-      final maxLen = w - 5;
-      final t = title.length > maxLen ? title.substring(0, maxLen) : title;
+      final t = title.characters.take(w - 5);
       putText(x + 2, y, ' $t ', fg: fg, bg: bg, bold: true);
     }
   }
