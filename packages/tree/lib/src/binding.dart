@@ -369,13 +369,15 @@ class TreeBinding {
   ///
   /// **What it reports.** A build, a render step, a paint step or a mark held
   /// with [deferMark] that throws is reported to [BuildOwner.reportError], one
-  /// report for each, and so is a [GlobalKey] left at two places. The render
-  /// and paint steps run also when a build failed, and show the tree with a
-  /// stand-in where it failed. Every other renderer and every other mark still
-  /// gets its turn, and nothing is drawn in place of a paint that threw. These
-  /// reports, and those of the errors the tree caught, are delivered last,
-  /// after the paint step, also in a frame that throws. All of them are
-  /// delivered when this returns.
+  /// report for each, and so is a [GlobalKey] left at two places. The report
+  /// of a step names the element of the root of that render tree and those
+  /// above it in [TreeErrorDetails.elements], so two documents on one binding
+  /// can be told apart. The render and paint steps run also when a build
+  /// failed, and show the tree with a stand-in where it failed. Every other
+  /// renderer and every other mark still gets its turn, and nothing is drawn
+  /// in place of a paint that threw. These reports, and those of the errors
+  /// the tree caught, are delivered last, after the paint step, also in a
+  /// frame that throws. All of them are delivered when this returns.
   ///
   /// **What it throws**, once the frame is over, and the first of them only:
   ///
