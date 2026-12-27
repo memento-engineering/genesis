@@ -88,6 +88,7 @@ void main() {
 
   // What the next build of the scene hands to Each.
   late List<_Item> items;
+  late Object Function(_Item item) keyOf;
   late Component Function(_Item item, Key key) builder;
   Key? key;
 
@@ -97,6 +98,7 @@ void main() {
     called = [];
     items = [];
     key = null;
+    keyOf = (item) => item.id;
     builder = (item, key) {
       called.add(item.id);
       return _Row(item, log, key: key);
@@ -105,9 +107,7 @@ void main() {
 
   Component list() => Sequence(
     'list',
-    children: [
-      Each<_Item>(items, key: key, keyOf: (item) => item.id, builder: builder),
-    ],
+    children: [Each<_Item>(items, key: key, keyOf: keyOf, builder: builder)],
   );
 
   Scene mount() => Scene(() => Document(painter: painter, child: list()));
@@ -171,6 +171,25 @@ void main() {
     expect(log.created, ['a', 'b', 'new']);
     expect(log.disposed, isEmpty);
     expect(log.builds, {'a': 1, 'b': 1, 'new': 1});
+  });
+
+  test('equal items in a new order show in that order and are kept', () {
+    items = _itemsOf({'a': 1, 'b': 2, 'c': 3});
+    final scene = mount();
+    final before = {
+      for (final id in ['a', 'b', 'c']) id: elementOf(scene, id),
+    };
+    called.clear();
+
+    items = _itemsOf({'c': 3, 'a': 1, 'b': 2});
+    scene.pump();
+    expect(describe(painter.current), '"list"["c"=3,"a"=1,"b"=2]');
+    expect(called, isEmpty);
+    expect(log.builds, {'a': 1, 'b': 1, 'c': 1});
+    expect(log.disposed, isEmpty);
+    for (final MapEntry(key: id, value: element) in before.entries) {
+      expect(elementOf(scene, id), same(element));
+    }
   });
 
   test('an item that leaves is unmounted, and built again when it is back', () {
@@ -276,6 +295,27 @@ void main() {
     expect(describe(painter.current), '"list"["a"=10,"b"=20]');
     expect(elementOf(scene, 'a'), isNot(same(a)));
     expect(elementOf(scene, 'b'), isNot(same(b)));
+  });
+
+  test('a new keyOf that gives the same identities drops nothing', () {
+    items = _itemsOf({'a': 1, 'b': 2});
+    final scene = mount();
+    final a = elementOf(scene, 'a');
+    final b = elementOf(scene, 'b');
+    called.clear();
+
+    final asked = <String>[];
+    keyOf = (item) {
+      asked.add(item.id);
+      return item.id;
+    };
+    items = _itemsOf({'a': 1, 'b': 2});
+    scene.pump();
+    expect(asked, ['a', 'b'], reason: 'the new function is the one in use');
+    expect(called, isEmpty);
+    expect(log.builds, {'a': 1, 'b': 1});
+    expect(elementOf(scene, 'a'), same(a));
+    expect(elementOf(scene, 'b'), same(b));
   });
 
   test('an empty list shows nothing, before and after it held items', () {
