@@ -13,7 +13,8 @@ register:
   obsoletes: []
   updates: []
   obsoleted-by: null
-  updated-by: []
+  updated-by:
+    - the-lint-knows-the-locator-provider-of-and-a-provider-state
   bead: null
   legacy-id: null
 ---
