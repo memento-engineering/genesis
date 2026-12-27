@@ -324,16 +324,13 @@ void main() {
       next = const Field('new', <int>[]);
       handle.rebuild();
 
-      expect(
-        binding.pump,
-        throwsA(
-          isA<ArgumentError>().having(
-            (error) => error.message,
-            'message',
-            contains('"new"'),
-          ),
+      expect(reportedBy(binding, binding.pump), [
+        isA<ArgumentError>().having(
+          (error) => error.message,
+          'message',
+          contains('"new"'),
         ),
-      );
+      ]);
     });
 
     test('goes through every kind of value and back', () {
@@ -356,11 +353,9 @@ void main() {
       for (final next in <Object?>[true, 1, 1.0, '1.0', FileMode.read, null]) {
         value = next;
         handle.rebuild();
-        if (next is FileMode) {
-          expect(binding.pump, throwsArgumentError);
-        } else {
-          binding.pump();
-        }
+        expect(reportedBy(binding, binding.pump), [
+          if (next is FileMode) isArgumentError,
+        ]);
         keepWritten();
       }
       expect(written, [
@@ -369,6 +364,8 @@ void main() {
         '{"f":1}',
         '{"f":1.0}',
         '{"f":"1.0"}',
+        // The host holds the refusal, and its whole child is gone.
+        '{}',
         '{"f":null}',
       ]);
     });

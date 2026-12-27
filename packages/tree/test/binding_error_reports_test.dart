@@ -27,7 +27,11 @@ class _ValueState extends State<_Value> {
   int _value = 0;
 
   @override
-  void initState() => component.scene._state = this;
+  void initState() {
+    component.scene
+      .._state = this
+      ..onInit?.call();
+  }
 
   @override
   Component build(BuildContext context) {
@@ -57,6 +61,10 @@ class _Scene extends RecordingBuildOwner {
 
   /// How many frames have run: each flushes once.
   int frames = 0;
+
+  /// No element between the one that calls it and the root holds what it
+  /// throws.
+  void Function()? onInit;
   void Function()? onBuild;
   void Function()? onPaint;
   void Function()? onDispose;
@@ -261,14 +269,14 @@ void main() {
       scene
         ..onBuild = () {
           scene.file('filed');
-          // Runs in the frame, after the flush that throws.
+          // Runs in the frame, after the flush.
           scene.binding.deferMark(() => scene.events.add('after the flush'));
           throw StateError('build');
         }
         ..change();
-      expect(scene.binding.pump, throwsA(_stateError('build')));
-      expect(scene.events, ['after the flush', 'report']);
-      expect(scene.takeExceptions(), ['filed']);
+      scene.binding.pump();
+      expect(scene.events, ['after the flush', 'paint', 'report', 'report']);
+      expect(scene.takeExceptions(), ['filed', _stateError('build')]);
 
       scene
         ..onBuild = null
@@ -937,26 +945,26 @@ void main() {
 
     test('whose mount throws delivers nothing, then or later', () {
       final scene = _Scene();
-      scene.onBuild = () {
+      scene.onInit = () {
         scene.file('filed');
-        throw StateError('build');
+        throw StateError('init');
       };
       expect(
         () => scene.binding.attachRoot(scene.root),
-        throwsA(_stateError('build')),
+        throwsA(_stateError('init')),
       );
       expect(scene.binding.rootElement, isNull);
       scene
-        ..onBuild = null
+        ..onInit = null
         ..binding.attachRoot(scene.root);
       expect(scene.errors, isEmpty);
     });
 
     test('whose mount throws leaves the owner free to deliver', () {
-      final scene = _Scene()..onBuild = (() => throw StateError('build'));
+      final scene = _Scene()..onInit = (() => throw StateError('init'));
       expect(
         () => scene.binding.attachRoot(scene.root),
-        throwsA(_stateError('build')),
+        throwsA(_stateError('init')),
       );
       scene
         ..file('filed')
