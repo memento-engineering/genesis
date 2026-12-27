@@ -1,2 +1,2 @@
-ADR-?[0-9]|\b(the[[:space:]]+register|decision(-|[[:space:]]+)register)\b|\bA[0-9]{1,2}\b|spike
+ADR-?[0-9]|\b(the[[:space:]]+register|decision(-|[[:space:]]+)register)\b|\bA[0-9]{1,2}\b|spike|genesis#|genesis-[a-z0-9]{3}\b|docs/(design|decisions)
 A2UI
