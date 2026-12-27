@@ -324,6 +324,41 @@ void main() {
       expect((dependencies, builds), (4, 5));
     });
 
+    test('every change does for a build that selects a part and then watches '
+        'the whole value', () {
+      final seen = <int>[];
+      final selecting = _Selecting((context) {
+        context.select<_Foo, int>((foo) => foo.a);
+        seen.add(context.watch<_Foo>().b);
+      });
+      final tree = _Tree(selecting, _Foo(1, 1));
+      expect(seen, [1]);
+
+      tree.show(_Foo(1, 2));
+      expect(seen, [1, 2]);
+      tree.show(_Foo(1, 3));
+      expect(seen, [1, 2, 3]);
+    });
+
+    test('every change does once a later build watches the whole value', () {
+      var watches = false;
+      final selecting = _Selecting((context) {
+        context.select<_Foo, int>((foo) => foo.a);
+        if (watches) context.watch<_Foo>();
+      });
+      final tree = _Tree(selecting, _Foo(1, 1));
+      tree.show(_Foo(1, 2));
+      expect(selecting.record.builds, 1, reason: 'it only selects so far');
+
+      watches = true;
+      selecting.record.context.markNeedsRebuild();
+      tree.owner.flush();
+      expect(selecting.record.builds, 2);
+
+      tree.show(_Foo(1, 3));
+      expect(selecting.record.builds, 3);
+    });
+
     test('an element that is dirty already builds once, and its selector '
         'runs in that build only', () {
       var selectorRuns = 0;
