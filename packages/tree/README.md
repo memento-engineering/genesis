@@ -469,8 +469,9 @@ The first mark after a frame schedules the next one in a microtask;
 `binding.pump()` runs one at once, which is what a test calls. A notifier
 that changes while the tree is building, or a provider whose value is set
 outside its own hooks then, is held until the build step is over, and its
-watchers build in the next frame. One binding serves any number of renderers
-in the same tree.
+watchers build in the next frame, unless the provider itself is rebuilt first:
+that rebuild takes the change at once, and its watchers build in the same
+frame. One binding serves any number of renderers in the same tree.
 
 A render step, a paint step or a held change that throws is reported to
 `BuildOwner.reportError`. The other renderers get their turn, and nothing is
