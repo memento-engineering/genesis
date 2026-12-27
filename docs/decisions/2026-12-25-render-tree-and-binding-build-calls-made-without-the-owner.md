@@ -17,6 +17,7 @@ register:
   updates: []
   obsoleted-by: null
   updated-by:
+    - a-binding-with-frames-disabled-schedules-none-and-still-pumps-one
     - a-document-tells-its-painter-what-changed
     - a-step-that-throws-is-reported-and-buys-one-follow-up-frame
     - an-error-at-unmount-is-reported-and-every-unmount-still-runs
