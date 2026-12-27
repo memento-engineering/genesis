@@ -73,9 +73,44 @@ class _FaultyRenderText extends RenderText {
   }
 }
 
+/// Makes the paint of a [_PaintFaultText] throw once, when it is [armed].
+class _PaintFault {
+  bool armed = false;
+}
+
+/// A [Text] whose region throws from its paint when its [fault] is armed.
+class _PaintFaultText extends Text {
+  const _PaintFaultText(this.fault, super.content);
+
+  final _PaintFault fault;
+
+  @override
+  RenderText createRenderObject(BuildContext context) =>
+      _PaintFaultRenderText(fault, content);
+}
+
+class _PaintFaultRenderText extends RenderText {
+  _PaintFaultRenderText(this.fault, super.content);
+
+  final _PaintFault fault;
+
+  @override
+  void paint(CellGrid grid) {
+    if (fault.armed) {
+      fault.armed = false;
+      throw StateError('paint');
+    }
+    super.paint(grid);
+  }
+}
+
 /// A mounted stage of one line that shows a number, and what drives it.
 class _Scene {
-  _Scene({Sink<List<int>>? sink, void Function(FrameRecord frame)? onFrame}) {
+  _Scene({
+    Sink<List<int>>? sink,
+    void Function(FrameRecord frame)? onFrame,
+    Component Function(String content) line = Text.new,
+  }) {
     addTearDown(binding.dispose);
     binding.attachRoot(
       Stage(
@@ -83,7 +118,7 @@ class _Scene {
         height: 1,
         sink: sink ?? RecordingSink(),
         onFrame: onFrame,
-        children: [_Live((s) => _live = s, (n) => Text('n$n'))],
+        children: [_Live((s) => _live = s, (n) => line('n$n'))],
       ),
     );
   }
@@ -175,6 +210,61 @@ void main() {
     expect(scene.stage.lastFrame, same(records.last));
   });
 
+  test('the record of frame 0 is kept by the stage when the sink threw on the '
+      'first payload', () {
+    final records = <FrameRecord>[];
+    final sink = _FaultySink()..armed = true;
+    final binding = TreeBinding();
+    addTearDown(binding.dispose);
+    expect(
+      () => binding.attachRoot(
+        Stage(
+          width: 8,
+          height: 1,
+          sink: sink,
+          onFrame: records.add,
+          children: const [Text('a')],
+        ),
+      ),
+      throwsStateError,
+    );
+
+    expect(records, isEmpty);
+    final stage = binding.rootElement! as StageElement;
+    expect(stage.lastFrame!.index, 0);
+    expect(stage.lastFrame!.bytes, isNotEmpty);
+
+    stage.region.markNeedsPaint();
+    binding.pump();
+
+    expect(records.map((frame) => frame.index), [1]);
+    expect(stage.lastFrame, same(records.single));
+  });
+
+  test('a later frame that threw in paint leaves the last record as it was '
+      'and uses no index', () {
+    final records = <FrameRecord>[];
+    final fault = _PaintFault();
+    final scene = _Scene(
+      onFrame: records.add,
+      line: (content) => _PaintFaultText(fault, content),
+    );
+    scene.show(1);
+    final before = scene.stage.lastFrame!;
+    expect(before.index, 1);
+
+    fault.armed = true;
+    expect(() => scene.show(2), throwsStateError);
+
+    expect(scene.stage.lastFrame, same(before));
+    expect(records, hasLength(2));
+
+    scene.show(3);
+
+    expect(records.map((frame) => frame.index), [0, 1, 2]);
+    expect(scene.stage.lastFrame, same(records.last));
+  });
+
   test('there is no last record when frame 0 threw before it was '
       'recorded', () {
     final binding = TreeBinding();
@@ -220,6 +310,23 @@ void main() {
 
     expect(scene.stage.lastFrame, same(records.last));
     expect(scene.stage.lastFrame!.index, 2);
+  });
+
+  test('the demo counts the records it collected through onFrame', () async {
+    final library = (await Isolate.resolvePackageUri(
+      Uri.parse('package:genesis_typesetting/genesis_typesetting.dart'),
+    ))!;
+    final demo = await Process.run(Platform.resolvedExecutable, [
+      'run',
+      'tool/demo.dart',
+      '--demo',
+    ], workingDirectory: Directory.fromUri(library.resolve('..')).path);
+
+    expect(demo.exitCode, 0, reason: '${demo.stderr}');
+    expect(
+      demo.stderr,
+      allOf(contains('summary frames=11 '), contains(' updateFrames=10 ')),
+    );
   });
 
   test('no source file and no line of the README names a list of '
