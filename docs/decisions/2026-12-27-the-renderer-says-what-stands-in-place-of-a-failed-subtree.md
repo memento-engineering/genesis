@@ -75,6 +75,9 @@ and no render object is read for the answer.
 
 * The drop of the stand-in before the next reconcile, in D3.
 * The empty component beneath a stand-in, in D5.
+* That a document and a stage name an exception by its type when asking for its
+  text throws. Their own answer then does not fail. The engine still guards no
+  renderer's answer, as D4 says.
 * That the holding element imports the render tree. The base element and the
   build owner still import nothing of it.
 

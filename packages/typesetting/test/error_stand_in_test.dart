@@ -15,6 +15,14 @@ class _Part extends StatelessComponent {
   Component build(BuildContext context) => describe(context);
 }
 
+/// Thrown for its text.
+class _Says implements Exception {
+  const _Says(this.text);
+  final String Function() text;
+  @override
+  String toString() => text();
+}
+
 /// The rows that [stage] shows, without the empty ones.
 List<String> _rows(StageElement stage) => [
   for (final row in stage.grid.frontToString().split('\n'))
@@ -68,6 +76,19 @@ void main() {
   test('only the first line of an exception is shown', () {
     final stage = show([_Part((_) => throw StateError('one\ntwo'))]);
     expect(_rows(stage), ['${owner.errors.single.context}: Bad state: one']);
+  });
+
+  test('an exception with an empty text shows the context and the colon', () {
+    final stage = show([_Part((_) => throw _Says(() => ''))]);
+    expect(_rows(stage), ['${owner.errors.single.context}:']);
+  });
+
+  test('an exception that cannot say its text is named by its type', () {
+    final stage = show([
+      const Text('before'),
+      _Part((_) => throw _Says(() => throw StateError('no text'))),
+    ]);
+    expect(_rows(stage), ['before', '${owner.errors.single.context}: _Says']);
   });
 
   test('the README says so', () {

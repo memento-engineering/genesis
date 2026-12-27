@@ -597,18 +597,27 @@ final class DocumentOwner extends RenderOwner {
   /// It is named `error-<n>`, where n counts the stand-ins of this document
   /// from 1. Its field `message` holds the first line of the exception's text,
   /// and its field `context` what the tree was doing. A character that some
-  /// format cannot write is shown as U+FFFD in both.
+  /// format cannot write is shown as U+FFFD in both. An exception that throws
+  /// when it is asked for its text is named by its type.
   ///
   /// Names of the form `error-<n>` are used for stand-ins. A sibling that the
   /// author gave such a name makes two of one name, which a painter refuses.
   @override
   @protected
   Component buildErrorComponent(TreeErrorDetails details) {
-    final lines = const LineSplitter().convert(details.exception.toString());
+    final exception = details.exception;
+    String text;
+    try {
+      text = exception.toString();
+    } catch (_) {
+      // An answer that throws would cost more of the tree than the failed part.
+      text = '${exception.runtimeType}';
+    }
+    final message = const LineSplitter().convert(text).firstOrNull ?? '';
     return Node(
       'error-${++_standInCount}',
       children: [
-        Field('message', _writable(lines.firstOrNull ?? '')),
+        Field('message', _writable(message)),
         Field('context', _writable(details.context ?? '')),
       ],
     );
