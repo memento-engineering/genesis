@@ -63,6 +63,9 @@ class _Scene extends RecordingBuildOwner {
 
   void Function()? onInit;
   void Function()? onPaint;
+
+  /// Called after each report is kept. What it throws leaves [reportError].
+  void Function()? onReport;
   late _ValueState _state;
 
   late final Component root = StateNotifierProvider<_Count, int>.value(
@@ -98,6 +101,12 @@ class _Scene extends RecordingBuildOwner {
   List<Element> flush() {
     frames++;
     return super.flush();
+  }
+
+  @override
+  void reportError(TreeErrorDetails details) {
+    super.reportError(details);
+    onReport?.call();
   }
 }
 
@@ -357,6 +366,30 @@ void main() {
       expect(scene.frames, 2);
     });
 
+    test('runs none for a request made in a frame that throws', () async {
+      scene
+        ..attach()
+        ..onPaint = () {
+          binding.scheduleFrame();
+          throw StateError('painter');
+        }
+        ..onReport = () => throw StateError('report');
+      binding.framesEnabled = false;
+      scene.mark();
+      expect(
+        binding.pump,
+        throwsA(
+          isA<StateError>().having((e) => e.message, 'message', 'report'),
+        ),
+      );
+      expect(scene.takeErrors(), hasLength(1));
+      expect(scene.needsFlush, isFalse);
+
+      binding.framesEnabled = true;
+      await pumpEventQueue();
+      expect(scene.frames, 1);
+    });
+
     test('runs one when only the owner needs a flush', () async {
       scene
         ..attach()
@@ -493,6 +526,24 @@ void main() {
     await pumpEventQueue();
     expect(binding.framesEnabled, isFalse);
     expect(scene.frames, 0);
+  });
+
+  test('setting true while it is true runs no frame for work that is left '
+      'owed', () async {
+    scene
+      ..attach()
+      ..failEveryPaint()
+      ..mark();
+    binding.pump();
+    await pumpEventQueue();
+    expect(scene.frames, 2);
+    expect(scene.needsFlush, isTrue);
+
+    scene.onPaint = null;
+    binding.framesEnabled = true;
+    await pumpEventQueue();
+    expect(scene.frames, 2);
+    expect(scene.needsFlush, isTrue);
   });
 
   test('setting it on a disposed binding does nothing', () {
