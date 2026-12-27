@@ -1,13 +1,15 @@
-// Compiles and runs the provider examples of README.md, and the sample of
+// Compiles and runs the examples of README.md, and the sample of
 // CHANGELOG.md that is part of one. The last group fails when an example there
 // differs from the code here.
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:genesis_tree/data.dart' show Document, Field, JsonPainter, Node;
 import 'package:genesis_tree/genesis_tree.dart';
 import 'package:test/test.dart';
 
-import 'src/fixtures.dart';
+import 'src/fixtures.dart' hide Node;
 
 final class Address {
   const Address(this.host);
@@ -181,6 +183,89 @@ final class _Seen<T> extends StatelessComponent {
     values.add(context.watch<T>());
     return const Leaf('seen');
   }
+}
+
+/// Keeps every error that its tree reports.
+final class RecordingOwner extends BuildOwner {
+  final List<TreeErrorDetails> reports = [];
+
+  @override
+  void reportError(TreeErrorDetails details) => reports.add(details);
+}
+
+/// Shows [root] once, takes it down, and returns every error it reported.
+List<TreeErrorDetails> failuresOf(Component root) {
+  final owner = RecordingOwner();
+  TreeBinding(owner: owner)
+    ..attachRoot(root)
+    ..dispose();
+  return owner.reports;
+}
+
+/// Shows an engine and a radio side by side.
+final class Station extends StatelessComponent {
+  const Station();
+
+  @override
+  Component build(BuildContext context) =>
+      const Node('station', children: [Engine(), Radio()]);
+}
+
+/// Where the radio throws.
+enum Fault { none, build, hook }
+
+/// Logs when its state starts and stops.
+final class Engine extends StatefulComponent {
+  const Engine();
+
+  @override
+  State<Engine> createState() => _EngineState();
+}
+
+final class _EngineState extends State<Engine> {
+  late List<String> _log;
+
+  @override
+  void didChangeDependencies() {
+    _log = context.watch<List<String>>()..add('engine starts');
+  }
+
+  @override
+  Component build(BuildContext context) => const Field('engine', 'on');
+
+  @override
+  void dispose() => _log.add('engine stops');
+}
+
+/// Throws where the [Fault] above it says.
+final class Radio extends StatefulComponent {
+  const Radio();
+
+  @override
+  State<Radio> createState() => _RadioState();
+}
+
+final class _RadioState extends State<Radio> {
+  @override
+  void initState() {
+    if (context.read<Fault>() == Fault.hook) throw StateError('no signal');
+  }
+
+  @override
+  Component build(BuildContext context) {
+    if (context.watch<Fault>() == Fault.build) throw StateError('no signal');
+    return const Field('radio', 'on');
+  }
+}
+
+/// Builds to [child], and so holds what the hooks of [child] throw.
+final class _Around extends StatelessComponent {
+  const _Around(this.child);
+
+  final Component child;
+
+  @override
+  Component build(BuildContext context) => child;
 }
 
 Component _stack() => MultiProvider(
@@ -419,6 +504,82 @@ void main() {
     });
   });
 
+  test('RecordingOwner receives the error of a build that threw', () {
+    final report = failuresOf(const Bomb()).single;
+    expect(report.exception, isStateError);
+    expect(report.context, startsWith('building Bomb#'));
+  });
+
+  group('Station', () {
+    late List<String> log;
+    late StringBuffer out;
+    late RecordingOwner owner;
+    late TreeBinding binding;
+    late HostState host;
+    late Component document;
+
+    setUp(() {
+      log = [];
+      out = StringBuffer();
+      owner = RecordingOwner();
+      binding = TreeBinding(owner: owner);
+    });
+    tearDown(() => binding.dispose());
+
+    Component beneath(Fault fault) =>
+        Provider<Fault>.value(value: fault, child: document);
+
+    void attach(Component station, Fault fault) {
+      document = Document(painter: JsonPainter(out), child: station);
+      binding.attachRoot(
+        Provider<List<String>>.value(
+          value: log,
+          child: Host(beneath(fault), (state) => host = state),
+        ),
+      );
+    }
+
+    Map<String, Object?> errorNode() => {
+      'error-1': {
+        'message': 'Bad state: no signal',
+        'context': owner.reports.single.context,
+      },
+    };
+
+    test('loses only what the radio built when its build throws', () {
+      attach(const Station(), Fault.none);
+      expect(jsonDecode('$out'), {
+        'station': {'engine': 'on', 'radio': 'on'},
+      });
+      out.clear();
+
+      host.show(beneath(Fault.build));
+      binding.pump();
+      expect(jsonDecode('$out'), {
+        'station': {'engine': 'on', ...errorNode()},
+      });
+      expect(log, ['engine starts']);
+    });
+
+    test('loses the engine too when a hook of the radio throws', () {
+      attach(const Station(), Fault.hook);
+      expect(jsonDecode('$out'), errorNode());
+      expect(log, ['engine starts', 'engine stops']);
+    });
+
+    test('keeps the engine when a component around the radio holds the '
+        'error of its hook', () {
+      attach(
+        const Node('station', children: [Engine(), _Around(Radio())]),
+        Fault.hook,
+      );
+      expect(jsonDecode('$out'), {
+        'station': {'engine': 'on', ...errorNode()},
+      });
+      expect(log, ['engine starts']);
+    });
+  });
+
   group('The code here is what is shown in', () {
     final source = File('test/readme_examples_test.dart').readAsStringSync();
 
@@ -431,12 +592,22 @@ void main() {
       ('ProxyProvider0<', '_optionalService() => ', ';\n'),
       ('context.select<', '{\n    ', '\n    return Leaf(name);'),
       ('Consumer<', '_consumer() => ', ';\n'),
+      ('class RecordingOwner', '}\n\n', '\n\n/// Shows an engine'),
+      ('class Station', '}\n\n', '\n\n/// Where the radio throws'),
     ]) {
       test('README.md, in the example with $text', () {
         final example = _example('README.md', text);
         expect(source, contains('$before$example$after'));
       });
     }
+
+    test('README.md, which has one section on errors', () {
+      final onErrors = RegExp('throw|error|fail', caseSensitive: false);
+      final headings = File('README.md').readAsLinesSync().where(
+        (line) => line.startsWith('#') && onErrors.hasMatch(line),
+      );
+      expect(headings, ['## When a build throws']);
+    });
 
     // The sample belongs to the release it migrates to. When a later release
     // changes the API it shows, remove this test and leave the CHANGELOG as it
