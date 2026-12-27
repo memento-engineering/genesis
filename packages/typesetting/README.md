@@ -14,7 +14,7 @@ The layers mirror Flutter's widget → element → render object pipeline:
 | `Stage`, `Box`, `Text` (`RenderComponent`) | `RenderObjectWidget` | immutable configuration |
 | `StageElement`, `BoxElement`, `TextElement` (`RenderElement`) | `RenderObjectElement` | mounted node: creates, updates and attaches the render object, and reconciles children; holds no geometry |
 | `RenderStage`, `RenderBox`, `RenderText` (base `RenderRegion`) | `RenderView`, `RenderBox`, `RenderParagraph` (base `RenderObject`) | owns geometry (`rect`) and paint |
-| `StageRenderOwner` | `PipelineOwner` | holds one stage's render tree, grid, dirty regions and frame records |
+| `StageRenderOwner` | `PipelineOwner` | holds one stage's render tree, grid, dirty regions and last frame record |
 | `TreeBinding` (package `genesis_tree`) | the scheduler and rendering bindings | runs each frame: build, render, paint |
 | `BuildOwner` (package `genesis_tree`) | `BuildOwner` | dirty set and depth-ordered flush |
 | `markNeedsPaint` | `RenderObject.markNeedsPaint` | adds the region to its stage's dirty set; there are no repaint boundaries, because the grid is one surface |
@@ -79,7 +79,7 @@ A repaint or relayout requested while a stage paints (by a painter, the sink or
 
 A stage need not be the root component. It can stand below providers and other
 components, and one binding serves any number of stages, each with its own
-sink, render tree and frame records. A stage with nothing to paint writes and
+sink, render tree and frame record. A stage with nothing to paint writes and
 records nothing in that frame. A stage cannot stand inside another stage.
 
 ```dart
@@ -108,13 +108,23 @@ void mountBoth(Sink<List<int>> main, Sink<List<int>> side) {
 Each frame a stage paints is recorded as a `FrameRecord`: the list
 `BuildOwner.flush()` returned, the repainted rects, the cell changes and the
 bytes. A frame with no changed cells is recorded and not written to the sink.
-`onFrame` receives each record. `StageElement.frames` lists them all; when the
-stage is the root component, the element is `binding.rootElement`:
+
+A stage keeps only its last record, in `StageElement.lastFrame`, which is null
+until a frame was recorded. When the stage is the root component, the element
+is `binding.rootElement`. To collect more records, pass `onFrame` the `add` of
+a list:
 
 ```dart
-final stage = binding.rootElement! as StageElement;
-final last = stage.frames.last;
+final records = <FrameRecord>[];
+final binding = TreeBinding()
+  ..attachRoot(
+    Stage(width: 80, height: 24, sink: stdout, onFrame: records.add),
+  );
+final last = (binding.rootElement! as StageElement).lastFrame;
 ```
+
+`onFrame` is not called for a frame whose sink threw. The record of that frame
+is in `lastFrame` until the next frame is recorded.
 
 A frame that throws, in a build, a layout, a painter, the sink or `onFrame`,
 rethrows its error once, to the caller of `pump()` or to the zone for a

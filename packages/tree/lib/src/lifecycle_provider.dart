@@ -102,7 +102,7 @@ final class _LifecycleProviderState<T extends TreeLifecycleParticipant>
       );
     }
 
-    return Provider<T>.value(participant, child: child);
+    return Provider<T>.value(value: participant, child: child);
   }
 
   @override

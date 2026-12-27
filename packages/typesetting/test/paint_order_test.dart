@@ -204,14 +204,15 @@ void main() {
     // the row they share.
     expect(order, ['sibling', 'child']);
     expect(_front(stage), 'c/c////');
-    expect(stage.frames.last.changes, hasLength(1));
+    expect(stage.lastFrame!.changes, hasLength(1));
     expect(sink.payloads, hasLength(2));
-    expect(sink.payloads.last, stage.frames.last.bytes);
-    expect(utf8.decode(stage.frames.last.bytes), '\x1B[2;1H\x1B[0mc\x1B[0m');
+    expect(sink.payloads.last, stage.lastFrame!.bytes);
+    expect(utf8.decode(stage.lastFrame!.bytes), '\x1B[2;1H\x1B[0mc\x1B[0m');
   });
 
   test('regions a throwing painter left unreached are painted by the next '
       'frame, and the one that threw is not retried', () {
+    final records = <FrameRecord>[];
     late _LiveState a;
     late _LiveState c;
     late _LiveState d;
@@ -227,6 +228,7 @@ void main() {
           width: 10,
           height: 3,
           sink: RecordingSink(),
+          onFrame: records.add,
           children: [
             _Wrapper(_Wrapper(_Live((s) => a = s, (n) => painted(0, 'a', n)))),
             _Live((s) => c = s, (n) => painted(1, 'c', n)),
@@ -251,14 +253,14 @@ void main() {
     c.set(1);
     expect(binding.pump, throwsStateError);
     expect(order, ['a']);
-    expect(stage.frames, hasLength(1));
+    expect(records, hasLength(1));
 
     order.clear();
     d.set(1);
     binding.pump();
 
     expect(order, ['c', 'd']);
-    expect(stage.frames.last.repainted, {_row(1), _row(2)});
+    expect(stage.lastFrame!.repainted, {_row(1), _row(2)});
     expect(_front(stage), 'a1/c1/d1');
   });
 
@@ -297,8 +299,8 @@ void main() {
     binding.pump();
 
     expect(order, ['a', 'b']);
-    expect(stage.frames.last.repainted, hasLength(2));
-    expect(stage.frames.last.bytes, isEmpty);
+    expect(stage.lastFrame!.repainted, hasLength(2));
+    expect(stage.lastFrame!.bytes, isEmpty);
     expect(sink.payloads, hasLength(1));
     expect(_front(stage), 'a/b////');
   });

@@ -18,7 +18,8 @@ register:
   updates:
     - "render-tree-and-binding-build-calls-made-without-the-owner"
   obsoleted-by: null
-  updated-by: []
+  updated-by:
+    - a-stage-keeps-only-its-last-frame-record
   bead: "genesis-0pd"
   legacy-id: null
 ---

@@ -266,7 +266,7 @@ void main() {
           final scene = _Scene();
           scene.binding.attachRoot(
             StateNotifierProvider<_Count, int>.value(
-              count,
+              value: count,
               child: _Build((context) {
                 builds++;
                 context.watch<int>();

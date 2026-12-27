@@ -258,7 +258,7 @@ void main() {
       test('$name throws StateError', () {
         final owner = RecordingBuildOwner();
         owner.mountRoot(
-          Provider<int>.value(7, child: _LookupAtDispose(lookup)),
+          Provider<int>.value(value: 7, child: _LookupAtDispose(lookup)),
         );
 
         owner.unmountRoot();

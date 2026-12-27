@@ -58,8 +58,16 @@ class Stage extends RenderComponent {
   /// to them.
   final List<Component> children;
 
-  /// Called after each [FrameRecord] is recorded. The stage keeps the
-  /// observer it was mounted with.
+  /// Called with each [FrameRecord] after the record is kept and its payload
+  /// is written to [sink].
+  ///
+  /// The stage keeps only the last record, so pass the `add` of a list to
+  /// collect more.
+  ///
+  /// It is not called for a frame whose sink threw: the record of that frame
+  /// is in [StageElement.lastFrame] until the next frame is recorded.
+  ///
+  /// The stage keeps the observer it was mounted with.
   final void Function(FrameRecord frame)? onFrame;
 
   @override
@@ -79,8 +87,9 @@ class Stage extends RenderComponent {
 
 /// The mounted element of a [Stage]: the root of one render tree.
 ///
-/// The surface ([grid], [encoder]) and the record of its frames ([frames],
-/// [flushCount]) are reachable from here for tests and tools.
+/// The surface ([grid], [encoder]) and the record of its last frame
+/// ([lastFrame], with [flushCount]) are reachable from here for tests and
+/// tools.
 class StageElement extends RenderElement {
   /// Creates the element for [component].
   StageElement(Stage super.component);
@@ -106,8 +115,11 @@ class StageElement extends RenderElement {
   /// baseline through [AnsiEncoder.fullRedrawBytes].
   AnsiEncoder get encoder => _owned.encoder;
 
-  /// Every frame recorded so far, frame 0 first (unmodifiable view).
-  List<FrameRecord> get frames => _owned.frames;
+  /// The record of the last frame; null until a frame was recorded.
+  ///
+  /// It is kept before the bytes go to the sink, so a sink or an `onFrame`
+  /// that throws leaves the record of that frame here.
+  FrameRecord? get lastFrame => _owned.lastFrame;
 
   /// The number of frames this stage took part in after frame 0.
   int get flushCount => _owned.flushCount;

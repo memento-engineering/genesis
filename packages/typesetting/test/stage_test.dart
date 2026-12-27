@@ -231,12 +231,14 @@ void main() {
   group('Stage live loop', () {
     late LocalityFixture fx;
     late RecordingSink sink;
+    late List<FrameRecord> records;
     late TreeBinding binding;
     late StageElement stage;
 
     setUp(() {
       sink = RecordingSink();
-      fx = LocalityFixture(sink: sink);
+      records = [];
+      fx = LocalityFixture(sink: sink, onFrame: records.add);
       binding = TreeBinding();
       binding.attachRoot(fx.stageSeed);
       stage = binding.rootElement! as StageElement;
@@ -252,9 +254,9 @@ void main() {
     List<RenderRegion> boxes() => stage.region.regions;
 
     test('mounting the stage paints frame 0 — painting just happens', () {
-      expect(stage.frames, hasLength(1));
+      expect(records, hasLength(1));
       expect(stage.flushCount, 0, reason: 'frame 0 is a paint, not a flush');
-      final f0 = stage.frames[0];
+      final f0 = records[0];
       expect(f0.rebuilt, isEmpty, reason: 'nothing flushed at mount');
       expect(
         f0.repainted,
@@ -286,8 +288,8 @@ void main() {
       await pumpEventQueue();
 
       expect(stage.flushCount, 1, reason: 'one event must cost one flush pass');
-      expect(stage.frames, hasLength(2));
-      final f = stage.frames[1];
+      expect(records, hasLength(2));
+      final f = records[1];
       final tickerRect = boxes()[0].rect;
       final staticRect = boxes()[1].rect;
       final feedRect = boxes()[2].rect;
@@ -332,7 +334,7 @@ void main() {
         '(double-buffer dedup)', () async {
       fx.ticker.add(7);
       await pumpEventQueue();
-      final framesBefore = stage.frames.length;
+      final framesBefore = records.length;
       final buildsBefore = fx.tickerBuilds;
       final payloadsBefore = sink.payloads.length;
 
@@ -345,11 +347,11 @@ void main() {
         reason: 'the Watch DID rebuild on the duplicate event',
       );
       expect(
-        stage.frames,
+        records,
         hasLength(framesBefore + 1),
         reason: 'a flush pass DID run',
       );
-      final f = stage.frames.last;
+      final f = stage.lastFrame!;
       expect(
         f.repainted,
         isNotEmpty,
@@ -376,13 +378,13 @@ void main() {
       for (final v in tickerValues) {
         fx.ticker.add(v);
         await pumpEventQueue();
-        changedPerFrame.add(stage.frames.last.cellsChanged);
-        bytesPerFrame.add(stage.frames.last.bytesEmitted);
+        changedPerFrame.add(stage.lastFrame!.cellsChanged);
+        bytesPerFrame.add(stage.lastFrame!.bytesEmitted);
       }
       fx.feed.add('done');
       await pumpEventQueue();
-      changedPerFrame.add(stage.frames.last.cellsChanged);
-      bytesPerFrame.add(stage.frames.last.bytesEmitted);
+      changedPerFrame.add(stage.lastFrame!.cellsChanged);
+      bytesPerFrame.add(stage.lastFrame!.bytesEmitted);
 
       expect(stage.flushCount, 6);
       expect(stage.grid.frontToString().trimRight(), finalSnapshot);
@@ -435,7 +437,7 @@ void main() {
         reason: 'same render element instance across all events',
       );
       final staticRect = staticBoxBefore.rect;
-      for (final frame in stage.frames.skip(1)) {
+      for (final frame in records.skip(1)) {
         expect(
           frame.repainted.contains(staticRect),
           isFalse,
@@ -461,7 +463,7 @@ void main() {
       fx.ticker.add(9);
       await pumpEventQueue();
 
-      final f = stage.frames.last;
+      final f = stage.lastFrame!;
       // The drained list is exactly the Watch element the event dirtied
       // (A9-cascade force-rebuilds are excluded by the flush inclusion
       // rule, A14).
@@ -484,7 +486,7 @@ void main() {
 
         collect(stage.region);
         expect(all.length, greaterThan(3));
-        final framesBefore = stage.frames.length;
+        final framesBefore = records.length;
         final payloadsBefore = sink.payloads.length;
 
         for (final element in all) {
@@ -492,8 +494,8 @@ void main() {
         }
         await pumpEventQueue();
 
-        expect(stage.frames, hasLength(framesBefore + 1));
-        final f = stage.frames.last;
+        expect(records, hasLength(framesBefore + 1));
+        final f = stage.lastFrame!;
         expect(f.repainted, {for (final e in all) e.rect});
         expect(f.changes, isEmpty);
         expect(f.bytes, isEmpty);
@@ -508,6 +510,8 @@ void main() {
     late List<Future<void> Function()> closers;
     late _HookSink sink;
     void Function(FrameRecord frame)? onFrameHook;
+    // The records of the stage that was mounted last.
+    late List<FrameRecord> records;
 
     setUp(() {
       bindings = [];
@@ -532,6 +536,7 @@ void main() {
     }
 
     StageElement mountStage(List<Component> children) {
+      final own = records = <FrameRecord>[];
       final binding = TreeBinding();
       bindings.add(binding);
       binding.attachRoot(
@@ -540,7 +545,10 @@ void main() {
           height: 8,
           sink: sink,
           children: children,
-          onFrame: (frame) => onFrameHook?.call(frame),
+          onFrame: (frame) {
+            own.add(frame);
+            onFrameHook?.call(frame);
+          },
         ),
       );
       return binding.rootElement! as StageElement;
@@ -554,7 +562,7 @@ void main() {
         const Text('b'),
       ]);
       await pumpEventQueue();
-      expect(stage.frames, hasLength(1));
+      expect(records, hasLength(1));
       final b = stage.region.regions[1];
       onFrameHook = (frame) {
         onFrameHook = null;
@@ -564,11 +572,11 @@ void main() {
       events.add('x');
       await pumpEventQueue();
 
-      expect(stage.frames, hasLength(3), reason: 'frame 1 + one follow-up');
-      expect(stage.frames[2].repainted, {b.rect});
+      expect(records, hasLength(3), reason: 'frame 1 + one follow-up');
+      expect(records[2].repainted, {b.rect});
       expect(stage.flushCount, 2);
       await pumpEventQueue();
-      expect(stage.frames, hasLength(3), reason: 'no further frame');
+      expect(records, hasLength(3), reason: 'no further frame');
     });
 
     test('a repaint requested from the sink add gets exactly one follow-up '
@@ -588,11 +596,11 @@ void main() {
       events.add('x');
       await pumpEventQueue();
 
-      expect(stage.frames, hasLength(3));
-      expect(stage.frames[1].bytes, isNotEmpty, reason: 'the sink was fed');
-      expect(stage.frames[2].repainted, {b.rect});
+      expect(records, hasLength(3));
+      expect(records[1].bytes, isNotEmpty, reason: 'the sink was fed');
+      expect(records[2].repainted, {b.rect});
       await pumpEventQueue();
-      expect(stage.frames, hasLength(3), reason: 'no further frame');
+      expect(records, hasLength(3), reason: 'no further frame');
     });
 
     test('a repaint requested from onFrame during frame 0 gets exactly one '
@@ -602,14 +610,14 @@ void main() {
         onFrameHook = null;
         probe.element!.region.markNeedsPaint();
       };
-      final stage = mountStage([_ProbeText(probe, 'p'), const Text('b')]);
-      expect(stage.frames, hasLength(1));
+      mountStage([_ProbeText(probe, 'p'), const Text('b')]);
+      expect(records, hasLength(1));
 
       await pumpEventQueue();
-      expect(stage.frames, hasLength(2));
-      expect(stage.frames[1].repainted, {probe.element!.region.rect});
+      expect(records, hasLength(2));
+      expect(records[1].repainted, {probe.element!.region.rect});
       await pumpEventQueue();
-      expect(stage.frames, hasLength(2), reason: 'no further frame');
+      expect(records, hasLength(2), reason: 'no further frame');
     });
 
     test('a repaint requested from a component build during flush is '
@@ -631,11 +639,11 @@ void main() {
       events.add('poke');
       await pumpEventQueue();
 
-      expect(stage.frames, hasLength(2));
-      expect(stage.frames[1].repainted, contains(target.rect));
+      expect(records, hasLength(2));
+      expect(records[1].repainted, contains(target.rect));
       await pumpEventQueue();
       expect(
-        stage.frames,
+        records,
         hasLength(2),
         reason: 'the running pass consumed the request',
       );
@@ -663,14 +671,14 @@ void main() {
       events.add('x');
       await pumpEventQueue();
 
-      expect(stage.frames, hasLength(3), reason: 'frame 1 + one follow-up');
+      expect(records, hasLength(3), reason: 'frame 1 + one follow-up');
       expect(stage.flushCount, 2);
-      final followUp = stage.frames[2];
+      final followUp = records[2];
       expect(followUp.rebuilt, hasLength(1));
       expect(identical(followUp.rebuilt.single, watch), isTrue);
       expect(followUp.repainted, contains(b.rect));
       await pumpEventQueue();
-      expect(stage.frames, hasLength(3), reason: 'no further frame');
+      expect(records, hasLength(3), reason: 'no further frame');
     });
 
     test('a pass whose layout moves rects buys no follow-up frame', () async {
@@ -689,7 +697,7 @@ void main() {
         const Text('tail'),
       ]);
       await pumpEventQueue();
-      expect(stage.frames, hasLength(1), reason: 'mount buys only frame 0');
+      expect(records, hasLength(1), reason: 'mount buys only frame 0');
       expect(stage.flushCount, 0);
       final tail = stage.region.regions[1];
       final tailBefore = tail.rect;
@@ -698,10 +706,10 @@ void main() {
       await pumpEventQueue();
 
       expect(tail.rect, isNot(tailBefore), reason: 'the relayout moved it');
-      expect(stage.frames, hasLength(2));
+      expect(records, hasLength(2));
       expect(stage.flushCount, 1);
       await pumpEventQueue();
-      expect(stage.frames, hasLength(2), reason: 'no further frame');
+      expect(records, hasLength(2), reason: 'no further frame');
     });
 
     test('a throwing paint reaches the zone, schedules no follow-up, and '
@@ -732,7 +740,7 @@ void main() {
       expect(errors, hasLength(1));
       expect(errors.single, isA<StateError>());
       expect(
-        stage.frames,
+        records,
         hasLength(1),
         reason:
             'the throwing pass records nothing and buys no follow-up, '
@@ -743,8 +751,8 @@ void main() {
       stage.region.markNeedsLayout();
       await pumpEventQueue();
 
-      expect(stage.frames, hasLength(2));
-      expect(stage.frames.last.repainted, {victim.rect});
+      expect(records, hasLength(2));
+      expect(stage.lastFrame!.repainted, {victim.rect});
       expect(errors, hasLength(1), reason: 'the thrower is not retried');
     });
 
@@ -764,7 +772,7 @@ void main() {
 
       expect(errors, hasLength(1));
       expect(errors.single, isA<StateError>());
-      expect(stage.frames, hasLength(1), reason: 'no follow-up frame');
+      expect(records, hasLength(1), reason: 'no follow-up frame');
 
       probe.throwOnLayout = false;
       final layoutsBefore = probe.layouts;
@@ -776,7 +784,7 @@ void main() {
         layoutsBefore + 1,
         reason: 'the unfinished relayout runs in the next pass',
       );
-      expect(stage.frames, hasLength(2));
+      expect(records, hasLength(2));
     });
 
     test('a throwing frame 0 propagates out of attachRoot, leaves the root '
@@ -807,7 +815,7 @@ void main() {
         isTrue,
         reason: 'the mount succeeded; only the first frame threw',
       );
-      expect(probe.renderOwner!.frames, isEmpty);
+      expect(probe.renderOwner!.lastFrame, isNull);
     });
 
     test('a dirty element under a dirty render ancestor paints once per '
@@ -832,7 +840,7 @@ void main() {
       final s = stage.region.regions[1];
       final b = a.regions.single;
       final c = b.regions.single;
-      expect(stage.frames, hasLength(1));
+      expect(records, hasLength(1));
       final afterMount = log.painted.length;
 
       // Frame one: the dirty ancestor is the direct parent.
@@ -840,18 +848,18 @@ void main() {
       c.markNeedsPaint();
       b.markNeedsPaint();
       await pumpEventQueue();
-      expect(stage.frames, hasLength(2));
+      expect(records, hasLength(2));
       expect(log.painted.sublist(mark), [b, c]);
-      expect(stage.frames.last.repainted, {b.rect, c.rect});
+      expect(stage.lastFrame!.repainted, {b.rect, c.rect});
 
       // Frame two: the dirty ancestor is a grandparent; b between is clean.
       mark = log.painted.length;
       c.markNeedsPaint();
       a.markNeedsPaint();
       await pumpEventQueue();
-      expect(stage.frames, hasLength(3));
+      expect(records, hasLength(3));
       expect(log.painted.sublist(mark), [a, b, c]);
-      expect(stage.frames.last.repainted, {a.rect, c.rect});
+      expect(stage.lastFrame!.repainted, {a.rect, c.rect});
 
       expect(
         log.painted.skip(afterMount).where((e) => identical(e, s)),
@@ -859,7 +867,7 @@ void main() {
         reason: 'the untouched sibling is never painted after mount',
       );
       await pumpEventQueue();
-      expect(stage.frames, hasLength(3), reason: 'no further frame');
+      expect(records, hasLength(3), reason: 'no further frame');
     });
 
     test('a 200-deep chain marked dirty paints each element once in one '
@@ -869,7 +877,7 @@ void main() {
       await pumpEventQueue();
       final chain = _chainOf(stage);
       expect(chain, hasLength(200));
-      final framesBefore = stage.frames.length;
+      final framesBefore = records.length;
       final mark = log.painted.length;
 
       for (final element in chain.reversed) {
@@ -877,17 +885,17 @@ void main() {
       }
       await pumpEventQueue();
 
-      expect(stage.frames, hasLength(framesBefore + 1));
+      expect(records, hasLength(framesBefore + 1));
       final delta = log.painted.sublist(mark);
       expect(delta, hasLength(200));
       expect(Set<RenderRegion>.identity()..addAll(delta), hasLength(200));
       for (final element in chain) {
         expect(delta.where((e) => identical(e, element)), hasLength(1));
       }
-      expect(stage.frames.last.repainted, {for (final e in chain) e.rect});
+      expect(stage.lastFrame!.repainted, {for (final e in chain) e.rect});
       await pumpEventQueue();
       expect(
-        stage.frames,
+        records,
         hasLength(framesBefore + 1),
         reason: 'covered elements buy no follow-up frame',
       );
@@ -897,7 +905,7 @@ void main() {
       final log = _PaintLog();
       final stage = mountStage([_countingChain(log, 200)]);
 
-      expect(stage.frames, hasLength(1));
+      expect(records, hasLength(1));
       final chain = _chainOf(stage);
       expect(chain, hasLength(200));
       expect(log.painted, hasLength(200));
@@ -935,7 +943,7 @@ void main() {
 
       expect(errors, hasLength(1));
       expect(errors.single, isA<StateError>());
-      expect(stage.frames, hasLength(1), reason: 'no frame, no follow-up');
+      expect(records, hasLength(1), reason: 'no frame, no follow-up');
       expect(log.painted.sublist(mark).where((e) => identical(e, b)), isEmpty);
 
       // The thrower stays armed: a retry would throw outside the zone.
@@ -943,8 +951,8 @@ void main() {
       stage.region.markNeedsLayout();
       await pumpEventQueue();
 
-      expect(stage.frames, hasLength(2));
-      expect(stage.frames.last.repainted, {b.rect});
+      expect(records, hasLength(2));
+      expect(stage.lastFrame!.repainted, {b.rect});
       final delta = log.painted.sublist(retryMark);
       expect(delta, hasLength(1));
       expect(identical(delta.single, b), isTrue, reason: 'b painted once');
@@ -982,15 +990,15 @@ void main() {
       await pumpEventQueue();
 
       expect(errors, hasLength(1));
-      expect(stage.frames, hasLength(1), reason: 'no frame, no follow-up');
+      expect(records, hasLength(1), reason: 'no frame, no follow-up');
 
       // b stays armed: a retry would throw outside the zone.
       final mark = log.painted.length;
       stage.region.markNeedsLayout();
       await pumpEventQueue();
 
-      expect(stage.frames, hasLength(2));
-      expect(stage.frames.last.repainted, {
+      expect(records, hasLength(2));
+      expect(stage.lastFrame!.repainted, {
         c.rect,
       }, reason: 'only the unreached descendant stayed queued');
       expect(log.painted.sublist(mark), [c]);
@@ -1011,19 +1019,19 @@ void main() {
       final a = stage.region.regions.single;
       final b = a.regions.single;
       expect(b, isA<_LeafOverrideRenderBox>());
-      final framesBefore = stage.frames.length;
+      final framesBefore = records.length;
       final mark = log.painted.length;
 
       b.markNeedsPaint();
       a.markNeedsPaint();
       await pumpEventQueue();
 
-      expect(stage.frames, hasLength(framesBefore + 1));
+      expect(records, hasLength(framesBefore + 1));
       expect(log.painted.sublist(mark), [a, b]);
-      expect(stage.frames.last.repainted, {a.rect, b.rect});
+      expect(stage.lastFrame!.repainted, {a.rect, b.rect});
       await pumpEventQueue();
       expect(
-        stage.frames,
+        records,
         hasLength(framesBefore + 1),
         reason: 'the covered leaf buys no follow-up frame',
       );
@@ -1044,19 +1052,19 @@ void main() {
       final b = a.regions.single;
       expect(a, isA<_ContainerOverrideRenderBox>());
       expect(b, isA<_LeafOverrideRenderBox>());
-      final framesBefore = stage.frames.length;
+      final framesBefore = records.length;
       final mark = log.painted.length;
 
       b.markNeedsPaint();
       a.markNeedsPaint();
       await pumpEventQueue();
 
-      expect(stage.frames, hasLength(framesBefore + 1));
+      expect(records, hasLength(framesBefore + 1));
       expect(log.painted.sublist(mark), [a, b]);
-      expect(stage.frames.last.repainted, {a.rect, b.rect});
+      expect(stage.lastFrame!.repainted, {a.rect, b.rect});
       await pumpEventQueue();
       expect(
-        stage.frames,
+        records,
         hasLength(framesBefore + 1),
         reason: 'the covered leaf buys no follow-up frame',
       );
@@ -1075,7 +1083,7 @@ void main() {
       await pumpEventQueue();
       final a = stage.region.regions.single;
       final b = a.regions.single;
-      final framesBefore = stage.frames.length;
+      final framesBefore = records.length;
       log.requester = b;
       final mark = log.painted.length;
 
@@ -1084,15 +1092,15 @@ void main() {
       await pumpEventQueue();
 
       expect(
-        stage.frames,
+        records,
         hasLength(framesBefore + 2),
         reason: 'the frame + one follow-up',
       );
-      expect(stage.frames[framesBefore].repainted, {a.rect});
-      expect(stage.frames[framesBefore + 1].repainted, {b.rect});
+      expect(records[framesBefore].repainted, {a.rect});
+      expect(records[framesBefore + 1].repainted, {b.rect});
       expect(log.painted.sublist(mark), [a, b, b]);
       await pumpEventQueue();
-      expect(stage.frames, hasLength(framesBefore + 2));
+      expect(records, hasLength(framesBefore + 2));
     });
 
     test('a covered element that requests a repaint while painting gets '
@@ -1115,12 +1123,12 @@ void main() {
       a.markNeedsPaint();
       await pumpEventQueue();
 
-      expect(stage.frames, hasLength(3), reason: 'the frame + one follow-up');
-      expect(stage.frames[1].repainted, {a.rect, b.rect});
-      expect(stage.frames[2].repainted, {b.rect});
+      expect(records, hasLength(3), reason: 'the frame + one follow-up');
+      expect(records[1].repainted, {a.rect, b.rect});
+      expect(records[2].repainted, {b.rect});
       expect(log.painted.sublist(mark), [a, b, b]);
       await pumpEventQueue();
-      expect(stage.frames, hasLength(3), reason: 'no further frame');
+      expect(records, hasLength(3), reason: 'no further frame');
     });
 
     test('a detached binding schedules nothing for a request', () async {
@@ -1132,7 +1140,7 @@ void main() {
       renderOwner.requestPaint(region);
       renderOwner.scheduleRelayout();
       await pumpEventQueue();
-      expect(stage.frames, hasLength(1));
+      expect(records, hasLength(1));
 
       final events = controller<String>();
       final second = mountStage([
@@ -1156,7 +1164,7 @@ void main() {
       await pumpEventQueue();
 
       expect(
-        second.frames,
+        records,
         hasLength(2),
         reason: 'frame 1 only; the dispose dropped the in-frame request',
       );

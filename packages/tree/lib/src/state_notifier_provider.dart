@@ -75,9 +75,12 @@ final class StateNotifierProvider<
   ///
   /// The tree never disposes it. Updating the provider with another notifier
   /// provides that one and its state, and stops listening to the old one.
-  const StateNotifierProvider.value(Controller value, {super.child, super.key})
-    : _value = value,
-      _create = null;
+  const StateNotifierProvider.value({
+    required Controller value,
+    super.child,
+    super.key,
+  }) : _value = value,
+       _create = null;
 
   final Controller Function(BuildContext context)? _create;
   final Controller? _value;
@@ -87,7 +90,7 @@ final class StateNotifierProvider<
     final projection = _StateProjection<Controller, Value>(child: child);
     final create = _create;
     if (create == null) {
-      return Provider<Controller>.value(_value!, child: projection);
+      return Provider<Controller>.value(value: _value!, child: projection);
     }
     return Provider<Controller>(
       create: create,
@@ -173,7 +176,7 @@ final class _StateProjectionState<
 
   @override
   Component buildWithChild(BuildContext context, Component child) =>
-      Provider<Value>.value(_current, child: child);
+      Provider<Value>.value(value: _current, child: child);
 
   @override
   void dispose() => _removeListener?.call();

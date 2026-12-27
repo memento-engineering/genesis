@@ -426,7 +426,7 @@ void main() {
         final binding = TreeBinding()
           ..attachRoot(
             StateNotifierProvider<Counter, int>.value(
-              counter,
+              value: counter,
               child: Row(writerFirst ? [a, b] : [b, a]),
             ),
           );
@@ -452,7 +452,7 @@ void main() {
       final binding = TreeBinding()
         ..attachRoot(
           StateNotifierProvider<Counter, int>.value(
-            counter,
+            value: counter,
             child: Row([
               Probe(writer, (_) {
                 counter.set(next);
@@ -482,7 +482,7 @@ void main() {
       final binding = TreeBinding()
         ..attachRoot(
           StateNotifierProvider<Counter, int>.value(
-            counter,
+            value: counter,
             child: Row([
               Probe(writer, (_) {
                 counter.set(next);
@@ -955,7 +955,7 @@ void main() {
       final binding = TreeBinding()
         ..attachRoot(
           StateNotifierProvider<Counter, int>.value(
-            counter,
+            value: counter,
             child: Row([
               Probe(writer, (_) {
                 if (!fail) return _empty;

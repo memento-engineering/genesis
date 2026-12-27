@@ -381,9 +381,9 @@ void main() {
       final seen = <int>[];
       binding.attachRoot(
         Provider<TreeBinding>.value(
-          other,
+          value: other,
           child: StateNotifierProvider<_Counter, int>.value(
-            counter,
+            value: counter,
             child: _Probe(
               onBuild: (context) {
                 seen.add(context.watch<int>());
@@ -426,7 +426,7 @@ void main() {
           final box = _Box();
           binding.attachRoot(
             StateNotifierProvider<_Counter, int>.value(
-              counter,
+              value: counter,
               child: _Render(
                 box: box,
                 renderOwner: PaintingRenderOwner((_) => fire('paint')),
