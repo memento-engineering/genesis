@@ -203,9 +203,65 @@ void main() {
       expect((scene.builds, scene.paints), (2, 2));
       expect(scene.errors, isEmpty);
     });
+
+    test('a frame that reports nothing and leaves work over schedules none, '
+        'and the next pump serves it', () async {
+      scene.attach();
+      binding.framesEnabled = false;
+      scene
+        ..onPaint = () {
+          scene
+            ..onPaint = null
+            ..mark();
+        }
+        ..mark();
+      binding.pump();
+      await pumpEventQueue();
+      expect((scene.builds, scene.frames), (1, 1));
+      expect(scene.needsFlush, isTrue);
+
+      binding.pump();
+      expect((scene.builds, scene.paints), (2, 2));
+      expect(scene.needsFlush, isFalse);
+    });
   });
 
   group('disabling frames', () {
+    test('from inside a frame leaves what that frame left over to the next '
+        'pump', () async {
+      scene
+        ..attach()
+        ..onPaint = () {
+          binding.framesEnabled = false;
+          scene
+            ..onPaint = null
+            ..mark();
+        }
+        ..mark();
+      await pumpEventQueue();
+      expect(binding.framesEnabled, isFalse);
+      expect((scene.builds, scene.frames), (1, 1));
+      expect(scene.needsFlush, isTrue);
+
+      binding.pump();
+      expect((scene.builds, scene.paints), (2, 2));
+      expect(scene.needsFlush, isFalse);
+    });
+
+    test('keeps a frame that only scheduleFrame asked for as owed', () async {
+      scene.attach();
+      binding
+        ..scheduleFrame()
+        ..framesEnabled = false;
+      await pumpEventQueue();
+      expect(scene.frames, 0);
+      expect(scene.needsFlush, isFalse);
+
+      binding.framesEnabled = true;
+      await pumpEventQueue();
+      expect(scene.frames, 1);
+    });
+
     test('withdraws a scheduled frame, which the next pump serves', () async {
       scene
         ..attach()
@@ -266,6 +322,39 @@ void main() {
         ..framesEnabled = true;
       await pumpEventQueue();
       expect(scene.frames, 0);
+    });
+
+    test('runs none when a pump has served the owed frame', () async {
+      scene.attach();
+      binding
+        ..framesEnabled = false
+        ..scheduleFrame()
+        ..pump()
+        ..framesEnabled = true;
+      await pumpEventQueue();
+      expect(scene.frames, 1);
+    });
+
+    test('runs none for a request made in a withdrawn follow-up that reported '
+        'too', () async {
+      scene
+        ..attach()
+        ..onPaint = () {
+          binding.scheduleFrame();
+          throw StateError('painter');
+        }
+        ..mark();
+      binding
+        ..pump()
+        ..framesEnabled = false;
+      scene.mark();
+      binding.pump();
+      expect(scene.takeErrors(), hasLength(2));
+      expect(scene.needsFlush, isFalse);
+
+      binding.framesEnabled = true;
+      await pumpEventQueue();
+      expect(scene.frames, 2);
     });
 
     test('runs one when only the owner needs a flush', () async {
@@ -354,15 +443,21 @@ void main() {
     });
 
     test('from inside a frame that leaves nothing over buys none', () async {
-      scene.attach();
-      binding.framesEnabled = false;
-      scene
-        ..onPaint = (() => binding.framesEnabled = true)
-        ..mark();
-      binding.pump();
+      final surface = _SurfaceOwner(scene);
+      scene.attach(_Surface(surface));
+      // The paint is still owed when the render step enables frames, and the
+      // same frame serves it.
+      surface.onFlush = () {
+        surface.root!.markNeedsPaint();
+        binding.framesEnabled = true;
+      };
+      binding
+        ..framesEnabled = false
+        ..pump();
+      surface.onFlush = null;
       await pumpEventQueue();
       expect(binding.framesEnabled, isTrue);
-      expect(scene.frames, 1);
+      expect((scene.frames, scene.paints), (1, 1));
     });
 
     test('while the root mounts buys none beside the first frame', () async {

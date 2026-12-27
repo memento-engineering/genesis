@@ -472,9 +472,12 @@ class TreeBinding {
   ///   neither does a frame that throws. What they leave stays owed and is
   ///   served by the next frame that is asked for from outside.
   ///
-  /// While [framesEnabled] is false none of these schedules a frame. The frame
-  /// is owed instead, and after one in which an error was reported the next
-  /// is an ordinary frame and no follow-up.
+  /// While [framesEnabled] is false none of these schedules a frame. Where one
+  /// would be scheduled it is owed instead, and after a frame in which an error
+  /// was reported the next is an ordinary frame and no follow-up. A follow-up
+  /// in which an error is reported too, and a frame that throws, leave none
+  /// owed for a call of [scheduleFrame] made in them, as they schedule none
+  /// while it is true: the call is to be made again.
   ///
   /// A mark held with [deferMark] while a frame runs that throws or reports
   /// runs inside that frame, so it asks for no frame of its own. So does a
