@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Add `TreeBinding.framesEnabled`, true by default. While it is false the binding schedules no frame by itself, and `pump()` still runs one. A frame that was already scheduled does not run and is owed, and setting it to true again schedules one frame when work is owed.
+
 ## 0.7.0-dev.2
 
 - **Breaking:** an error thrown by a `build` is no longer thrown from `BuildOwner.flush`, `TreeBinding.pump`, `BuildOwner.mountRoot` or `TreeBinding.attachRoot`. The element that was building holds it when it has one child and shows nothing itself, such as that of a stateless, stateful, hook or inherited component or of a provider: a stand-in replaces its child, and the error is reported to `BuildOwner.reportError`. An error that rises from beneath is held in the same way by the nearest such element above. One that no element holds in a flush is reported, and nothing is put in its place. The mount of a root still throws when nothing holds the error, and nothing stays mounted then. **Migration:** a driver that caught these errors subclasses `BuildOwner`, overrides `reportError` and gives its owner to the binding.

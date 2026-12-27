@@ -473,6 +473,13 @@ watchers build in the next frame, unless the provider itself is rebuilt first:
 that rebuild takes the change at once, and its watchers build in the same
 frame. One binding serves any number of renderers in the same tree.
 
+A consumer that reads the artifact only now and then sets
+`binding.framesEnabled = false` and calls `binding.pump()` before each read.
+Until then changes mark elements, and nothing is built or painted for them. A
+frame that was already scheduled does not run and is owed. `attachRoot` still
+paints the first frame. Setting `framesEnabled` to true again schedules one
+frame when work is owed.
+
 A render step, a paint step or a held change that throws is reported to
 `BuildOwner.reportError`. The other renderers get their turn, and nothing is
 drawn in place of what threw. Such a frame schedules at most one more:
