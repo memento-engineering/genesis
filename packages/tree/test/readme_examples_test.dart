@@ -5,7 +5,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:genesis_tree/data.dart' show Document, Field, JsonPainter, Node;
+import 'package:genesis_tree/data.dart'
+    show Document, Field, JsonPainter, Node, Sequence;
 import 'package:genesis_tree/genesis_tree.dart';
 import 'package:test/test.dart';
 
@@ -266,6 +267,32 @@ final class _Around extends StatelessComponent {
 
   @override
   Component build(BuildContext context) => child;
+}
+
+/// A step of a plan. Two steps with equal fields are equal.
+typedef Step = ({String id, String status});
+
+/// Shows the steps of a plan, and builds again only those that changed.
+final class StepList extends StatelessComponent {
+  const StepList(this.steps);
+
+  final List<Step> steps;
+
+  @override
+  Component build(BuildContext context) => Sequence(
+    'steps',
+    children: [
+      Each(
+        steps,
+        keyOf: (step) => step.id,
+        builder: (step, key) => Node(
+          'step',
+          key: key,
+          children: [Field('id', step.id), Field('status', step.status)],
+        ),
+      ),
+    ],
+  );
 }
 
 /// Shows one field for each alarm, and nothing while there is none.
@@ -624,6 +651,53 @@ void main() {
     );
   });
 
+  group('StepList', () {
+    test('shows the steps in order, and then the one that changed', () {
+      final out = StringBuffer();
+      final painter = JsonPainter(out);
+      final owner = RecordingOwner();
+      final binding = TreeBinding(owner: owner);
+      addTearDown(binding.dispose);
+      Component beneath(List<Step> steps) => Document(
+        painter: painter,
+        child: Node('plan', children: [StepList(steps)]),
+      );
+      late HostState host;
+      binding.attachRoot(
+        Host(
+          beneath([
+            (id: 'fetch', status: 'done'),
+            (id: 'build', status: 'running'),
+          ]),
+          (state) => host = state,
+        ),
+      );
+      expect(jsonDecode('$out'), {
+        'plan': {
+          'steps': [
+            {'id': 'fetch', 'status': 'done'},
+            {'id': 'build', 'status': 'running'},
+          ],
+        },
+      });
+      out.clear();
+
+      host.show(
+        beneath([(id: 'fetch', status: 'done'), (id: 'build', status: 'done')]),
+      );
+      binding.pump();
+      expect(jsonDecode('$out'), {
+        'plan': {
+          'steps': [
+            {'id': 'fetch', 'status': 'done'},
+            {'id': 'build', 'status': 'done'},
+          ],
+        },
+      });
+      expect(owner.reports, isEmpty);
+    });
+  });
+
   group('The code here is what is shown in', () {
     final source = File('test/readme_examples_test.dart').readAsStringSync();
 
@@ -638,6 +712,7 @@ void main() {
       ('Consumer<', '_consumer() => ', ';\n'),
       ('class RecordingOwner', '}\n\n', '\n\n/// Shows an engine'),
       ('class Station', '}\n\n', '\n\n/// Where the radio throws'),
+      ('class StepList', '}\n\n', '\n\n/// Shows one field for each alarm'),
       ('class Alarms', '}\n\n', '\n\nComponent _stack()'),
     ]) {
       test('README.md, in the example with $text', () {

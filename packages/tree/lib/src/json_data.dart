@@ -55,7 +55,9 @@ import 'stateless.dart';
 /// by position, so an item inserted at the front reads as a change to every
 /// item after it. Where the items have an identity, write one of these in
 /// place of the list: a [Sequence] of components with keys, which is still a
-/// list, or a [Node] whose children are named by id, which is not.
+/// list, or a [Node] whose children are named by id, which is not. `Each`
+/// builds such components with keys from a list, and keeps the one of an item
+/// that is equal.
 ///
 /// Nothing watches [value]. A map changed in place is read again when the
 /// component above builds a new [JsonData] for it.
