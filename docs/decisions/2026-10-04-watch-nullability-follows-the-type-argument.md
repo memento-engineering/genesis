@@ -17,6 +17,7 @@ register:
   updates: []
   obsoleted-by: null
   updated-by:
+    - a-proxy-stays-mounted-while-its-value-comes-and-goes
     - a-watch-that-finds-no-provider-does-only-the-spine-lookup
     - an-inherited-element-is-found-by-the-type-it-provides
   bead: null
