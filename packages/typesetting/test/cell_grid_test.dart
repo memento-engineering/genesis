@@ -165,6 +165,113 @@ void main() {
       expect('m'.allMatches(payload).length, 3);
     });
   });
+
+  group('a cell holds a whole cluster', () {
+    // An e with an acute accent, as two code points.
+    const accented = Cell(0x65, rest: '\u0301');
+
+    test('cells that differ in rest alone are not equal', () {
+      expect(accented, isNot(const Cell(0x65)));
+
+      // Not const, so the two are not the same object.
+      final other = Cell(0x65, rest: String.fromCharCode(0x301));
+      expect(other, isNot(same(accented)));
+      expect(other, accented);
+      expect(other.hashCode, accented.hashCode);
+
+      expect(accented.text, 'e\u0301');
+      expect(accented.toString(), contains('e\u0301'));
+    });
+
+    test('a change of rest alone is one change', () {
+      final grid = CellGrid(3, 1);
+      grid.set(1, 0, const Cell(0x65));
+      grid.swap();
+
+      grid.set(1, 0, accented);
+      final change = grid.swap().single;
+      expect((change.x, change.y), (1, 0));
+      expect(change.cell, accented);
+      expect(grid.swap(), isEmpty);
+    });
+
+    test('the encoder writes every code point of a cell in order', () {
+      final bytes = const AnsiEncoder().encodeBytes(const [
+        CellChange(0, 0, accented),
+      ]);
+      final at = bytes.indexOf(0x65);
+      expect(at, isNonNegative);
+      expect(bytes.sublist(at, at + 3), [0x65, 0xCC, 0x81]);
+    });
+
+    test('frontToString shows the whole cluster', () {
+      final grid = CellGrid(3, 1);
+      grid.set(1, 0, accented);
+      grid.swap();
+      expect(grid.frontToString(), ' e\u0301');
+    });
+  });
+
+  group('text is placed by cluster', () {
+    const accented = 'e\u0301';
+    const family = '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}';
+    const face = '\u{1F600}';
+
+    /// The text of each cell of row [y] in the back buffer.
+    List<String> row(CellGrid grid, [int y = 0]) => [
+      for (var x = 0; x < grid.width; x++) grid.backAt(x, y).text,
+    ];
+
+    test('a cluster of several code points takes one cell', () {
+      final grid = CellGrid(4, 1)..putText(0, 0, '$accented${family}x');
+
+      expect(row(grid), [accented, family, 'x', ' ']);
+      expect(grid.backAt(0, 0), const Cell(0x65, rest: '\u0301'));
+      expect(
+        grid.backAt(1, 0),
+        const Cell(0x1F468, rest: '\u200D\u{1F469}\u200D\u{1F467}'),
+      );
+      expect(grid.backAt(3, 0), Cell.blank);
+    });
+
+    test(
+      'a CR LF pair takes one cell and a lone control character takes one',
+      () {
+        final pair = CellGrid(4, 1)..putText(0, 0, 'a\r\nb');
+        expect(
+          [for (var x = 0; x < 4; x++) pair.backAt(x, 0)],
+          const [Cell(0x61), Cell(0x0D, rest: '\n'), Cell(0x62), Cell.blank],
+        );
+
+        for (final control in [0x0D, 0x0A, 0x09]) {
+          final grid = CellGrid(4, 1)
+            ..putText(0, 0, 'a${String.fromCharCode(control)}b');
+          expect(
+            [for (var x = 0; x < 4; x++) grid.backAt(x, 0)],
+            [const Cell(0x61), Cell(control), const Cell(0x62), Cell.blank],
+            reason: 'control character $control',
+          );
+        }
+      },
+    );
+
+    test('a cluster at the right edge is written whole or not at all', () {
+      final grid = CellGrid(2, 2)..putText(0, 0, 'a$face$family');
+
+      expect(row(grid), ['a', face]);
+      expect(row(grid, 1), [' ', ' ']);
+    });
+
+    test('a grid title is cut between clusters', () {
+      for (final title in [
+        '$accented$family${face}cd',
+        '$accented$family$face',
+      ]) {
+        final grid = CellGrid(8, 2)..drawBox(0, 0, 8, 2, title: title);
+        expect(row(grid), ['┌', '─', ' ', accented, family, face, ' ', '┐']);
+      }
+    });
+  });
 }
 
 /// Deterministic random draw ops, including no-op rewrites (case 3) that
