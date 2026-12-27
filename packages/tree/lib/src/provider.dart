@@ -162,7 +162,7 @@ final class Provider<T extends Object> extends _ProviderComponentBase<T> {
 
   /// A provider ADOPTING [value] — an instance held by another owner. The tree
   /// never disposes it; a changed value on reconcile propagates to dependents.
-  const Provider.value(T value, {super.child, super.key})
+  const Provider.value({required T value, super.child, super.key})
     : _value = value,
       _create = null,
       _dispose = null;

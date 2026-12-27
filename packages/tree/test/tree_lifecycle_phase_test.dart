@@ -257,7 +257,7 @@ void main() {
       test('$name throws StateError', () {
         final owner = BuildOwner();
         owner.mountRoot(
-          Provider<int>.value(7, child: _LookupAtDispose(lookup)),
+          Provider<int>.value(value: 7, child: _LookupAtDispose(lookup)),
         );
 
         expect(

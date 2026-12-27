@@ -139,7 +139,7 @@ void main() {
         final seen = <int>[];
         binding.attachRoot(
           StateNotifierProvider<_Counter, int>.value(
-            counter,
+            value: counter,
             child: watcher(seen),
           ),
         );
@@ -161,7 +161,7 @@ void main() {
       late _ProbeState state;
       binding.attachRoot(
         StateNotifierProvider<_Counter, int>.value(
-          counter,
+          value: counter,
           child: _Group(
             children: [
               _Probe(onInit: (s) => state = s),
@@ -187,7 +187,7 @@ void main() {
       final seen = <int>[];
       binding.attachRoot(
         StateNotifierProvider<_Counter, int>.value(
-          counter,
+          value: counter,
           child: _Group(
             children: [
               watcher(seen),
@@ -538,7 +538,7 @@ void main() {
       final counter = _Counter();
       final seen = <int>[];
       Component app() => StateNotifierProvider<_Counter, int>.value(
-        counter,
+        value: counter,
         child: watcher(seen),
       );
       binding.attachRoot(app());
@@ -562,7 +562,7 @@ void main() {
       var fail = false;
       binding.attachRoot(
         StateNotifierProvider<_Counter, int>.value(
-          counter,
+          value: counter,
           child: _Group(
             children: [
               watcher(seen),
@@ -603,7 +603,7 @@ void main() {
       addTearDown(other.dispose);
       binding.attachRoot(
         StateNotifierProvider<_Counter, int>.value(
-          counter,
+          value: counter,
           child: _Probe(
             onBuild: (context) {
               seen.add(context.watch<int>());

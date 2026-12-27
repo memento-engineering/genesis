@@ -321,8 +321,8 @@ final class _ValueHostState extends State<_ValueHost> {
   @override
   Component build(BuildContext context) => Nest(
     children: [
-      Provider<_Value>.value(_value),
-      Provider<_Other>.value(const _Other('stable')),
+      Provider<_Value>.value(value: _value),
+      Provider<_Other>.value(value: const _Other('stable')),
     ],
     child: component.child,
   );
@@ -403,7 +403,7 @@ void main() {
             ),
             // Adopted: owner-held; ownership follows construction, so the
             // tree must leave the spy's dispose() untouched at unmount.
-            Provider<_DisposeSpy>.value(spy),
+            Provider<_DisposeSpy>.value(value: spy),
           ],
           child: _SpyWatch(values),
         ),
@@ -628,7 +628,7 @@ void main() {
       // would shadow the owned value while its unmount disposal stays armed.
       host.swap(
         () => Provider<_Value>.value(
-          const _Value('adopted'),
+          value: const _Value('adopted'),
           child: _Watch(values),
         ),
       );
@@ -646,7 +646,7 @@ void main() {
         _Host(
           onCreate: (state) => host = state,
           describe: () => Provider<_Value>.value(
-            const _Value('adopted'),
+            value: const _Value('adopted'),
             child: _Watch(values),
           ),
         ),
@@ -687,7 +687,7 @@ void main() {
       // attached over a dead value AND double-dispose at the real unmount.
       host.swap(
         () => Provider<_Value>.value(
-          const _Value('adopted'),
+          value: const _Value('adopted'),
           child: _Watch(values),
         ),
       );
@@ -777,8 +777,8 @@ void main() {
       owner.mountRoot(
         Nest(
           children: [
-            Provider<_Value>.value(const _Value('outer')),
-            Provider<_Value>.value(const _Value('inner')),
+            Provider<_Value>.value(value: const _Value('outer')),
+            Provider<_Value>.value(value: const _Value('inner')),
           ],
           child: _Watch(shadowed),
         ),
@@ -811,7 +811,10 @@ void main() {
       expect(values, [null]);
 
       host.swap(
-        () => Provider<_Value>.value(const _Value('armed'), child: watcher),
+        () => Provider<_Value>.value(
+          value: const _Value('armed'),
+          child: watcher,
+        ),
       );
       owner.flush();
       expect(values, [null, 'armed']);
@@ -848,8 +851,10 @@ void main() {
       // A provider of the missed type mounts beside the reader. read<T> made
       // no dependency, so the reader stays untouched.
       slot.swap(
-        () =>
-            Provider<_Value>.value(const _Value('late'), child: const _Leaf()),
+        () => Provider<_Value>.value(
+          value: const _Value('late'),
+          child: const _Leaf(),
+        ),
       );
       owner.flush();
       expect(builds, [1]);
@@ -909,7 +914,7 @@ void main() {
 
       slot.swap(
         () => Provider<_Value>.value(
-          const _Value('sibling'),
+          value: const _Value('sibling'),
           child: const _Leaf(),
         ),
       );
@@ -942,7 +947,10 @@ void main() {
       expect(values.last, isNull);
 
       host.swap(
-        () => Provider<_Value>.value(const _Value('above'), child: watcher),
+        () => Provider<_Value>.value(
+          value: const _Value('above'),
+          child: watcher,
+        ),
       );
       owner.flush();
       expect(values.last, 'above');
@@ -1000,8 +1008,11 @@ void main() {
       final owner = BuildOwner();
       addTearDown(owner.dispose);
       final leaf = _WatchBoth(values);
-      final p = Provider<_Value>.value(const _Value('p'), key: GlobalKey());
-      const x = Provider<_Other>.value(_Other('x'));
+      final p = Provider<_Value>.value(
+        value: const _Value('p'),
+        key: GlobalKey(),
+      );
+      const x = Provider<_Other>.value(value: _Other('x'));
 
       owner.mountRoot(
         _Host(
@@ -1028,8 +1039,8 @@ void main() {
       owner.mountRoot(
         Nest(
           children: [
-            Provider<_Value>.value(const _Value('first')),
-            Provider<_Other>.value(const _Other('second')),
+            Provider<_Value>.value(value: const _Value('first')),
+            Provider<_Other>.value(value: const _Other('second')),
           ],
           child: _WatchBoth(values),
         ),
@@ -1046,7 +1057,7 @@ void main() {
 
       owner.mountRoot(
         Provider<_Value>.value(
-          const _Value('held'),
+          value: const _Value('held'),
           child: _AspectWatch(errors),
         ),
       );

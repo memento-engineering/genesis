@@ -131,12 +131,12 @@ final class _SourcesState extends State<_Sources> {
   @override
   Component build(BuildContext context) => Nest(
     children: [
-      Provider<_Source1>.value(_source1),
-      Provider<_Source2>.value(_source2),
-      Provider<_Source3>.value(_source3),
-      Provider<_Source4>.value(_source4),
-      Provider<_Source5>.value(_source5),
-      Provider<_Source6>.value(_source6),
+      Provider<_Source1>.value(value: _source1),
+      Provider<_Source2>.value(value: _source2),
+      Provider<_Source3>.value(value: _source3),
+      Provider<_Source4>.value(value: _source4),
+      Provider<_Source5>.value(value: _source5),
+      Provider<_Source6>.value(value: _source6),
     ],
     child: component.child,
   );
@@ -216,7 +216,7 @@ final class _AdoptedSourceHostState extends State<_AdoptedSourceHost> {
 
   @override
   Component build(BuildContext context) =>
-      Provider<_AdoptedSource>.value(_source, child: component.child);
+      Provider<_AdoptedSource>.value(value: _source, child: component.child);
 }
 
 final class _OwnedWatch extends StatelessComponent {

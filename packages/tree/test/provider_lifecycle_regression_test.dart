@@ -102,7 +102,7 @@ void main() {
         children: [
           Node('b', children: [if (!under) proxy]),
           Provider<String>.value(
-            's',
+            value: 's',
             child: Node('a', children: [if (under) proxy]),
           ),
           ?extra,
@@ -149,7 +149,7 @@ void main() {
     _V? handle;
     bool? deadAtDispose;
     Component tree(String s, {required bool show}) => Provider<String>.value(
-      s,
+      value: s,
       child: ProxyProvider<String, _V>(
         update: (_, _, _) => _V('v${++n}'),
         dispose: (v) => v.kill(),
@@ -196,7 +196,7 @@ void main() {
         ],
       );
       return Provider<String>.value(
-        's',
+        value: 's',
         child: Node(
           'root',
           children: [
@@ -244,7 +244,7 @@ void main() {
       'once', () async {
     var calls = 0;
     final moved = Provider<String>.value(
-      's',
+      value: 's',
       key: _g,
       child: _Probe(
         onDependencies: (context) {
@@ -279,7 +279,7 @@ void main() {
     expect(
       () => BuildOwner().mountRoot(
         Provider<int>.value(
-          1,
+          value: 1,
           child: ProxyProvider<int, _V>(
             create: (_) => _V('seed'),
             update: (_, value, _) => _V('v$value'),
@@ -306,7 +306,7 @@ void main() {
       },
     );
     Component tree(int n) => Provider<int>.value(
-      n,
+      value: n,
       child: ProxyProvider<int, _V>(
         update: (_, value, _) => _V('v$value'),
         dispose: (v) => v.kill(),
@@ -340,7 +340,7 @@ void main() {
       'outer', () {
     final log = <String>[];
     Component tree(int n) => Provider<int>.value(
-      n,
+      value: n,
       child: Nest(
         children: [
           ProxyProvider<int, _V>(
