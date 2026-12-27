@@ -340,13 +340,13 @@ const _expected = r'''
   calls=2 frames=3 flush=2 bytes=[16, 15, 16] rebuilt=[0, 1, 1] repainted=[2, 1, 1] | n101
   errors=[reported:Bad state: onFrame, reported:Bad state: onFrame]
 == a build throws while a sibling is marked
-  after throw: frames=2 flush=1 bytes=[24, 24] rebuilt=[0, 2] repainted=[3, 2] | b1
-  after b.set(2): frames=3 flush=2 bytes=[24, 24, 15] rebuilt=[0, 2, 1] repainted=[3, 2, 1] | b2
-  after a.set(3): frames=4 flush=3 bytes=[24, 24, 15, 24] rebuilt=[0, 2, 1, 1] repainted=[3, 2, 1, 3] | a3 / b2
+  after throw: frames=2 flush=1 bytes=[24, 53] rebuilt=[0, 2] repainted=[3, 3] | building Live#2: Bad / b1
+  after b.set(2): frames=3 flush=2 bytes=[24, 53, 15] rebuilt=[0, 2, 1] repainted=[3, 3, 1] | building Live#2: Bad / b2
+  after a.set(3): frames=4 flush=3 bytes=[24, 53, 15, 46] rebuilt=[0, 2, 1, 1] repainted=[3, 3, 1, 2] | a3 / b2
   errors=[reported:Bad state: build]
 == duplicate value keys in one frame
-  after dup: frames=2 flush=1 bytes=[172, 84] rebuilt=[0, 1] repainted=[3, 1] | 
-  after set(2): frames=3 flush=2 bytes=[172, 84, 172] rebuilt=[0, 1, 1] repainted=[3, 1, 3] | ┌─ b ──────────────┐ / │ ok2              │ / └──────────────────┘
+  after dup: frames=2 flush=1 bytes=[172, 84] rebuilt=[0, 1] repainted=[3, 2] | building Live#2: Bad
+  after set(2): frames=3 flush=2 bytes=[172, 84, 172] rebuilt=[0, 1, 1] repainted=[3, 2, 3] | ┌─ b ──────────────┐ / │ ok2              │ / └──────────────────┘
   errors=[reported:Bad state: Duplicate child key "[ValueKey<String> <]
 == layout throws once
   grow: frames=2 flush=1 bytes=[174, 104] rebuilt=[0, 1] repainted=[3, 4] | ┌─ b ──────────────┐ / │ line0            │ / │ line1            │ / └──────────────────┘

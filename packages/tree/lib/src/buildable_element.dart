@@ -13,8 +13,8 @@ import 'holding_element.dart';
 /// so a config update re-runs the builder.
 ///
 /// It holds an error that [build] throws, and one that rises from beneath it:
-/// its child is dropped, an `ErrorComponent` stands in its place, and the
-/// error is reported to `BuildOwner.reportError`.
+/// its child is dropped, a stand-in takes its place, and the error is
+/// reported to `BuildOwner.reportError`.
 abstract class BuildableElement extends Element with HoldingElementMixin {
   /// Forwards [component] to [Element].
   BuildableElement(super.component);

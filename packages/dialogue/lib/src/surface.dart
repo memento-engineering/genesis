@@ -94,10 +94,9 @@ final class DialogueSurface {
   /// [binding], the first frame has run when this returns; if that frame
   /// throws, the surface is mounted and the error propagates.
   ///
-  /// A component whose build throws does not fail the mount: an
-  /// [ErrorComponent] stands in place of what it builds, this returns with
-  /// [message] applied, and the caller's owner has the report, through
-  /// [BuildOwner.reportError]. An error that reaches the root with no
+  /// A component whose build throws does not fail the mount: a stand-in takes
+  /// the place of what it builds, this returns with [message] applied, and the
+  /// caller's owner has the report, through [BuildOwner.reportError]. An error that reaches the root with no
   /// component on the way to hold it is thrown, and nothing stays mounted.
   ///
   /// Throws if already mounted (call [apply] for subsequent messages).
@@ -156,9 +155,9 @@ final class DialogueSurface {
   /// inserted ids are mounted fresh. When the update leaves an element
   /// dirty, the removed ids are unmounted by the flush that builds it.
   ///
-  /// A component whose build throws does not fail the update: an
-  /// [ErrorComponent] stands in place of what it built before, this returns
-  /// with [message] applied, and the caller's owner has the report, through
+  /// A component whose build throws does not fail the update: a stand-in takes
+  /// the place of what it built before, this returns with [message] applied,
+  /// and the caller's owner has the report, through
   /// [BuildOwner.reportError].
   ///
   /// An error that reaches the root with no component on the way to hold it,

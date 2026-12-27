@@ -137,11 +137,14 @@ publishing under the `memento.engineering` verified publisher, then tag
   render, paint), so a renderer's root never claims `BuildOwner.onNeedsFlush`.
   A step or a held mark that throws is reported, and a frame that reported
   schedules at most one more, for what was marked during it. A build that
-  throws is held at its element, an `ErrorComponent` stands in the place of
-  its child, and the frame renders and paints. An error that no element holds
-  is reported by the flush. Never add a retry, and a renderer reports work it
-  still owes through `RenderOwner.needsPaint`
-  (`genesis#typesetting-split-build-calls-made-without-the-owner`,
+  throws is held at its element, a stand-in takes the place of its child, and
+  the frame renders and paints. The renderer above chooses the stand-in through
+  `RenderOwner.buildErrorComponent`; with none above it is an
+  `ErrorComponent`. An error that no element holds is reported by the flush.
+  Never add a retry, and a renderer reports work it still owes through
+  `RenderOwner.needsPaint`
+  (`genesis#the-renderer-says-what-stands-in-place-of-a-failed-subtree`,
+  `genesis#typesetting-split-build-calls-made-without-the-owner`,
   `genesis#a-step-that-throws-is-reported-and-buys-one-follow-up-frame`,
   `genesis#a-build-that-throws-is-held-at-its-element`).
 - **Element lifecycle (`genesis#element-takes-flutters-inactive-lifecycle`):**

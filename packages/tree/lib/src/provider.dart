@@ -60,8 +60,8 @@ typedef ProviderDispose<T> = void Function(T value);
 ///
 /// **Failed mount.** An error of `create` leaves the provider, and the nearest
 /// element above that has one child and shows nothing itself holds it: the
-/// provider goes, with everything between the two, an `ErrorComponent` stands
-/// in its place, and the error is reported to [BuildOwner.reportError]. In a
+/// provider goes, with everything between the two, a stand-in takes
+/// its place, and the error is reported to [BuildOwner.reportError]. In a
 /// [Nest] that element is the link of the provider, so the earlier links stay
 /// and keep what they created. The next rebuild of that element runs `create`
 /// again. With no such element above, the error fails [BuildOwner.mountRoot],

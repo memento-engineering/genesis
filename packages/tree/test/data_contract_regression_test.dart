@@ -364,8 +364,11 @@ void main() {
         '{"f":1}',
         '{"f":1.0}',
         '{"f":"1.0"}',
-        // The host holds the refusal, and its whole child is gone.
-        '{}',
+        // The host holds the refusal, and a stand-in is in place of its child.
+        allOf(
+          startsWith('{"error-1":{"message":"Invalid argument (value): '),
+          matches(r'"context":"building Host#\d+"\}\}$'),
+        ),
         '{"f":null}',
       ]);
     });

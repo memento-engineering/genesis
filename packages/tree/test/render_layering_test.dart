@@ -50,8 +50,9 @@ void main() {
     }
   });
 
-  test('only the binding and the renderers import the render tree', () {
-    const allowed = {'binding.dart', ..._renderFiles};
+  test('only the binding, the holding element and the renderers import the '
+      'render tree', () {
+    const allowed = {'binding.dart', 'holding_element.dart', ..._renderFiles};
     final importers = <String>[];
     for (final file in Directory('lib/src').listSync().whereType<File>()) {
       if (!file.path.endsWith('.dart')) continue;

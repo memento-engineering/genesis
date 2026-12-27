@@ -421,10 +421,14 @@ void main() {
         contains('b'),
       );
       expect(
+        _all<TextElement>(binding).single.region.content,
+        contains('A Stage cannot stand inside another Stage'),
+      );
+      expect(
         _all<Element>(
           binding,
         ).where((element) => element.component is ErrorComponent),
-        hasLength(1),
+        isEmpty,
       );
       expect(outer.payloads, hasLength(1));
       expect(inner.payloads, isEmpty);

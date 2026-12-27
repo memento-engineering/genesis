@@ -7,6 +7,8 @@ import 'binding.dart';
 import 'build_context.dart';
 import 'component.dart';
 import 'element.dart';
+import 'error_component.dart';
+import 'error_details.dart';
 import 'key.dart';
 
 /// A node of a render tree: what is shown for one [RenderComponent].
@@ -395,6 +397,15 @@ abstract class RenderElement extends Element {
   bool _hookOwed = false;
 }
 
+/// Package-internal: what the renderer above [element] puts in place of a
+/// subtree whose build threw, or null when there is no renderer to ask: no
+/// render element stands above, or the nearest one is in no render tree.
+@internal
+Component? errorComponentFromAbove(Element element, TreeErrorDetails details) =>
+    RenderElement._nearestAbove(
+      element,
+    )?._renderObject?._owner?.buildErrorComponent(details);
+
 /// Holds one render tree and what in it is out of date, and paints it.
 ///
 /// The root of a render tree creates its owner and registers it with the
@@ -591,6 +602,29 @@ abstract class RenderOwner {
   /// and the base does not ask for that paint again.
   @protected
   void performPaint(RenderObject root);
+
+  /// The component that stands in this render tree in place of a subtree
+  /// whose build threw.
+  ///
+  /// The element that holds the error calls it once for each stand-in, while
+  /// the tree is being built, with the [details] it reported. The default
+  /// returns an [ErrorComponent], which shows nothing. A renderer overrides
+  /// it to return a component of its own vocabulary, so that a part in error
+  /// can be told from an empty one.
+  ///
+  /// The component is dropped, and never updated, when the part builds again.
+  ///
+  /// An error that an override throws is not held by the element that asked.
+  /// It leaves that element as the error of a hook does, so the next element
+  /// above that holds errors asks again, perhaps this same method. It is not
+  /// called for a failure beneath a stand-in: an [ErrorComponent] stands
+  /// there.
+  ///
+  /// It answers from the report alone. Choosing the stand-in is the one place
+  /// where a render owner decides what is mounted.
+  @protected
+  Component buildErrorComponent(TreeErrorDetails details) =>
+      ErrorComponent(details);
 
   void _attachRoot(
     RenderElement element,

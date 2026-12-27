@@ -1,0 +1,869 @@
+// What stands in place of a subtree whose build threw: what the renderer
+// above it says, or an ErrorComponent.
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:genesis_tree/data.dart';
+import 'package:genesis_tree/genesis_tree.dart';
+import 'package:genesis_tree/rendering.dart';
+import 'package:genesis_tree/src/data_renderer.dart' show DocumentOwner;
+import 'package:test/test.dart';
+
+import 'src/document_scene.dart' show Group;
+import 'src/fixtures.dart' show Leaf, elementsWhere;
+import 'src/painting_render_owner.dart';
+import 'src/recording_build_owner.dart';
+import 'src/recording_painter.dart';
+
+/// Builds what [describe] returns.
+class _Part extends StatelessComponent {
+  const _Part(this.describe);
+  final Component Function() describe;
+  @override
+  Component build(BuildContext context) => describe();
+}
+
+/// A part of an override, told by its type from the part that failed.
+class _StandInPart extends _Part {
+  const _StandInPart(super.describe);
+}
+
+/// Logs the life of each of its states, whose number is its place in the
+/// order they were made.
+class _Life extends StatefulComponent {
+  const _Life(this.log, {this.onInit, this.describe});
+  final _LifeLog log;
+  final void Function()? onInit;
+  final Component Function()? describe;
+  @override
+  State<_Life> createState() => _LifeState();
+}
+
+class _LifeLog {
+  final states = <_LifeState>[];
+  final events = <String>[];
+}
+
+class _LifeState extends State<_Life> {
+  late final int _number;
+  void mark() => setState(() {});
+  @override
+  void initState() {
+    component.log.states.add(this);
+    _number = component.log.states.length;
+    component.log.events.add('init $_number');
+    component.onInit?.call();
+  }
+
+  @override
+  Component build(BuildContext context) =>
+      component.describe?.call() ?? const Leaf('alive');
+  @override
+  void dispose() => component.log.events.add('dispose $_number');
+}
+
+class _Shape extends RenderObject {}
+
+/// The root of a render tree that [owner] holds.
+class _Surface extends RenderComponent {
+  const _Surface({required this.owner, required this.child});
+  final RenderOwner owner;
+  final Component child;
+  @override
+  RenderElement createElement() => _SurfaceElement(this);
+  @override
+  RenderObject createRenderObject(BuildContext context) => _Shape();
+}
+
+class _SurfaceElement extends RenderElement {
+  _SurfaceElement(_Surface super.component);
+  Element? _child;
+  _Surface get _surface => component as _Surface;
+  @override
+  RenderOwner createRenderOwner() => _surface.owner;
+  @override
+  void mount(Element? parent, Object? slot) {
+    super.mount(parent, slot);
+    _child = updateChild(_child, _surface.child, 0);
+  }
+
+  @override
+  void visitChildren(void Function(Element child) visitor) {
+    final child = _child;
+    if (child != null) visitor(child);
+  }
+
+  @override
+  void forgetChild(Element child) {
+    if (identical(_child, child)) _child = null;
+    super.forgetChild(child);
+  }
+}
+
+/// Answers with [answer], and keeps what it was handed.
+class _AnsweringOwner extends PaintingRenderOwner {
+  _AnsweringOwner(this.answer) : super((_) {});
+  final Component Function(TreeErrorDetails details) answer;
+  final asked = <TreeErrorDetails>[];
+  @override
+  Component buildErrorComponent(TreeErrorDetails details) {
+    asked.add(details);
+    return answer(details);
+  }
+}
+
+List<Element> _childrenOf(Element element) {
+  final children = <Element>[];
+  element.visitChildren(children.add);
+  return children;
+}
+
+Element _childOf(Element element) => _childrenOf(element).single;
+
+Matcher _stateError(String message) =>
+    isA<StateError>().having((e) => e.message, 'message', message);
+
+Matcher _errorComponentOf(TreeErrorDetails report) => isA<ErrorComponent>()
+    .having((component) => component.details, 'details', same(report));
+
+/// Thrown for its text.
+class _Says implements Exception {
+  const _Says(this.text);
+  final String text;
+  @override
+  String toString() => text;
+}
+
+/// Thrown with no text: asking for it throws.
+class _CannotSay implements Exception {
+  const _CannotSay();
+  @override
+  String toString() => throw StateError('no text');
+}
+
+String _source(String path) {
+  final file = File(path);
+  if (!file.existsSync()) {
+    fail('$path not found: run dart test from packages/tree/');
+  }
+  return file.readAsStringSync();
+}
+
+/// The doc comment directly above the line of [path] that starts with
+/// [declaration], as one line without its markers.
+String _docAbove(String path, String declaration) {
+  final lines = const LineSplitter().convert(_source(path));
+  final at = lines.indexWhere((line) => line.startsWith(declaration));
+  expect(at, isNonNegative, reason: '$declaration in $path');
+  var first = at;
+  while (first > 0 && lines[first - 1].startsWith('///')) {
+    first--;
+  }
+  return _folded([
+    for (final line in lines.sublist(first, at)) line.substring(3),
+  ]);
+}
+
+String _folded(Iterable<String> lines) =>
+    lines.join(' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+
+Never _throw(String message) => throw StateError(message);
+
+void main() {
+  late RecordingBuildOwner owner;
+  late TreeBinding binding;
+
+  setUp(() {
+    owner = RecordingBuildOwner();
+    binding = TreeBinding(owner: owner);
+  });
+  tearDown(() {
+    binding.dispose();
+    expect(owner.errors, isEmpty, reason: 'reports that no test took');
+  });
+
+  /// The one element whose component is exactly of type [T].
+  Element elementOf<T extends Component>() => elementsWhere(
+    binding.rootElement!,
+    (e) => e.component.runtimeType == T,
+  ).single;
+
+  List<Object> takeExceptions() => [
+    for (final report in owner.takeErrors()) report.exception,
+  ];
+
+  group('an ErrorComponent with the reported details stands', () {
+    test('where no render element is above', () {
+      binding.attachRoot(_Part(() => _throw('build')));
+      expect(
+        _childOf(elementOf<_Part>()).component,
+        _errorComponentOf(owner.takeErrors().single),
+      );
+    });
+
+    test('beneath a render element that is in no render tree', () {
+      binding.attachRoot(Node('loose', children: [_Part(() => _throw('b'))]));
+      expect(
+        _childOf(elementOf<_Part>()).component,
+        _errorComponentOf(owner.takeErrors().single),
+      );
+    });
+
+    test('under a renderer that does not override the method', () {
+      binding.attachRoot(
+        _Surface(
+          owner: PaintingRenderOwner((_) {}),
+          child: _Part(() => _throw('build')),
+        ),
+      );
+      expect(
+        _childOf(elementOf<_Part>()).component,
+        _errorComponentOf(owner.takeErrors().single),
+      );
+    });
+  });
+
+  test('what an override returns is mounted, and it is handed the reported '
+      'details', () {
+    const answer = Leaf('answer');
+    final surface = _AnsweringOwner((_) => answer);
+    binding.attachRoot(
+      _Surface(owner: surface, child: _Part(() => _throw('build'))),
+    );
+    expect(_childOf(elementOf<_Part>()).component, same(answer));
+    expect(surface.asked.single, same(owner.takeErrors().single));
+  });
+
+  group('an override that always throws', () {
+    test('has its error held by an element above the render root, where no '
+        'renderer is asked', () {
+      final surface = _AnsweringOwner((_) => _throw('override'));
+      binding.attachRoot(
+        _StandInPart(
+          () => _Surface(owner: surface, child: _Part(() => _throw('build'))),
+        ),
+      );
+      final reports = owner.takeErrors();
+      expect(reports.map((report) => report.exception), [
+        _stateError('build'),
+        _stateError('override'),
+      ]);
+      expect(surface.asked, [same(reports.first)]);
+      expect(
+        _childOf(elementOf<_StandInPart>()).component,
+        _errorComponentOf(reports.last),
+      );
+    });
+
+    test('is asked again by each element on the way up that holds errors', () {
+      final surface = _AnsweringOwner((_) => _throw('override'));
+      binding.attachRoot(
+        _StandInPart(
+          () => _Surface(
+            owner: surface,
+            child: _Life(
+              _LifeLog(),
+              describe: () => _Part(() => _throw('build')),
+            ),
+          ),
+        ),
+      );
+      final reports = owner.takeErrors();
+      expect(reports.map((report) => report.exception), [
+        _stateError('build'),
+        _stateError('override'),
+        _stateError('override'),
+      ]);
+      expect(surface.asked, [same(reports[0]), same(reports[1])]);
+      expect(
+        _childOf(elementOf<_StandInPart>()).component,
+        _errorComponentOf(reports.last),
+      );
+    });
+
+    test('has its error reported by a flush that rebuilds the failed part, '
+        'which has no child until it builds', () {
+      var fails = false;
+      final surface = _AnsweringOwner((_) => _throw('override'));
+      binding.attachRoot(
+        _Surface(
+          owner: surface,
+          child: _Part(() => fails ? _throw('build') : const Leaf('good')),
+        ),
+      );
+      final part = elementOf<_Part>();
+      fails = true;
+      part.markNeedsRebuild();
+      owner.flush();
+      expect(takeExceptions(), [_stateError('build'), _stateError('override')]);
+      expect(part.active, isTrue);
+      expect(_childrenOf(part), isEmpty);
+
+      fails = false;
+      part.markNeedsRebuild();
+      owner.flush();
+      expect(_childOf(part).component, isA<Leaf>());
+    });
+  });
+
+  test('a stand-in is dropped and not updated when the part builds a component '
+      'of its type, which is then a child like any other', () {
+    var fails = true;
+    var failsBeneath = false;
+    final log = _LifeLog();
+    final surface = _AnsweringOwner((_) => _Life(log));
+    binding.attachRoot(
+      _Surface(
+        owner: surface,
+        child: _Part(
+          () => fails
+              ? _throw('build')
+              : _Life(
+                  log,
+                  describe: () =>
+                      failsBeneath ? _throw('beneath') : const Leaf('good'),
+                ),
+        ),
+      ),
+    );
+    expect(takeExceptions(), [_stateError('build')]);
+    expect(log.events, ['init 1']);
+
+    final part = elementOf<_Part>();
+    fails = false;
+    part.markNeedsRebuild();
+    owner.flush();
+    expect(log.events, ['init 1', 'init 2', 'dispose 1']);
+    expect(log.states, hasLength(2));
+
+    // The part no longer holds a stand-in: it keeps the child it has.
+    part.markNeedsRebuild();
+    owner.flush();
+    expect(log.events, ['init 1', 'init 2', 'dispose 1']);
+
+    // Nor is what fails beneath it a part of one: the renderer is asked.
+    surface.asked.clear();
+    failsBeneath = true;
+    log.states.last.mark();
+    owner.flush();
+    final report = owner.takeErrors().single;
+    expect(report.exception, _stateError('beneath'));
+    expect(surface.asked.single, same(report));
+    expect(log.events.skip(3), ['init 3']);
+  });
+
+  group('a stand-in that fails itself', () {
+    test('at a mount and in a flush is answered with an ErrorComponent '
+        'beneath it, and the override is asked once', () {
+      var fails = true;
+      final surface = _AnsweringOwner(
+        (_) => _StandInPart(() => _throw('stand-in')),
+      );
+      void expectHeld() {
+        final reports = owner.takeErrors();
+        expect(reports.map((report) => report.exception), [
+          _stateError('build'),
+          _stateError('stand-in'),
+        ]);
+        expect(surface.asked, [same(reports.first)]);
+        expect(
+          _childOf(elementOf<_StandInPart>()).component,
+          _errorComponentOf(reports.last),
+        );
+      }
+
+      binding.attachRoot(
+        _Surface(
+          owner: surface,
+          child: _Part(() => fails ? _throw('build') : const Leaf('good')),
+        ),
+      );
+      expectHeld();
+
+      final part = elementOf<_Part>();
+      fails = false;
+      part.markNeedsRebuild();
+      owner.flush();
+      expect(_childOf(part).component, isA<Leaf>());
+
+      fails = true;
+      surface.asked.clear();
+      part.markNeedsRebuild();
+      owner.flush();
+      expectHeld();
+    });
+
+    test('deep beneath its top is answered in the same way', () {
+      late final _AnsweringOwner surface;
+      // Asked a second time it answers well, so that a wrong ask ends.
+      surface = _AnsweringOwner(
+        (_) => surface.asked.length > 1
+            ? const Leaf('asked again')
+            : _StandInPart(
+                () => Group([
+                  const Leaf('fine'),
+                  _Life(_LifeLog(), describe: () => _throw('deep')),
+                ]),
+              ),
+      );
+      binding.attachRoot(
+        _Surface(owner: surface, child: _Part(() => _throw('build'))),
+      );
+      final reports = owner.takeErrors();
+      expect(reports.map((report) => report.exception), [
+        _stateError('build'),
+        _stateError('deep'),
+      ]);
+      expect(surface.asked, [same(reports.first)]);
+      expect(
+        _childOf(elementOf<_Life>()).component,
+        _errorComponentOf(reports.last),
+      );
+    });
+
+    test('only when it builds again is answered in the same way', () {
+      var fails = false;
+      final log = _LifeLog();
+      final surface = _AnsweringOwner(
+        (_) => _Life(
+          log,
+          describe: () => fails ? _throw('stand-in') : const Leaf('fine'),
+        ),
+      );
+      binding.attachRoot(
+        _Surface(owner: surface, child: _Part(() => _throw('build'))),
+      );
+      expect(takeExceptions(), [_stateError('build')]);
+      final standIn = elementOf<_Life>();
+      expect(_childOf(standIn).component, isA<Leaf>());
+
+      fails = true;
+      log.states.single.mark();
+      owner.flush();
+      final report = owner.takeErrors().single;
+      expect(report.exception, _stateError('stand-in'));
+      expect(surface.asked, hasLength(1));
+      expect(elementOf<_Life>(), same(standIn));
+      expect(_childOf(standIn).component, _errorComponentOf(report));
+    });
+
+    test('in its initState has the error held above the render root', () {
+      final surface = _AnsweringOwner(
+        (_) => _Life(_LifeLog(), onInit: () => _throw('init')),
+      );
+      binding.attachRoot(
+        _StandInPart(
+          () => _Surface(owner: surface, child: _Part(() => _throw('build'))),
+        ),
+      );
+      final reports = owner.takeErrors();
+      // The part asks for one more stand-in, which fails too and is held above.
+      expect(reports.map((report) => report.exception), [
+        _stateError('build'),
+        _stateError('init'),
+        _stateError('init'),
+      ]);
+      expect(surface.asked, reports.take(2));
+      expect(
+        _childOf(elementOf<_StandInPart>()).component,
+        _errorComponentOf(reports.last),
+      );
+    });
+  });
+
+  group('a document', () {
+    test('shows a failed part as an error node between its siblings', () {
+      final out = StringBuffer();
+      binding.attachRoot(
+        Document(
+          painter: JsonPainter(out),
+          child: Node(
+            'root',
+            children: [
+              const Field('before', 1),
+              _Part(() => _throw('first line\nsecond line')),
+              const Field('after', 2),
+            ],
+          ),
+        ),
+      );
+      final report = owner.takeErrors().single;
+      expect(jsonDecode('$out'), {
+        'root': {
+          'before': 1,
+          'error-1': {
+            'message': 'Bad state: first line',
+            'context': report.context,
+          },
+          'after': 2,
+        },
+      });
+      expect(report.context, startsWith('building _Part#'));
+    });
+
+    group('with two failed parts under one node is painted without another '
+        'report by', () {
+      void show(DataPainter painter) {
+        binding.attachRoot(
+          Document(
+            painter: painter,
+            child: Node(
+              'root',
+              children: [
+                _Part(() => _throw('one')),
+                const Field('good', 1),
+                _Part(() => _throw('two')),
+              ],
+            ),
+          ),
+        );
+        expect(takeExceptions(), [_stateError('one'), _stateError('two')]);
+      }
+
+      final inOrder = stringContainsInOrder([
+        'error-1',
+        'Bad state: one',
+        'good',
+        'error-2',
+        'Bad state: two',
+      ]);
+
+      test('JsonPainter', () {
+        final out = StringBuffer();
+        show(JsonPainter(out));
+        expect('$out', inOrder);
+        final root = (jsonDecode('$out') as Map)['root'] as Map;
+        expect(root.keys, ['error-1', 'good', 'error-2']);
+      });
+
+      test('XmlPainter', () {
+        final out = StringBuffer();
+        show(XmlPainter(out));
+        expect('$out', inOrder);
+      });
+
+      test('MarkdownPainter', () {
+        final out = StringBuffer();
+        show(MarkdownPainter(out));
+        // It writes the fields of a node before its groups.
+        expect(
+          '$out',
+          stringContainsInOrder([
+            '- good: 1',
+            '## error-1',
+            '- message: Bad state: one',
+            '## error-2',
+            '- message: Bad state: two',
+          ]),
+        );
+      });
+
+      test('ChangePainter', () {
+        final painter = ChangePainter();
+        show(painter);
+        final root = painter.current! as NodeSnapshot;
+        expect(root.children.map((child) => child.name), [
+          'error-1',
+          'good',
+          'error-2',
+        ]);
+      });
+    });
+
+    test('shows an ANSI escape in a message as U+FFFD, which XmlPainter '
+        'writes', () {
+      final out = StringBuffer();
+      binding.attachRoot(
+        Document(
+          painter: XmlPainter(out),
+          child: Node(
+            'root',
+            children: [
+              _Part(() => throw const FormatException('\u001B[31mred')),
+            ],
+          ),
+        ),
+      );
+      expect(takeExceptions(), [isFormatException]);
+      expect('$out', contains('\uFFFD[31mred'));
+      expect('$out', isNot(contains('\u001B')));
+    });
+
+    test('names the type of an exception that cannot say its text', () {
+      final out = StringBuffer();
+      binding.attachRoot(
+        Document(
+          painter: JsonPainter(out),
+          child: _Part(() => throw const _CannotSay()),
+        ),
+      );
+      final report = owner.takeErrors().single;
+      expect(identical(report.exception, const _CannotSay()), isTrue);
+      expect(jsonDecode('$out'), {
+        'error-1': {'message': '_CannotSay', 'context': report.context},
+      });
+    });
+
+    group('when a failed part builds again removes the error node and inserts '
+        'the data of the part', () {
+      void repairTo(Component repaired, Matcher inserted) {
+        var fails = true;
+        final painter = ChangePainter();
+        binding.attachRoot(
+          Document(
+            painter: painter,
+            child: Node(
+              'root',
+              children: [
+                const Field('good', 1),
+                _Part(() => fails ? _throw('build') : repaired),
+              ],
+            ),
+          ),
+        );
+        expect(takeExceptions(), [_stateError('build')]);
+        painter.take();
+
+        fails = false;
+        elementOf<_Part>().markNeedsRebuild();
+        binding.pump();
+        expect(
+          painter.take().entries,
+          unorderedEquals([
+            isA<DataRemoved>().having(
+              (entry) => entry.datum.name,
+              'name',
+              'error-1',
+            ),
+            isA<DataInserted>().having(
+              (entry) => entry.datum,
+              'datum',
+              inserted,
+            ),
+          ]),
+        );
+        final root = painter.current! as NodeSnapshot;
+        expect(root.children.map((child) => child.name), ['good', 'part']);
+      }
+
+      test('when that is a field', () {
+        repairTo(
+          const Field('part', 2),
+          isA<FieldSnapshot>().having((datum) => datum.value, 'value', 2),
+        );
+      });
+
+      test('when that is an unkeyed node, as the stand-in is', () {
+        repairTo(
+          const Node('part', children: [Field('x', 2)]),
+          isA<NodeSnapshot>().having(
+            (datum) => datum.children.single.name,
+            'child',
+            'x',
+          ),
+        );
+      });
+    });
+
+    group('that is dropped by an error above it is replaced by', () {
+      /// A document of its own whose child fails in `initState` once [fails].
+      Component inner(DataPainter painter, bool Function() fails) => _Part(
+        () => Document(
+          painter: painter,
+          child: fails()
+              ? _Life(_LifeLog(), onInit: () => _throw('init'))
+              : const Field('value', 1),
+        ),
+      );
+
+      test('the error node of the document above, and its painter is not '
+          'told', () {
+        var fails = false;
+        var paints = 0;
+        final out = StringBuffer();
+        binding.attachRoot(
+          Document(
+            painter: JsonPainter(out),
+            child: Node(
+              'root',
+              children: [inner(RecordingPainter((_) => paints++), () => fails)],
+            ),
+          ),
+        );
+        expect(paints, 1);
+        out.clear();
+
+        fails = true;
+        elementOf<_Part>().markNeedsRebuild();
+        binding.pump();
+        final report = owner.takeErrors().single;
+        expect(report.exception, _stateError('init'));
+        expect(paints, 1);
+        expect(jsonDecode('$out'), {
+          'root': {
+            'error-1': {
+              'message': 'Bad state: init',
+              'context': report.context,
+            },
+          },
+        });
+      });
+
+      test('an ErrorComponent with no renderer above', () {
+        var fails = false;
+        var paints = 0;
+        binding.attachRoot(
+          inner(RecordingPainter((_) => paints++), () => fails),
+        );
+        final part = elementOf<_Part>();
+        fails = true;
+        part.markNeedsRebuild();
+        binding.pump();
+        final report = owner.takeErrors().single;
+        expect(report.exception, _stateError('init'));
+        expect(_childOf(part).component, _errorComponentOf(report));
+        expect(paints, 1);
+      });
+    });
+
+    test('with a failed part beside its top datum is not painted until that '
+        'part builds and shows no data', () {
+      var fails = true;
+      final roots = <String?>[];
+      final painter = RecordingPainter(
+        (context) => roots.add(context.root?.name),
+      );
+      binding.attachRoot(
+        Document(
+          painter: painter,
+          child: Group([
+            const Field('top', 1),
+            _Part(() => fails ? _throw('build') : const Group([])),
+          ]),
+        ),
+      );
+      expect(takeExceptions(), [
+        _stateError('build'),
+        isStateError.having(
+          (error) => error.message,
+          'message',
+          contains('[top, error-1]'),
+        ),
+      ]);
+      expect(roots, isEmpty);
+
+      fails = false;
+      elementOf<_Part>().markNeedsRebuild();
+      binding.pump();
+      expect(roots, ['top']);
+    });
+  });
+
+  group('the shipped prose says what stands in place of a failed part:', () {
+    Matcher says(List<String> phrases, {List<String> not = const []}) => allOf([
+      for (final phrase in phrases) contains(phrase),
+      for (final phrase in not) isNot(contains(phrase)),
+    ]);
+
+    test('the doc of DataPainter', () {
+      expect(
+        _docAbove('lib/src/data_renderer.dart', 'abstract class DataPainter'),
+        says(
+          [
+            'error-<n>',
+            'message',
+            'context',
+            'a second datum at the top',
+            'its painter is not told',
+          ],
+          not: ['which has no data', 'costs no document its paint'],
+        ),
+      );
+    });
+
+    test('the doc of ErrorComponent', () {
+      expect(
+        _docAbove('lib/src/error_component.dart', 'class ErrorComponent'),
+        says(['buildErrorComponent'], not: ['under every renderer']),
+      );
+    });
+
+    test('the README', () {
+      const heading = '## When a build throws';
+      final lines = const LineSplitter().convert(_source('README.md'));
+      final section = lines
+          .skipWhile((line) => line != heading)
+          .skip(1)
+          .takeWhile((line) => !line.startsWith('## '));
+      expect(
+        _folded(section),
+        says(
+          ['error-<n>', 'line of text', 'ErrorComponent'],
+          not: ['under every renderer'],
+        ),
+      );
+    });
+  });
+
+  group('the text of an error node', () {
+    (Object?, Object?) textOf(TreeErrorDetails details) {
+      final document = DocumentOwner(RecordingPainter((_) {}));
+      // The holding element is its only caller.
+      // ignore: invalid_use_of_protected_member
+      final node = document.buildErrorComponent(details) as Node;
+      expect(node.key, isNull);
+      expect(node.name, 'error-1');
+      final [message, context] = node.children.cast<Field>();
+      expect((message.name, context.name), ('message', 'context'));
+      return (message.value, context.value);
+    }
+
+    final cases = <String, (String, String)>{
+      'U+0000': ('a\u0000b', 'a\uFFFDb'),
+      'a tab': ('a\tb', 'a\uFFFDb'),
+      'U+001F': ('a\u001Fb', 'a\uFFFDb'),
+      'a space, which stays': ('a b', 'a b'),
+      'U+007E, which stays': ('a~b', 'a~b'),
+      'U+007F': ('a\u007Fb', 'a\uFFFDb'),
+      'U+009F': ('a\u009Fb', 'a\uFFFDb'),
+      'U+00A0, which stays': ('a\u00A0b', 'a\u00A0b'),
+      'a high surrogate alone': ('a\uD83Db', 'a\uFFFDb'),
+      'a low surrogate alone': ('a\uDE00b', 'a\uFFFDb'),
+      'a surrogate pair, which stays': ('a\u{1F600}b', 'a\u{1F600}b'),
+      'U+FFFD, which stays': ('a\uFFFDb', 'a\uFFFDb'),
+      'U+FFFE': ('a\uFFFEb', 'a\uFFFDb'),
+      'U+FFFF': ('a\uFFFFb', 'a\uFFFDb'),
+      'two in a row, one for each': ('\u0001\u0002', '\uFFFD\uFFFD'),
+    };
+    for (final MapEntry(key: what, value: (given, shown)) in cases.entries) {
+      test('is written for $what', () {
+        expect(textOf(TreeErrorDetails(exception: _Says(given))), (shown, ''));
+        expect(
+          textOf(TreeErrorDetails(exception: const _Says(''), context: given)),
+          ('', shown),
+        );
+      });
+    }
+
+    test('is the first line of the message only', () {
+      for (final end in ['\n', '\r\n', '\r']) {
+        expect(textOf(TreeErrorDetails(exception: _Says('one${end}two$end'))), (
+          'one',
+          '',
+        ));
+      }
+    });
+
+    test('is not how a field of the author is written', () {
+      const value = 'a\u001B\uFFFFb';
+      RenderData? root;
+      binding.attachRoot(
+        Document(
+          painter: RecordingPainter((context) => root = context.root),
+          child: const Field('own', value),
+        ),
+      );
+      expect((root! as RenderField).value, value);
+    });
+  });
+}

@@ -80,12 +80,17 @@ looks nothing up: a lookup from `dispose` throws a `StateError`.
 An element that composes one child and shows nothing itself, such as that of a
 stateless, stateful, hook or inherited component or of a provider, **holds** an
 error: one of its own build, and one that rises to it from beneath. It drops
-its whole child, puts an `ErrorComponent` in the place of that child, and
-reports the error to `BuildOwner.reportError`. The rest of the tree is built,
-and `flush()` returns.
+its whole child, puts a stand-in in the place of that child, and reports the
+error to `BuildOwner.reportError`. The rest of the tree is built, and
+`flush()` returns.
 
-- `ErrorComponent` is the counterpart of Flutter's `ErrorWidget`. It has no
-  child and shows nothing, under every renderer. Its `details` are the report.
+- The renderer above says what the stand-in is, through the protected method
+  `RenderOwner.buildErrorComponent`. Beneath a `Document` it is a node named
+  `error-<n>` with the fields `message` and `context`, and beneath the `Stage`
+  of `genesis_typesetting` it is a line of text. With no renderer above it is
+  an `ErrorComponent`, the counterpart of Flutter's `ErrorWidget`, which shows
+  nothing and holds the report as its `details`.
+- A stand-in that fails itself gets an `ErrorComponent`.
 - An error of a hook, such as `State.initState` or
   `State.didChangeDependencies`, is not held by the element it belongs to. It
   rises to the nearest element above that holds. When a flush rebuilds an
@@ -95,7 +100,7 @@ and `flush()` returns.
   An error of a child's hook passes it, so the siblings of that child go too.
   An error of a child's own build stays at the child, and the siblings keep
   their state.
-- Nothing is retried. The stand-in is replaced at the next ordinary rebuild of
+- Nothing is retried. The stand-in is dropped at the next ordinary rebuild of
   the element above it, and what was beneath it is mounted fresh.
 - When a subtree that is dropped had taken a child from another parent by its
   `GlobalKey`, that parent has the child back, with its state, when the flush
@@ -411,8 +416,8 @@ error is reported too schedules none, so a fault that happens every time never
 loops.
 
 A build that throws is reported in the same way, and the frame renders and
-paints: an `ErrorComponent` stands where the build failed, and the rest of the
-tree shows what it built. What an override of `reportError` throws still
+paints: what the renderer puts in place of the failed part is shown, and the
+rest of the tree shows what it built. What an override of `reportError` throws still
 leaves `pump()`, and such a frame schedules no other.
 
 What a failed step left owed asks for no frame. It is served by the next frame
@@ -427,7 +432,7 @@ The base every renderer builds its own vocabulary on:
 | `RenderObject` | a node of a render tree: parent, children, owner, `markNeedsPaint()` | `RenderObject` |
 | `RenderComponent` | configures one: `createRenderObject`, `updateRenderObject` | `RenderObjectWidget` |
 | `RenderElement` | creates it at mount and attaches it under the nearest render object above | `RenderObjectElement` |
-| `RenderOwner` | holds one render tree and what in it is out of date; a renderer subclasses it and paints in `performPaint` | `PipelineOwner` |
+| `RenderOwner` | holds one render tree and what in it is out of date; a renderer subclasses it, paints in `performPaint` and says in `buildErrorComponent` what stands in place of a part whose build threw | `PipelineOwner` |
 
 A render object's children are the render objects of the nearest render
 elements beneath its own, in element order, however many other components
@@ -467,6 +472,10 @@ they write on, and write the whole document in each frame in which it changed.
 They read the tree and nothing else, so the same tree gives the same bytes.
 That also makes the data renderer a test surface: mount a `Document` with a
 `JsonPainter` on a `StringBuffer` and compare what the buffer holds.
+
+A part of a document whose build throws is shown as a node named `error-<n>`,
+whose fields `message` and `context` say what was thrown and where, so a reader
+can tell it from a part that is empty.
 
 `ChangePainter` writes nothing. It keeps a copy of the document as plain
 values, and `take()` says what changed since it was last called:

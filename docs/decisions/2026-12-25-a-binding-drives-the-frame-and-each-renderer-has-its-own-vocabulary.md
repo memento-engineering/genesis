@@ -20,6 +20,7 @@ register:
     - a-state-notifier-provider-is-two-providers-on-the-public-base
     - a-step-that-throws-is-reported-and-buys-one-follow-up-frame
     - a-watch-that-finds-no-provider-does-only-the-spine-lookup
+    - the-renderer-says-what-stands-in-place-of-a-failed-subtree
   bead: "genesis-5vo"
   legacy-id: null
 ---

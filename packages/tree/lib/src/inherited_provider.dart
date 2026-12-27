@@ -112,8 +112,8 @@ abstract class InheritedProvider<T> extends Component
 /// with what is between the two. When the provider was built only because a
 /// value it watched changed, the error is reported, the provider stays, and
 /// the hook runs again at its next rebuild. An error of [buildWithChild] is
-/// held by the provider, which stays with its value: an `ErrorComponent`
-/// stands in place of what it describes.
+/// held by the provider, which stays with its value: a stand-in
+/// takes the place of what it describes.
 ///
 /// **When a change takes effect.** A change made inside [initState],
 /// [didUpdateComponent], [didChangeDependencies] or [buildWithChild] takes

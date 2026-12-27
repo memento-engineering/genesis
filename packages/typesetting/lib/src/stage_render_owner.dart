@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:genesis_tree/genesis_tree.dart';
 import 'package:genesis_tree/rendering.dart';
 import 'package:meta/meta.dart';
@@ -7,6 +9,7 @@ import 'cell_grid.dart';
 import 'frame_record.dart';
 import 'rect.dart';
 import 'render_region.dart';
+import 'text.dart';
 
 /// Holds the render tree of one [Stage]: its surface, what in it is out of
 /// date, and the record of its last frame.
@@ -221,6 +224,27 @@ class StageRenderOwner extends RenderOwner {
         requestPaint(root);
       }
     }
+  }
+
+  /// A [Text] that says what the tree was doing and the first line of the
+  /// exception's text, such as `building Counter#4: Bad state: no value`.
+  ///
+  /// It is one line, cut to the width as any [Text] is. An exception that
+  /// throws when it is asked for its text is named by its type.
+  @override
+  @protected
+  Component buildErrorComponent(TreeErrorDetails details) {
+    final exception = details.exception;
+    String text;
+    try {
+      text = exception.toString();
+    } catch (_) {
+      // An answer that throws would cost more of the tree than the failed part.
+      text = '${exception.runtimeType}';
+    }
+    final message = const LineSplitter().convert(text).firstOrNull ?? '';
+    final context = details.context;
+    return Text(context == null ? message : '$context: $message');
   }
 
   @override

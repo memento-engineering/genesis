@@ -239,9 +239,11 @@ class BuildOwner {
   /// handle no errors.
   ///
   /// A build that throws is one of them. The element that was building holds
-  /// it when it has one child and shows nothing itself, and shows an
-  /// `ErrorComponent` with the same report; an error that no element holds is
-  /// caught by [flush], and nothing is put in its place. So is a [GlobalKey]
+  /// it when it has one child and shows nothing itself, and puts a stand-in in
+  /// the place of that child. The renderer above that element chooses the
+  /// stand-in from the same report, and with no renderer above it is an
+  /// `ErrorComponent`. An error that no element holds is caught by [flush],
+  /// and nothing is put in its place. So is a [GlobalKey]
   /// found at two places when the tree is finalized.
   ///
   /// It is called once for each report, in the order the errors were caught,
@@ -871,7 +873,7 @@ class BuildOwner {
   /// Mounts [component] as the root element of this owner's tree.
   ///
   /// An error of a build is held where it was thrown, by the nearest element
-  /// that has one child and shows nothing itself: an `ErrorComponent` stands
+  /// that has one child and shows nothing itself: a stand-in is put
   /// in the place of that child, the error is reported, and this returns. The
   /// root is such an element when it is a stateless or a stateful component,
   /// a hook component, an inherited one, a provider or a `Nest`.
@@ -1095,7 +1097,7 @@ class BuildOwner {
   /// A flush always finishes: every dirty element is built and what was
   /// dropped is unmounted, whatever a build throws. An error of a build is
   /// reported. The element that was building holds it when it has one child
-  /// and shows nothing itself, and shows an `ErrorComponent`; an error of a
+  /// and shows nothing itself, and puts a stand-in beneath it; an error of a
   /// hook, such as `State.initState`, is held by the nearest such element
   /// above. An error that no element holds, such as one of a
   /// `State.didChangeDependencies` that runs because a watched value changed,

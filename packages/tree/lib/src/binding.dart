@@ -33,9 +33,9 @@ import 'render_tree.dart';
 /// [pump] runs a frame at once, which is what a test calls.
 ///
 /// A build, a render step, a paint step or a mark held with [deferMark] that
-/// throws is reported to [BuildOwner.reportError], and the frame goes on. An
-/// `ErrorComponent` stands where a build failed, and the rest of the tree is
-/// built, rendered and painted in that frame. When a render or paint step
+/// throws is reported to [BuildOwner.reportError], and the frame goes on. A
+/// stand-in is put where a build failed, and the rest of the tree is built,
+/// rendered and painted in that frame. When a render or paint step
 /// throws, the other renderers get their turn and nothing is drawn in its
 /// place. A frame in which an error was reported schedules at most one
 /// follow-up frame, for what was marked during it, and a follow-up in which
@@ -124,8 +124,8 @@ class TreeBinding {
   /// in it has painted once when this returns.
   ///
   /// Throws [StateError] when a root is attached already. A build that throws
-  /// does not fail the mount: an `ErrorComponent` stands where it failed, it is
-  /// reported, and this returns. The mount throws when an error reaches the
+  /// does not fail the mount: a stand-in takes its place, it is reported, and
+  /// this returns. The mount throws when an error reaches the
   /// root with no element on its way that holds it, as [BuildOwner.mountRoot]
   /// describes: from the `State.initState` of the root, for example. Then
   /// nothing stays mounted and the error is rethrown. When the mount succeeds
@@ -370,9 +370,9 @@ class TreeBinding {
   /// **What it reports.** A build, a render step, a paint step or a mark held
   /// with [deferMark] that throws is reported to [BuildOwner.reportError], one
   /// report for each, and so is a [GlobalKey] left at two places. The render
-  /// and paint steps run also when a build failed, and show the tree with an
-  /// `ErrorComponent` where it failed. Every other renderer and every other mark still gets
-  /// its turn, and nothing is drawn in place of a paint that threw. These
+  /// and paint steps run also when a build failed, and show the tree with a
+  /// stand-in where it failed. Every other renderer and every other mark still
+  /// gets its turn, and nothing is drawn in place of a paint that threw. These
   /// reports, and those of the errors the tree caught, are delivered last,
   /// after the paint step, also in a frame that throws. All of them are
   /// delivered when this returns.

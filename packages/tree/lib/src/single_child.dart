@@ -279,7 +279,7 @@ class Nest extends Component implements SingleChildComponent {
 ///
 /// It holds an error like every element with one child that shows nothing
 /// itself: a chain without a leaf, and an error that rises from the chain, put
-/// an `ErrorComponent` in the place of the whole chain and are reported.
+/// a stand-in in the place of the whole chain and are reported.
 class NestElement extends Element
     with SingleChildElementMixin, HoldingElementMixin {
   /// Creates the element for [component].

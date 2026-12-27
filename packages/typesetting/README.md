@@ -133,10 +133,11 @@ reports an error too schedules none. Nothing is retried by itself. The regions
 a frame did not reach stay dirty and are painted by the next frame that runs:
 the next change asks for one, and so does `binding.scheduleFrame()`.
 
-A component whose build throws shows an `ErrorComponent`, which draws nothing,
-in place of what it built before. The error is reported to
-`BuildOwner.reportError`, `pump()` returns, and the rest of the stage is drawn
-in that frame. Its next build that returns shows the component
+A component whose build throws shows one line of text in place of what it built
+before: the context and the message of the error, such as
+`building Counter#4: Bad state: no value`, cut to the width. The error is
+reported to `BuildOwner.reportError`, `pump()` returns, and the rest of the
+stage is drawn in that frame. Its next build that returns shows the component
 again.
 
 The stage is write-only. Screen setup and teardown (clearing, parking the
