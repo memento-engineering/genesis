@@ -62,9 +62,10 @@ updates already bounds that call, and it is read like this:
 * When the error of a hook rises to a holder, the provider is dropped and
   made fresh. The new provider has a new state, so
   the failed hook of the dropped state never runs again.
-  There is one exception: a parent takes the provider by its `GlobalKey`
-  before the tree is finalized, as by D5 the parent that lost it to a failed
-  move does. The provider then keeps its state, and the hook runs again on it.
+  There is one exception: a parent takes the provider, or a dropped element
+  that contains it, by its `GlobalKey` before the tree is finalized, as by D5
+  the parent that lost it to a failed move does. The provider then keeps its
+  state, and the hook runs again on it.
 * The call still holds, also when there is a holder above, for
   a hook that threw when the provider was rebuilt from the dirty queue.
   By D4 that error is reported, and the provider stays.
@@ -90,8 +91,8 @@ updates already bounds that call, and it is read like this:
 
 A `Provider` beneath a holder that is given the other kind, holds its own
 refusal and stays mounted, or a failed hook that runs again on the state of a
-provider that a holder dropped and that no parent took by its `GlobalKey`
-before the tree was finalized.
+provider that a holder dropped, when no parent took that provider, or a dropped
+element that contains it, by its `GlobalKey` before the tree was finalized.
 
 ### Confirmation
 
