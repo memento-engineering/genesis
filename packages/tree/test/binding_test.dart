@@ -140,10 +140,6 @@ class Counter extends StateNotifier<int> {
   void set(int value) => state = value;
 }
 
-class Service {
-  const Service();
-}
-
 /// Runs [body] and the microtasks it leaves, and returns the errors that
 /// reached the zone.
 Future<List<Object>> uncaughtErrorsOf(void Function() body) async {
@@ -507,43 +503,6 @@ void main() {
       expect(shown, 2);
     });
   });
-
-  for (final watcherFirst in [true, false]) {
-    final order = watcherFirst ? 'before' : 'after';
-    test('a provider that mounts during a build rebuilds a parked watcher in '
-        'the next frame, with the watcher $order it', () {
-      final host = Handle();
-      final parked = Handle();
-      var provide = false;
-      final mounting = Probe(
-        host,
-        (_) => provide
-            ? const Provider<Service>.value(Service(), child: _empty)
-            : _empty,
-      );
-      final watcher = Probe(parked, (context) {
-        context.watch<Service?>();
-        return _empty;
-      });
-      final binding = TreeBinding()
-        ..attachRoot(
-          ProviderScope(
-            child: Row(
-              watcherFirst ? [watcher, mounting] : [mounting, watcher],
-            ),
-          ),
-        );
-      addTearDown(binding.dispose);
-      expect(parked.builds, 1);
-
-      provide = true;
-      host.mark();
-      binding.pump();
-      expect(parked.builds, 1);
-      binding.pump();
-      expect(parked.builds, 2);
-    });
-  }
 
   group('the root', () {
     test('has painted once when attachRoot returns, and no frame is left '

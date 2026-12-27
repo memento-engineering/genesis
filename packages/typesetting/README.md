@@ -221,7 +221,9 @@ dart run tool/print_snapshots.dart               # regenerate test snapshots
 - **Input handling / raw mode** — this surface is write-only.
 - **Resize / terminal-size detection** — fixed W×H; no `ESC[?…` queries by
   design (pipe-safety). A `Stage`'s grid is fixed at mount.
-- **CJK / combining-character width** — one rune == one column today.
+- **Two-column characters** — one grapheme cluster takes one cell, even for a
+  character the terminal shows two columns wide (most emoji, East Asian wide
+  characters). Only this width is deferred.
 - **Scroll-region optimizations** (`ESC[S` etc.) — the diff is per-cell;
   scrolling a pane changes every cell in it.
 - **Truecolor** (`38;2;r;g;b`) — 256-color only today; trivial extension.

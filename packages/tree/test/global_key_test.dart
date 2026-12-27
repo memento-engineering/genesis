@@ -128,9 +128,8 @@ void main() {
   late _HostState host;
   late List<String> log;
 
-  Element mount(Component Function() describe) => owner.mountRoot(
-    ProviderScope(child: _Host(describe, (state) => host = state)),
-  );
+  Element mount(Component Function() describe) =>
+      owner.mountRoot(_Host(describe, (state) => host = state));
 
   setUp(() {
     owner = BuildOwner();

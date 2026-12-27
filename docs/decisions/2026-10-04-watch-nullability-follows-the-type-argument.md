@@ -16,7 +16,8 @@ register:
   obsoletes: []
   updates: []
   obsoleted-by: null
-  updated-by: []
+  updated-by:
+    - a-watch-that-finds-no-provider-does-only-the-spine-lookup
   bead: null
   legacy-id: null
 ---

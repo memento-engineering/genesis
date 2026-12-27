@@ -413,8 +413,8 @@ void main() {
     });
   });
 
-  test('a provider that mounts between frames takes one frame, and one more '
-      'for the watcher that waited', () async {
+  test('a provider that a frame puts above a keyed watcher gives it the value '
+      'within two frames', () async {
     final host = _Handle();
     final seen = <int?>[];
     // One instance, so that only its own mark rebuilds the watcher.
@@ -426,13 +426,11 @@ void main() {
       },
     );
     binding.attachRoot(
-      ProviderScope(
-        child: _Probe(
-          handle: host,
-          onBuild: (_) => host.builds.isEven
-              ? Provider<int>.value(7, child: watcher)
-              : watcher,
-        ),
+      _Probe(
+        handle: host,
+        onBuild: (_) => host.builds.isEven
+            ? Provider<int>.value(7, child: watcher)
+            : watcher,
       ),
     );
     await pumpEventQueue();
