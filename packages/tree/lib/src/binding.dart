@@ -523,6 +523,9 @@ class TreeBinding {
       running = 'the root is being mounted';
     } else if (_detaching) {
       running = 'the tree is being taken down';
+    } else if (owner.isDelivering) {
+      // By a call on the owner itself, such as a direct finalizeTree.
+      running = 'a caught error is being reported';
     } else if (owner.isRunning) {
       // A reconcile outside a frame, such as a direct Element.update.
       running = 'an element is building or being unmounted';

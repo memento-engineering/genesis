@@ -112,6 +112,16 @@ Matcher _stateError(String message) => isA<StateError>().having(
   contains(message),
 );
 
+/// What [call] throws, or null.
+Object? _errorOf(void Function() call) {
+  try {
+    call();
+  } catch (error) {
+    return error;
+  }
+  return null;
+}
+
 void main() {
   group('a pump', () {
     test('delivers what its build step filed after its paint step', () {
@@ -284,6 +294,16 @@ void main() {
       );
     }
 
+    test('may not call pump in a delivery outside a frame either', () {
+      final scene = _Scene()..attach();
+      Object? refusal;
+      scene
+        ..onReport = (() => refusal = _errorOf(scene.binding.pump))
+        ..file('filed')
+        ..finalizeTree();
+      expect(refusal, _stateError('a caught error is being reported'));
+    });
+
     test('may call neither pump nor flush', () {
       final scene = _Scene()..attach();
       scene
@@ -327,6 +347,18 @@ void main() {
       expect(scene.errors, isEmpty);
     });
 
+    test('whose mount throws leaves the owner free to deliver', () {
+      final scene = _Scene()..onBuild = (() => throw StateError('build'));
+      expect(
+        () => scene.binding.attachRoot(scene.root),
+        throwsA(_stateError('build')),
+      );
+      scene
+        ..file('filed')
+        ..flush();
+      expect(scene.takeExceptions(), ['filed']);
+    });
+
     test('whose override throws keeps the root attached', () {
       final scene = _Scene();
       scene
@@ -346,29 +378,41 @@ void main() {
     ('dispose', (binding) => binding.dispose()),
   ]) {
     group(name, () {
-      for (final throws in [false, true]) {
+      for (final (throws, overrideThrows) in [
+        (false, false),
+        (true, false),
+        (true, true),
+      ]) {
         test('delivers once, when the tree is down'
-            '${throws ? ', and then throws the error of a disposal' : ''}', () {
+            '${throws ? ', and then throws the error of a disposal' : ''}'
+            '${overrideThrows ? ', and not that of an override' : ''}', () {
           final scene = _Scene()..attach();
+          // Checked outside the override, whose errors may be dropped.
+          final seen = <Object?>[];
           scene
             ..onDispose = () {
               scene.file('filed');
               if (throws) throw StateError('dispose');
             }
             ..onReport = () {
-              expect(scene.binding.rootElement, isNull);
-              expect(scene.hasRoot, isFalse);
-              expect(scene.binding.pump, throwsStateError);
-              expect(
-                scene.flush,
-                throwsA(_stateError('the tree is being taken down')),
-              );
+              seen
+                ..add(scene.binding.rootElement)
+                ..add(scene.hasRoot)
+                ..add(_errorOf(scene.binding.pump))
+                ..add(_errorOf(scene.flush));
+              if (overrideThrows) throw StateError('override');
             };
           if (throws) {
             expect(() => call(scene.binding), throwsA(_stateError('dispose')));
           } else {
             call(scene.binding);
           }
+          expect(seen, [
+            isNull,
+            isFalse,
+            isStateError,
+            _stateError('the tree is being taken down'),
+          ]);
           expect(scene.takeExceptions(), ['filed']);
           call(scene.binding);
           expect(scene.errors, isEmpty);

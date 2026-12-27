@@ -254,6 +254,10 @@ class BuildOwner {
     }
   }
 
+  /// Package-internal: whether reports are being delivered.
+  @internal
+  bool get isDelivering => _delivering != null;
+
   // Whether a call made now is the one that delivers when it is over.
   bool get _isOutermostCall => !isRunning && !holdsReports;
 
