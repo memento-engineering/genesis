@@ -739,7 +739,7 @@ Each change runs through the docket when the beads are built, with the owner in
 
 ## 12. The order of work
 
-Each row is one bead, filed after the owner approves this document. Each leaves the whole
+Each row is one bead. Each leaves the whole
 workspace passing, so a bead carries the tests and the in-repository drivers it changes.
 
 | # | Bead | Depends on | Sections |
@@ -751,8 +751,21 @@ workspace passing, so a bead carries the tests and the in-repository drivers it 
 | 5 | `RenderOwner.buildErrorComponent`, with the data renderer's and typesetting's stand-ins | 4 | 6 |
 | 6 | The README of `genesis_tree`, the CHANGELOG and the versions | 2 to 5 | all |
 
-In other repositories, each in its own store: the grid's station and `runGrid` report through
-an owner; lenny, when it moves to this version.
+Filed on 2026-12-26 in the genesis store, each deferred and blocked on genesis-7wr:
+
+| # | Bead |
+|---|---|
+| 1 | genesis-pv2 |
+| 2 | genesis-2pc |
+| 3 | genesis-3jo |
+| 4 | genesis-te0 |
+| 5 | genesis-w75 |
+| 6 | genesis-p2u |
+| release node, done with the owner | genesis-b61 |
+
+In other repositories, each in its own store, as deferred drafts: grid-ehd9, the grid's station
+and `runGrid` report through an owner, which waits on the release node; lenny-i8h30, the strike
+that a failing extension never counts today.
 
 The provider design's `InheritedProviderElement` (genesis-4ib) has one child and is not a
 render element, so it holds. Whichever of the two is built second adds the tries to it.
