@@ -35,6 +35,20 @@ class _OnBuild extends StatelessComponent {
   }
 }
 
+/// Calls [onBuild] in each build, and holds [child].
+class _Above extends StatelessComponent {
+  const _Above(this.onBuild, this.child);
+
+  final void Function(BuildContext context) onBuild;
+  final Component child;
+
+  @override
+  Component build(BuildContext context) {
+    onBuild(context);
+    return child;
+  }
+}
+
 /// Calls [onDispose] when its state is disposed.
 class _OnDispose extends StatefulComponent {
   const _OnDispose(this.onDispose, {super.key});
@@ -327,15 +341,54 @@ void main() {
       expect(announced, 1);
     });
 
-    test('a second flush that throws announces what was marked during it, and '
-        'its own error leaves the call', () {
+    test('a second one holds back the call for a mark in its build pass, and '
+        'one that reports nothing makes it', () {
       var announced = 0;
+      var reports = true;
+      HostState? beneath;
+      late BuildContext above;
+      final owner = _CallbackOwner((_) => above.markNeedsRebuild());
+      addTearDown(owner.dispose);
+      owner
+        ..mountRoot(
+          _Above((context) {
+            above = context;
+            if (beneath == null) return;
+            // The dirty set is empty here, so this is announced on its edge.
+            beneath!.show(const Leaf('next'));
+            if (reports) owner.fileError(_report('filed'));
+          }, Host(const Leaf('first'), (state) => beneath = state)),
+        )
+        ..onNeedsFlush = () => announced++;
+      int announcedBy(void Function() call) {
+        announced = 0;
+        call();
+        return announced;
+      }
+
+      expect(announcedBy(above.markNeedsRebuild), 1);
+      // Once in the build pass, and once for what the override marked.
+      expect(announcedBy(owner.flush), 2);
+      expect(announcedBy(owner.flush), 0);
+      expect(owner.needsFlush, isTrue);
+      reports = false;
+      expect(announcedBy(owner.flush), 1);
+      expect(owner.needsFlush, isFalse);
+    });
+
+    test('a second flush that throws announces what was marked during it, and '
+        'its own error leaves the call, not that of the callback', () {
+      var announced = 0;
+      var failing = false;
       late HostState host;
       final owner = _CallbackOwner();
       addTearDown(owner.dispose);
       owner
         ..mountRoot(Host(const Leaf('first'), (state) => host = state))
-        ..onNeedsFlush = () => announced++;
+        ..onNeedsFlush = () {
+          announced++;
+          if (failing) throw StateError('callback');
+        };
       Component filing(String name) =>
           _OnBuild(() => owner.fileError(_report(name)));
 
@@ -348,9 +401,15 @@ void main() {
           throw StateError('override');
         };
       announced = 0;
+      failing = true;
       expect(owner.flush, throwsA(_stateError('override')));
       expect(announced, 1);
       expect(_exceptions(owner.errors), ['one', 'two']);
+
+      // The callback scheduled nothing, so the next mark calls it again.
+      failing = false;
+      host.show(const Leaf('better'));
+      expect(announced, 2);
     });
   });
 

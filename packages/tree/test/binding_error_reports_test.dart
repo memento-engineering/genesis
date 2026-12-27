@@ -447,6 +447,37 @@ void main() {
       expect(scene.takeExceptions(), [_stateError('one'), _stateError('two')]);
     });
 
+    // What a held mark, or the override that gets its error, marks outside a
+    // frame. The frame it asks for is no follow-up: that one fails too, and
+    // still buys its own.
+    for (final byOverride in [false, true]) {
+      test('what ${byOverride ? 'an override' : 'a held mark'} marks when a '
+          'held mark throws outside a frame gets an ordinary frame', () async {
+        final scene = _Scene()..attach();
+        scene
+          ..onPaint = () {
+            if (scene.paints > 10) return;
+            scene.change();
+            throw StateError('painter');
+          }
+          ..onReport = () {
+            scene.onReport = null;
+            if (byOverride) scene.change();
+          }
+          ..binding.deferMark(() {
+            if (!byOverride) scene.change();
+            throw StateError('mark');
+          });
+        await pumpEventQueue();
+        expect((scene.builds, scene.paints, scene.frames), (2, 2, 2));
+        expect(scene.takeExceptions(), [
+          _stateError('mark'),
+          _stateError('painter'),
+          _stateError('painter'),
+        ]);
+      });
+    }
+
     test('a painter that marks and throws in every paint paints '
         'twice', () async {
       final scene = _Scene()..attach();
@@ -469,6 +500,53 @@ void main() {
         ..binding.scheduleFrame();
       await pumpEventQueue();
       expect((scene.paints, scene.frames), (3, 3));
+    });
+
+    group('a painter that marks and throws in every paint', () {
+      late _Scene scene;
+      setUp(() {
+        scene = _Scene()..attach();
+        scene.onPaint = () {
+          if (scene.paints > 10) return;
+          scene.change();
+          throw StateError('painter');
+        };
+      });
+
+      test('leaves the next setState to schedule a frame', () async {
+        scene
+          ..change()
+          ..binding.pump();
+        await pumpEventQueue();
+        expect((scene.paints, scene.frames), (2, 2));
+
+        scene
+          ..onPaint = null
+          ..change();
+        await pumpEventQueue();
+        expect((scene.paints, scene.frames), (3, 3));
+      });
+
+      test('gets no third frame when a pump overtakes the follow-up', () async {
+        scene
+          ..change()
+          ..binding.pump()
+          ..binding.pump();
+        await pumpEventQueue();
+        expect((scene.paints, scene.frames), (2, 2));
+      });
+
+      test('gets a follow-up for the first frame of the next root, when '
+          'detachRoot ended the one that was scheduled', () async {
+        scene
+          ..change()
+          ..binding.pump()
+          ..binding.detachRoot()
+          ..binding.attachRoot(scene.root);
+        expect((scene.paints, scene.frames), (2, 2));
+        await pumpEventQueue();
+        expect((scene.paints, scene.frames), (3, 3));
+      });
     });
 
     test('an override that marks after a failed paint gets one follow-up '
@@ -627,6 +705,34 @@ void main() {
       await pumpEventQueue();
       expect(scene.frames, 2);
       expect(second.needsFlush, isFalse);
+    });
+
+    test('a children list marked after the step that failed gets one follow-up '
+        'frame', () async {
+      final scene = _Scene();
+      final failing = _FlushingOwner(null);
+      void Function()? onPaint;
+      final later = PaintingRenderOwner((_) => onPaint?.call());
+      scene.binding.attachRoot(
+        _Group([_Surface(renderOwner: failing), _Surface(renderOwner: later)]),
+      );
+      scene.frames = 0;
+      failing.onFlush = () {
+        failing.onFlush = null;
+        throw StateError('render');
+      };
+      onPaint = () {
+        onPaint = null;
+        failing.markAllChildrenDirty();
+      };
+
+      later.root!.markNeedsPaint();
+      scene.binding.pump();
+      expect(scene.takeErrors(), hasLength(1));
+      expect(failing.needsFlush, isTrue);
+      await pumpEventQueue();
+      expect(scene.frames, 2);
+      expect(failing.needsFlush, isFalse);
     });
 
     group('a mark a painter deferred runs in the frame that fails', () {

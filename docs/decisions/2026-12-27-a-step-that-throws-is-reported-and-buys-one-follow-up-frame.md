@@ -76,9 +76,11 @@ that reports an error schedules none. What a failed step left owed asks for no
 frame, also where it was marked earlier in the same frame, before that step
 began. An explicit request for a frame counts as a mark.
 
-**D4. What a frame still throws.** A frame throws what its build or a disposal
-throws, a refusal of a call at the wrong time, and the error of a report
-handler. Such a frame schedules none.
+**D4. What a frame still throws.** A frame throws what its build throws, a key
+left at two places, a refusal of a call at the wrong time, and the error of a
+report handler. Such a frame schedules none. The error of a disposal is not
+among these. It is a report, so the bound of D3 holds for its frame, and that
+of D5 for its flush.
 
 **D5. An owner without a binding keeps the same bound.** A flush that reported
 announces once for what was marked during it. The next flush, when it reports
@@ -147,6 +149,10 @@ How each entry this one updates is read from now on:
 
 genesis#a-caught-tree-error-is-reported-to-the-owner-at-the-end-of-the-call is
 not amended. Its D4, D7 and D8 are kept.
+
+genesis#an-error-at-unmount-is-reported-and-every-unmount-still-runs is not
+amended either. It rules that the error of a disposal is reported, and this
+entry rules what a frame or a flush with a report schedules.
 
 ### Consequences
 

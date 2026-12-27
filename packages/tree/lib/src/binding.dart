@@ -370,16 +370,18 @@ class TreeBinding {
   ///
   /// **What it throws**, once the frame is over, and the first of them only:
   ///
-  /// - What [BuildOwner.flush] throws: the error of a build or a disposal.
-  ///   The tree is half reconciled then, so no renderer is brought up to date
-  ///   or painted in this frame. The next frame makes every children list
-  ///   again.
+  /// - What [BuildOwner.flush] throws: the error of a build, or of a
+  ///   [GlobalKey] left at two places. The tree may be half reconciled then,
+  ///   so no renderer is brought up to date or painted in this frame. The
+  ///   next frame makes every children list again. The error of a disposal is
+  ///   reported and is not among these.
   /// - What an override of [BuildOwner.reportError] throws. The reports that
   ///   are left are still delivered.
   /// - A [StateError] when it is called from inside a frame, or while the
   ///   tree is being mounted or taken down. No frame runs then.
   ///
-  /// **What it schedules.** A fault that happens every time never loops:
+  /// **What it schedules.** A fault that happens every time never loops, but
+  /// for the long chain of held marks described last:
   ///
   /// - A frame that reports no error and leaves a build or a paint owed
   ///   schedules the next one.
@@ -393,7 +395,9 @@ class TreeBinding {
   ///   served by the next frame that is asked for from outside.
   ///
   /// A mark held with [deferMark] while a frame runs that throws or reports
-  /// runs inside that frame, so it asks for no frame of its own.
+  /// runs inside that frame, so it asks for no frame of its own. So does a
+  /// mark that this one holds in turn. A longer chain waits for its microtask,
+  /// and what is marked there asks for an ordinary frame, outside this bound.
   void pump() {
     _checkNotDisposed('pump');
     _checkNotRunning('pump');

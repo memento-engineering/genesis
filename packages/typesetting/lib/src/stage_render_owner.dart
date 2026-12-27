@@ -25,7 +25,10 @@ import 'render_region.dart';
 ///
 /// A repaint or a relayout asked for while the stage paints, by a painter,
 /// by the sink or by `onFrame`, is not dropped: it is served by one
-/// follow-up frame, into which every such request coalesces.
+/// follow-up frame, into which every such request coalesces. When the frame
+/// throws, or when an error is reported in it and it is itself the follow-up
+/// of a frame that reported one, it gets no follow-up. The request then stays
+/// owed until something else asks for a frame.
 ///
 /// When a step throws, the binding reports the error to the build owner,
 /// through `BuildOwner.reportError`, and the frame goes on. Regions the
