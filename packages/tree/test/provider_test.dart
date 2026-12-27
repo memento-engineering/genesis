@@ -168,7 +168,11 @@ final class _Slots extends MultiChildComponent {
 /// that lands the watch-calling element itself in the owner's drained set, as
 /// opposed to being force-rebuilt by a parent's update cascade.
 final class _PokableWatch extends StatefulComponent {
-  const _PokableWatch({required this.onCreate, required this.values});
+  const _PokableWatch({
+    required this.onCreate,
+    required this.values,
+    super.key,
+  });
 
   final void Function(_PokableWatchState state) onCreate;
   final List<String?> values;
@@ -917,6 +921,101 @@ void main() {
       watcher.poke();
       owner.flush();
       expect(values, [null, null], reason: 'a sibling is not an ancestor');
+    });
+
+    test('a keyed watcher moved beneath a provider keeps its State and reads '
+        'the value, and reads null when it is moved out', () {
+      final values = <String?>[];
+      final states = <_PokableWatchState>[];
+      late _HostState host;
+      final owner = BuildOwner();
+      addTearDown(owner.dispose);
+      final watcher = _PokableWatch(
+        key: GlobalKey(),
+        onCreate: states.add,
+        values: values,
+      );
+
+      owner.mountRoot(
+        _Host(onCreate: (state) => host = state, describe: () => watcher),
+      );
+      expect(values.last, isNull);
+
+      host.swap(
+        () => Provider<_Value>.value(const _Value('above'), child: watcher),
+      );
+      owner.flush();
+      expect(values.last, 'above');
+
+      host.swap(() => watcher);
+      owner.flush();
+      expect(values.last, isNull);
+      expect(states, hasLength(1));
+    });
+
+    test('a keyed provider that a rebuild moves keeps the States beneath it '
+        'and they read its value', () {
+      final values = <String?>[];
+      final states = <_PokableWatchState>[];
+      late _HostState host;
+      final owner = BuildOwner();
+      addTearDown(owner.dispose);
+      final provider = Provider<_Value>(
+        key: GlobalKey(),
+        create: (_) => const _Value('moved'),
+        child: _PokableWatch(onCreate: states.add, values: values),
+      );
+      Component Function() place({required bool first}) =>
+          () => _Slots([
+            _Slots([if (first) provider]),
+            _Slots([if (!first) provider]),
+          ]);
+
+      owner.mountRoot(
+        _Host(onCreate: (state) => host = state, describe: place(first: true)),
+      );
+      expect(values, ['moved']);
+
+      // There and back: one move drops the old place before the new one is
+      // built, the other builds the new place first.
+      for (final first in [false, true]) {
+        values.clear();
+        host.swap(place(first: first));
+        owner.flush();
+        expect(values, isNotEmpty, reason: 'a moved watcher reads again');
+        expect(values.last, 'moved');
+
+        values.clear();
+        states.single.poke();
+        owner.flush();
+        expect(values, ['moved']);
+      }
+      expect(states, hasLength(1));
+    });
+
+    test('a provider put before a keyed provider in a Nest lets the leaf read '
+        'both values', () {
+      final values = <Object?>[];
+      late _HostState host;
+      final owner = BuildOwner();
+      addTearDown(owner.dispose);
+      final leaf = _WatchBoth(values);
+      final p = Provider<_Value>.value(const _Value('p'), key: GlobalKey());
+      const x = Provider<_Other>.value(_Other('x'));
+
+      owner.mountRoot(
+        _Host(
+          onCreate: (state) => host = state,
+          describe: () => Nest(children: [p], child: leaf),
+        ),
+      );
+      expect(values, ['p', null]);
+
+      values.clear();
+      host.swap(() => Nest(children: [x, p], child: leaf));
+      owner.flush();
+      expect(values, hasLength(greaterThanOrEqualTo(2)));
+      expect(values.sublist(values.length - 2), ['p', 'x']);
     });
   });
 
