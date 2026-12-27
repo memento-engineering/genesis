@@ -1,11 +1,12 @@
 # A build that throws is held to its subtree and reported
 
-**Status:** draft for the owner's approval. Nothing is built from it until he approves it.
+**Status:** approved by the owner on 2026-12-26, with four rulings on the third draft (section 1).
+It is built from the beads of section 12.
 **Bead:** genesis-h23.
 **Date:** 2026-12-26.
 **Author:** drafted by an AI with Nico Spencer in the design session of 2026-12-26. His rulings
-are listed in section 1. Everything else is a proposal. Section 13 lists what is open for him
-and the proposals that no ruling covers.
+are listed in section 1. Section 13 lists the four points he ruled with the third draft and
+the proposals he approved with the document.
 **Read against:**
 
 | What | Version | Commit |
@@ -52,8 +53,19 @@ Q1 is the alternative that was put to him, not the recommendation, which was to 
 error at the element's own slot in its parent.
 
 Q8 was put to him with an incomplete account of Flutter, and the review found that the ruling
-needs one exemption to hold. Section 8 gives both. The review also found a cost of the ruling
-on Q5 that he was not told (section 7). Section 13 asks him to confirm both.
+needs one exemption to hold (section 8). The review also found a cost of the ruling on Q5 that
+he had not been told (section 7).
+
+With the third draft (`fca3da3`) four points were put to him, each with one recommendation,
+and he was asked whether he approves the document. His answer, whole: "i approve your
+recommendations and the doc".
+
+| Point | Ruling |
+|---|---|
+| Q8, again | A root's mount still throws when an error reaches the root with no element that holds on the way. The binding's own wrapper is exempt from holding. |
+| Q5, the follow-up frame | Changed. A frame that reported an error may schedule one frame, and a frame scheduled that way that reports an error schedules none. |
+| The default report | Kept. It hands the error to the zone as uncaught, and a driver that catches today brings an owner of its own. |
+| A keyed element on its way to a place whose build threw | It loses its state. |
 
 ## 2. What happens today
 
@@ -382,13 +394,14 @@ finalize".
 `flush` still throws for a call at the wrong time, and when a `reportError` override throws
 (section 5).
 
-**The owner keeps the bound of section 7.** A flush that reported an error does not announce
-(`onNeedsFlush`) for what was marked during it. Those marks stay owed, and are announced with
-the next mark made outside a flush. Without this a driver that flushes whenever the owner
-announces would flush without end: a holder's rebuild mounts its subtree fresh, so a child
-whose `dispose` or `initState` marks the holder, beside a sibling that throws, marks it again
-in every flush. The second draft's prototype ran to its cap of 2,000 flushes; today it runs
-once.
+**The owner keeps the bound of section 7.** A flush that reported an error announces
+(`onNeedsFlush`) once for what was marked during it. The flush that comes next, when it
+reports an error too, announces nothing for what was marked during it: those marks stay owed,
+and are announced with the next mark made outside a flush. Without this a driver that flushes
+whenever the owner announces would flush without end: a holder's rebuild mounts its subtree
+fresh, so a child whose `dispose` or `initState` marks the holder, beside a sibling that
+throws, marks it again in every flush. The second draft's prototype ran to its cap of 2,000
+flushes; today it runs once.
 
 ### 4.4 Nothing retries (Q4)
 
@@ -609,19 +622,19 @@ abstract class RenderOwner {
   served by the next frame.
 - **Marks.** An error from a mark the binding held for the frame (`deferMark`) is reported the
   same way.
-- **Schedule.** **A frame in which any error was reported schedules no frame by itself.** What
-  was marked during it, by the build, by a hook, or by a `reportError` override, stays owed
-  and is served by the next frame that something else asks for. This is the bound of D1 of
-  `genesis#typesetting-split-build-calls-made-without-the-owner`, kept for every kind of
-  error, and the owner keeps the same bound for a flush (4.3). It is needed for a held build
-  error too: a holder's rebuild mounts its subtree fresh, so a child whose `initState` marks
-  the holder, beside a sibling that throws, would otherwise run frames without end. The first
-  draft's prototype did.
-- **What that costs.** A part of the tree that is in order waits with the rest. A
-  `reportError` override that calls `setState` on a banner does not see the banner built
-  until something else asks for a frame: on the second draft's prototype it showed 0 of 1
-  errors. Section 13 puts the alternative to the owner: such a frame may schedule one frame,
-  and a frame scheduled that way that reports an error schedules none.
+- **Schedule.** **A frame that reported an error may schedule one frame, and no more.** What
+  was marked during it, by the build, by a hook, or by a `reportError` override, is served by
+  one frame that it schedules. When that frame reports an error too, it schedules none: what
+  was marked during it stays owed and is served by the next frame that something else asks
+  for. The owner keeps the same bound for a flush (4.3).
+- **Why one.** With none, a part of the tree that is in order waits with the rest: a
+  `reportError` override that calls `setState` on a banner showed 0 of 1 errors on the second
+  draft's prototype until something else asked for a frame. With no bound, a holder's rebuild
+  mounts its subtree fresh, so a child whose `initState` marks the holder, beside a sibling
+  that throws, runs frames without end, as the first draft's prototype did.
+- This replaces the bound of D1 of
+  `genesis#typesetting-split-build-calls-made-without-the-owner`, under which a frame that
+  threw scheduled none. A painter that marks its tree and throws every time paints twice.
 - A loop that needs no error is not bounded by this, today or after: a child whose `initState`
   marks its parent from a microtask asks for a new frame each time.
 - **What `pump` still throws.** The refusals of D6 of
@@ -712,11 +725,11 @@ Two consequences for an author:
 
 | Entry | What changes |
 |---|---|
-| `genesis#typesetting-split-build-calls-made-without-the-owner` | D1, "A frame that throws is one bounded event": the frame goes on and its errors are reported; the bound on follow-up frames stays (section 7). D4 holds for what `pump` still throws. |
+| `genesis#typesetting-split-build-calls-made-without-the-owner` | D1, "A frame that throws is one bounded event": the frame goes on and its errors are reported; the bound becomes one follow-up frame (section 7). D4 holds for what `pump` still throws. |
 | `genesis#render-tree-and-binding-build-calls-made-without-the-owner` | D6: taking the tree down reports and returns. |
 | `genesis#a-failed-build-leaves-no-element-unheld-and-is-finished` | D1 to D4 stay. D5 is replaced: a flush always finishes. D6 is replaced: nothing is finished later. D7 stays. D8 is kept, in one pass of the same flush. D9 is reported, not thrown (section 4.5). |
 | `genesis#failed-root-mount-unwinds-what-it-mounted` | Stands. What reaches it is narrower (section 8). |
-| `genesis#in-pass-frame-requests-buy-one-follow-up-for-work-left-over` | D3, "A throwing pass propagates its error unchanged and schedules no follow-up": the second half holds, and the report replaces the first. |
+| `genesis#in-pass-frame-requests-buy-one-follow-up-for-work-left-over` | D3, "A throwing pass propagates its error unchanged and schedules no follow-up": the report replaces the first half, and the second becomes one follow-up (section 7). |
 | `genesis#a-document-tells-its-painter-what-changed` | The consequence it states, render objects kept while builds keep throwing, no longer arises. |
 | `genesis#a-binding-drives-the-frame-and-each-renderer-has-its-own-vocabulary` | The frame's description gains the report, and each renderer's vocabulary gains its stand-in. |
 | `genesis#release-mode-tree-invariants-throw-in-release` | The guards still throw in release. Its sentence "No degrade-and-flare, no recovery path" is replaced for a guard thrown inside a build, which is held and reported. |
@@ -733,7 +746,7 @@ workspace passing, so a bead carries the tests and the in-repository drivers it 
 |---|---|---|---|
 | 1 | `TreeErrorDetails`, `BuildOwner.reportError` and its delivery, with the recording owner the tests use. The console brings an owner of its own and feeds its reports back, before anything reports | | 5, 10 |
 | 2 | An error at unmount is reported, in the finalize, in `HookElement.unmount` and when a tree is taken down. With the dialogue surface, whose `apply` says today that a disposal error propagates | 1 | 9 |
-| 3 | A render or paint step and a held mark that throw are reported; a frame or a flush that reported an error schedules and announces no other. With the typesetting tests it changes | 1 | 4.3, 7 |
+| 3 | A render or paint step and a held mark that throw are reported; a frame or a flush that reported an error schedules or announces one more, and no more after that. With the typesetting tests it changes | 1 | 4.3, 7 |
 | 4 | An element that holds: the two tries, `ErrorComponent`, the binding's wrapper exempt, the flush loop's catch, a flush that always finishes, the settle pass, the removal of the retries, the two changes to `HookElement`, and the provider's refusal thrown from `update` | 2, 3 | 4, 8, 10 |
 | 5 | `RenderOwner.buildErrorComponent`, with the data renderer's and typesetting's stand-ins | 4 | 6 |
 | 6 | The README of `genesis_tree`, the CHANGELOG and the versions | 2 to 5 | all |
@@ -746,28 +759,23 @@ render element, so it holds. Whichever of the two is built second adds the tries
 
 ## 13. What is open, and the proposals that no ruling covers
 
-**Open for the owner.**
+**Ruled with the third draft.** Each was put to the owner with one recommendation, and he
+approved the four recommendations (section 1).
 
-1. **Q8, again** (section 8). Keep the ruling, with the binding's wrapper exempt, so that a
-   mount still throws when an error reaches the root. Or take Flutter's route: `attachRoot`
-   never throws for what the root does, and a failed root is a stand-in. The document is
-   written for the first, and that is the recommendation.
-2. **Q5, the follow-up frame** (section 7). The ruling is that a frame which reported an error
-   schedules no frame by itself, and the document is written for it. It makes a part that is
-   in order wait, and a banner that shows the errors is the plainest case. The recommendation
-   is to change it: such a frame may schedule one frame, and a frame scheduled that way that
-   reports an error schedules none. A painter that throws every time then paints twice, not
-   without end.
-3. **The default report ends a program that catches today** (sections 5 and 10). It follows
-   from the ruling on Q2. The alternative is a default that keeps the report where the owner
-   can be asked for it and goes on, which is quiet when nobody asks. The recommendation is to
-   keep the ruling.
+1. **Q8, again** (section 8). The ruling is kept, with the binding's wrapper exempt, so that a
+   mount still throws when an error reaches the root. The alternative was Flutter's route:
+   `attachRoot` never throws for what the root does, and a failed root is a stand-in.
+2. **Q5, the follow-up frame** (section 7). Changed from no frame to one. The third draft was
+   written for none.
+3. **The default report ends a program that catches today** (sections 5 and 10). Kept. The
+   alternative was a default that keeps the report where the owner can be asked for it and
+   goes on, which is quiet when nobody asks.
 4. **A keyed element on its way to a place whose build threw loses its state** (4.5, rule 1).
-   It follows from "a flush always finishes", and it is Flutter's rule. Keeping today's
-   behaviour means a flush that held an error does not finalize, which brings back the
-   accumulation the bead is about. The recommendation is to accept the loss.
+   Accepted. Keeping today's behaviour would mean a flush that held an error does not
+   finalize, which brings back the accumulation the bead is about.
 
-**Proposals.** The owner approves these with the document or changes them.
+**Proposals.** The owner approved these with the document.
+
 
 1. **Which elements hold** (4.1): every element with one child that is not a render element.
    A `MultiChildElement` does not.
@@ -790,8 +798,9 @@ render element, so it holds. Whichever of the two is built second adds the tries
 11. **The message is shown in place in every build mode** (section 6). Flutter's default shows
     it in debug only.
 12. **The data renderer's stand-in is a `Node` named `error-` and a number** (section 6).
-13. **A flush that reported an error announces nothing for what was marked during it** (4.3).
-    It is the frame's bound, kept by the owner for a driver with no binding.
+13. **A flush that reported an error announces once for what was marked during it, and the
+    next one that reports an error announces nothing** (4.3). It is the frame's bound, kept by
+    the owner for a driver with no binding.
 14. **A held mark that throws is reported** (section 7).
 15. **Taking a tree down reports and returns** (section 9). Today `dispose` rethrows the first
     error.
@@ -833,5 +842,9 @@ Most of them are the fix the adversary named, and it had run these on its protot
 settle pass, the hooks read by position, `didChangeDependencies` cleared and set again, and
 the old child dropped in both catches. The answers of sections 5 and 6 and the owner's bound
 of 4.3 were not run.
+
+The owner approved the third draft on 2026-12-26 and changed the ruling on Q5 with it. The
+one follow-up frame of sections 4.3 and 7 was written after that and has been neither read by
+a reviewer nor run.
 
 No test, analyzer or build was run on this document's own design, and nothing here is built.
