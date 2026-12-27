@@ -8,6 +8,7 @@ import 'package:genesis_taxonomy/genesis_taxonomy.dart';
 import 'package:genesis_tree/genesis_tree.dart';
 import 'package:genesis_typesetting/genesis_typesetting.dart';
 
+import 'console_build_owner.dart';
 import 'registry.dart';
 
 /// The offline driver that wires the genesis stack into one terminal surface:
@@ -19,7 +20,7 @@ import 'registry.dart';
 /// every method that can change the surface yields the microtask queue before
 /// returning — a synchronous caller would otherwise observe a stale grid.
 class Console {
-  Console._(this._surface, this._router);
+  Console._(this._surface, this._router, this._owner);
 
   /// The wire type of the root component (`id == "root"`); maps to the render
   /// [Stage]. Fixed for the surface's lifetime.
@@ -27,14 +28,22 @@ class Console {
 
   final DialogueSurface _surface;
   final ConsentRouter _router;
+  final ConsoleBuildOwner _owner;
   bool _mounted = false;
 
   /// Creates a console rendering to [sink].
   ///
+  /// The tree is built on [owner], which keeps the errors the tree reports
+  /// until [takeErrors] or [writeErrorsTo] takes them. It is a new owner when
+  /// it is left out.
+  ///
   /// Parses the console catalog, assembles the registry, and asserts the
   /// catalog's type names are all backed by the registry (the `screen` root is
   /// registry-only by design — it affords nothing and is not addressable).
-  static Future<Console> create({required Sink<List<int>> sink}) async {
+  static Future<Console> create({
+    required Sink<List<int>> sink,
+    ConsoleBuildOwner? owner,
+  }) async {
     final catalog = Catalog.parse(await _loadCatalogJson());
     final registry = consoleRegistry(sink);
     final missing = [
@@ -47,10 +56,15 @@ class Console {
       );
     }
     // The screen is a stage, which a binding's frames paint.
-    final surface = DialogueSurface(registry: registry, binding: TreeBinding());
+    final treeOwner = owner ?? ConsoleBuildOwner();
+    final surface = DialogueSurface(
+      registry: registry,
+      binding: TreeBinding(owner: treeOwner),
+    );
     return Console._(
       surface,
       ConsentRouter(surface: surface, catalog: catalog),
+      treeOwner,
     );
   }
 
@@ -72,11 +86,27 @@ class Console {
     return root is StageElement ? root.flushCount : 0;
   }
 
+  /// Returns the errors the tree reported since they were last taken, in the
+  /// order they arrived, and forgets them.
+  List<TreeErrorDetails> takeErrors() => _owner.takeErrors();
+
+  /// Takes the errors the tree reported and writes one line for each to
+  /// [out]: `error: ` and what was thrown. Writes nothing when there is none.
+  void writeErrorsTo(StringSink out) {
+    for (final details in takeErrors()) {
+      out.writeln('error: ${details.exception}');
+    }
+  }
+
   /// Mounts [messageJson] on the first call, then reconciles each subsequent
   /// message by key. Enforces the root-type-stability precondition: the surface
   /// root must always be type [rootType] (a render root cannot change type
   /// across re-emissions), so a violating message is rejected before it reaches
   /// the surface.
+  ///
+  /// The frame that paints the message has run when this completes, also when
+  /// it completes with an error, so [takeErrors] returns what that frame
+  /// reported too.
   Future<void> loadOrApply(Object messageJson) async {
     final message = parseUpdateComponents(messageJson);
     final root = message.components.where((c) => c.id == 'root');
@@ -89,13 +119,16 @@ class Console {
         'the render root is fixed for the surface lifetime',
       );
     }
-    if (_mounted) {
-      _router.apply(message);
-    } else {
-      _router.mount(message);
-      _mounted = true;
+    try {
+      if (_mounted) {
+        _router.apply(message);
+      } else {
+        _router.mount(message);
+        _mounted = true;
+      }
+    } finally {
+      await _drain();
     }
-    await _drain();
   }
 
   /// Routes a client action through consent and returns the structured outcome,

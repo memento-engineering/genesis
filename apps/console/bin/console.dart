@@ -142,6 +142,7 @@ Future<bool> _run(
   } on Object catch (error) {
     stdout.writeln('error: $error');
   }
+  console.writeErrorsTo(stdout);
   return true;
 }
 

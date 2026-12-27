@@ -18,5 +18,6 @@ export 'src/agent/llm_client.dart'
     show LlmClient, SwiftInferClient, LlmException;
 export 'src/agent/tool_schema.dart';
 export 'src/console.dart';
+export 'src/console_build_owner.dart';
 export 'src/counter.dart';
 export 'src/registry.dart';
