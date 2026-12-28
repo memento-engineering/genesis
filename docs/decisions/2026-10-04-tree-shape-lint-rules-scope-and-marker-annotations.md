@@ -14,7 +14,7 @@ register:
   updates: []
   obsoleted-by: null
   updated-by:
-    - effects-only-in-leaves-is-removed-and-no-rule-reads-the-effect-leaf-mark
+    - effects-only-in-leaves-is-removed-and-the-effect-marks-go-with-it
     - the-lint-knows-the-locator-provider-of-and-a-provider-state
   bead: null
   legacy-id: null
