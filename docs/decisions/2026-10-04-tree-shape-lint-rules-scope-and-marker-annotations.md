@@ -14,7 +14,7 @@ register:
   updates: []
   obsoleted-by: null
   updated-by:
-    - an-effect-is-also-called-from-a-states-lifecycle-and-from-a-providers-callbacks
+    - effects-only-in-leaves-is-removed-and-no-rule-reads-the-effect-leaf-mark
     - the-lint-knows-the-locator-provider-of-and-a-provider-state
   bead: null
   legacy-id: null
