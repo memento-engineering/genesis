@@ -28,11 +28,11 @@ plugins:
 ```
 
 Every rule is registered as a warning rule, so each is enabled without a
-`diagnostics` mapping. The seven tree-shape rules, from `no_effects_in_build`
-on, and `no_future_callback_chains` report at warning severity, so
-`dart analyze` exits non-zero when one of them fires; the two context rules
-report at info. The tree-shape and context rules stay silent in a package's
-`test/` directory; `no_future_callback_chains` reports there too.
+`diagnostics` mapping. The six tree-shape rules, from `no_effects_in_build` on,
+and `no_future_callback_chains` report at warning severity, so `dart analyze`
+exits non-zero when one of them fires; the two context rules report at info.
+The tree-shape and context rules stay silent in a package's `test/` directory;
+`no_future_callback_chains` reports there too.
 
 ## `no_stored_tree_context`
 
@@ -232,45 +232,6 @@ Rejects a `genesis_tree` `State` subclass that declares more than four
 instance fields of type `bool` or `bool?`. Flags admit combinations no phase
 allows; model the phases as a sealed state value and switch over it
 exhaustively in `build`. Only fields the class itself declares are counted.
-
-## `effects_only_in_leaves`
-
-Rejects an invocation of a method or function annotated `@effect` (from
-`genesis_foundation`), or of an override of one, from anywhere but a
-sanctioned site. The sanctioned sites are an `@effect` declaration, so
-effects compose, and, inside a class or mixin annotated `@effectLeaf`, its
-lifecycle methods — `startOrAdopt`, `update` and `dispose` — and the methods,
-getters and setters of the same class that a lifecycle method calls or tears
-off, directly or through each other. These are the lifecycle names of the
-effect-leaf Element contract an orchestrator declares on its own leaf base
-class; `genesis_tree`'s `Element` does not declare `startOrAdopt`. A setter
-counts as reached when a lifecycle method assigns through it, and a getter
-and setter both when one applies a compound assignment, `++` or `--`.
-
-The mark is inherited, so annotating that base class makes its subclasses
-leaves, and a subclass's own override of a lifecycle method is a lifecycle
-entry point. Reachability follows the hierarchy within one file: for a leaf
-class, the members it and its supertypes declare in that file are walked
-together, so a base's lifecycle method reaches a subclass's override of the
-hook it calls, and a subclass's lifecycle method reaches a helper the base
-declares. Members declared in another file — a base class imported from
-another library, or declared in a different part of the same library — are
-not walked: a helper such a base declares, or a hook such a base's lifecycle
-calls, is reported when it invokes an effect. A leaf's constructor, field
-initializers, build and any member the lifecycle does not reach are not
-sanctioned.
-
-```dart
-@effectLeaf
-abstract class ProcessElement extends Element {
-  void startOrAdopt() => _spawn();
-
-  void _spawn() => spawnProcess(command);
-}
-```
-
-Dispatch is resolved statically: a call through a supertype whose member is
-not annotated is not reported, even when an override is.
 
 ## `no_future_callback_chains`
 
