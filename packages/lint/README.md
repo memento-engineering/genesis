@@ -1,12 +1,13 @@
 # genesis_lint
 
 Static analysis rules that keep `BuildContext` capabilities scoped safely and
-keep tree code declarative: a build describes children, effects live in
-leaves, and configuration is read from the tree rather than cached or
-constructed bare. They also keep asynchronous code written with `async` and
-`await` rather than Future callback chains. This package is an analyzer extension; applications do not
-import it at runtime, and it deliberately has no dependency on `genesis_tree`
-or `genesis_foundation`. Rules match the resolved declaring-library URI of the
+keep tree code declarative: a build describes children,
+effects run in a `State`'s lifecycle or a provider, and configuration is read
+from the tree rather than cached or constructed bare. They also keep
+asynchronous code written with `async` and `await` rather than Future callback
+chains. This package is an analyzer extension; applications do not import it at
+runtime, and it deliberately has no dependency on `genesis_tree` or
+`genesis_foundation`. Rules match the resolved declaring-library URI of the
 types and annotations they inspect, so a same-named type or annotation from
 another package is never matched.
 
@@ -102,7 +103,8 @@ Component build(BuildContext context) => switch (phase) {
 };
 ```
 
-The process starts in `Spawn`'s Element, not in the build that emits it.
+`Spawn` starts the process in the lifecycle of its `State`, not in the build
+that emits it.
 
 ## `no_cached_dependency`
 
