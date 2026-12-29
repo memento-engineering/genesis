@@ -61,15 +61,16 @@ parse with the compiler's help and detect a contract it is too old to read.
 
 ## Annotations
 
-Three const markers describe intent to
-[`genesis_lint`](https://pub.dev/packages/genesis_lint); they change nothing
-at runtime.
+One const marker, `@deriveOnly`, describes intent to
+[`genesis_lint`](https://pub.dev/packages/genesis_lint); it changes nothing at
+runtime.
 
 | Marker | Annotates | Rule |
 | --- | --- | --- |
 | `@deriveOnly` | a class constructed only inside its own library and reached elsewhere through `derive` / `copyWith` | `derive_dont_construct` |
-| `@effect` | a method or function that starts, changes or stops something outside the tree | `effects_only_in_leaves` |
-| `@effectLeaf` | a class (typically an Element) that owns effects through `startOrAdopt` / `update` / `dispose`; inherited by subclasses | `effects_only_in_leaves` |
+
+The marks `effect` and `effectLeaf` are still declared, but no rule reads them;
+they are removed once no consumer uses them.
 
 The annotation classes are named `DeriveOnly`, `EffectMarker` and
 `EffectLeafMarker`, leaving `Effect` and `EffectLeaf` free for a consumer's
