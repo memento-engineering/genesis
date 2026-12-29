@@ -20,18 +20,6 @@ final class DeriveOnly {
 }
 
 const deriveOnly = DeriveOnly();
-
-final class EffectMarker {
-  const EffectMarker();
-}
-
-const effect = EffectMarker();
-
-final class EffectLeafMarker {
-  const EffectLeafMarker();
-}
-
-const effectLeaf = EffectLeafMarker();
 ''');
     newPackage('state_notifier').addFile('lib/state_notifier.dart', r'''
 typedef Locator = T Function<T>();

@@ -21,8 +21,8 @@ class NoEffectsInBuildRule extends AnalysisRule {
     'no_effects_in_build',
     'Do not perform an effect inside build.',
     correctionMessage:
-        'Emit a leaf Component whose Element owns the effect through '
-        'startOrAdopt, update and dispose.',
+        'Act in the lifecycle of a State (initState, didChangeDependencies or '
+        'dispose), or in a provider that creates and disposes what it holds.',
     uniqueName: 'LintCode.no_effects_in_build',
     severity: DiagnosticSeverity.WARNING,
   );

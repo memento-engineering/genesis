@@ -2,7 +2,6 @@ import 'package:analysis_server_plugin/plugin.dart';
 import 'package:analysis_server_plugin/registry.dart';
 
 import 'src/rules/derive_dont_construct.dart';
-import 'src/rules/effects_only_in_leaves.dart';
 import 'src/rules/no_cached_dependency.dart';
 import 'src/rules/no_effects_in_build.dart';
 import 'src/rules/no_future_callback_chains.dart';
@@ -34,7 +33,6 @@ class LintExtension extends Plugin {
       ..registerWarningRule(WatchNotReadInBuildRule())
       ..registerWarningRule(DeriveDontConstructRule())
       ..registerWarningRule(StateFlagThresholdRule())
-      ..registerWarningRule(EffectsOnlyInLeavesRule())
       ..registerWarningRule(NoFutureCallbackChainsRule());
   }
 }

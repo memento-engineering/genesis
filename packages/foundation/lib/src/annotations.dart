@@ -16,13 +16,11 @@ final class DeriveOnly {
 /// Marks a class as constructed only inside its own library.
 const deriveOnly = DeriveOnly();
 
-/// Marks a method or function that performs an effect: it starts, changes or
-/// stops something outside the tree, such as a process, a write or a
-/// delivery.
+/// Marked a method or function that starts, changes or stops something outside
+/// the tree, such as a process, a write or a delivery.
 ///
-/// `genesis_lint`'s `effects_only_in_leaves` rejects an invocation of an
-/// annotated member outside an [EffectLeafMarker] class. The class name
-/// leaves `Effect` free for a consumer's own effect types.
+/// No `genesis_lint` rule reads this mark; it stays declared until no consumer
+/// uses it.
 ///
 /// Use the [effect] constant rather than constructing this class.
 final class EffectMarker {
@@ -30,18 +28,14 @@ final class EffectMarker {
   const EffectMarker();
 }
 
-/// Marks a method or function that performs an effect.
+/// The mark of a member that performs an effect; see [EffectMarker].
 const effect = EffectMarker();
 
-/// Marks a class that owns effects through its lifecycle — typically the
-/// Element of a leaf Component, which starts or adopts its artifact, updates
-/// it, and disposes it.
+/// Marked a class, typically an Element, that owned effects through its
+/// lifecycle.
 ///
-/// Subclasses inherit the mark. `genesis_lint`'s `effects_only_in_leaves`
-/// accepts [effect] invocations inside such a class only from its
-/// `startOrAdopt`, `update` and `dispose` methods and the members of the
-/// class they reach. The class name leaves `EffectLeaf` free for a consumer's
-/// own leaf types.
+/// No `genesis_lint` rule reads this mark; it stays declared until no consumer
+/// uses it.
 ///
 /// Use the [effectLeaf] constant rather than constructing this class.
 final class EffectLeafMarker {
@@ -49,5 +43,5 @@ final class EffectLeafMarker {
   const EffectLeafMarker();
 }
 
-/// Marks a class that owns effects through its lifecycle.
+/// The mark of a class that owns effects; see [EffectLeafMarker].
 const effectLeaf = EffectLeafMarker();
