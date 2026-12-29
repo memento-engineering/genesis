@@ -17,7 +17,7 @@ the top-level `plugins` section of a package-root or workspace-root
 
 ```yaml
 plugins:
-  genesis_lint: ^0.3.0-dev.2
+  genesis_lint: ^0.3.0-dev.3
 ```
 
 For local development, replace the version with a path dependency:

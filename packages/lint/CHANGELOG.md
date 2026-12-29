@@ -1,3 +1,8 @@
+## 0.3.0-dev.3
+
+- **Breaking:** the rule `effects_only_in_leaves` is removed. No rule reads the `@effect` and `@effectLeaf` marks of `genesis_foundation` any more. Migration: delete each `// ignore: effects_only_in_leaves` and each analyzer entry that names the rule; the marks can be deleted too.
+- The correction `no_effects_in_build` prints now says to act in the lifecycle of a `State`, or in a provider that creates and disposes what it holds.
+
 ## 0.3.0-dev.2
 
 - `no_stored_read` covers `LocatorMixin.read` and `Provider.of(context, listen: false)`: storing the result of either is reported like a stored `context.read`.
