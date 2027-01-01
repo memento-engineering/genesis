@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fix: a `ProxyProvider` whose second `create` returned the value it had lost, and whose `update` then threw, no longer disposes that value at the end of the flush. The next `update` is given it live, and it is disposed once.
+
 ## 0.7.0-dev.3
 
 - Add `Each`, which builds one child for each item of a list and gives the same component again for an item that is equal to the last one with its key, so that its child is not built again. Experimental.
