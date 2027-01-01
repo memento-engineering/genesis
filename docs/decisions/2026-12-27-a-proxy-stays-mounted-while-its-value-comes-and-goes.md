@@ -16,7 +16,8 @@ register:
     - "watch-nullability-follows-the-type-argument"
     - "a-kept-handle-is-watched-and-nothing-is-looked-up-at-disposal"
   obsoleted-by: null
-  updated-by: []
+  updated-by:
+    - a-providers-value-outlives-what-was-moved-away-from-it
   bead: "genesis-edx"
   legacy-id: null
 ---

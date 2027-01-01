@@ -21,6 +21,7 @@ register:
   obsoleted-by: null
   updated-by:
     - a-provider-is-one-inherited-element-on-a-public-base
+    - a-providers-value-outlives-what-was-moved-away-from-it
     - a-proxy-stays-mounted-while-its-value-comes-and-goes
   bead: "genesis-ztf"
   legacy-id: null

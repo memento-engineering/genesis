@@ -17,6 +17,7 @@ register:
     - "state-notifier-is-the-reactive-primitive-of-genesis"
   obsoleted-by: null
   updated-by:
+    - a-providers-value-outlives-what-was-moved-away-from-it
     - a-state-notifier-provider-is-two-providers-on-the-public-base
   bead: "genesis-4ib"
   legacy-id: null
