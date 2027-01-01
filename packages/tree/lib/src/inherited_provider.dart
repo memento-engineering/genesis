@@ -715,7 +715,7 @@ final class InheritedProviderElement<T> extends InheritedElementBase
     // For good: what is owed by now stays beneath these, wherever a key takes
     // this element.
     for (final disposal in _owedDisposals.values) {
-      disposal.stoodUnder.addAll(above);
+      disposal.standUnder(above);
     }
     super.deactivate();
   }

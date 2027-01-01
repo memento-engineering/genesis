@@ -1245,8 +1245,9 @@ void main() {
       ]);
     });
 
-    test('a value that stood under a provider closes before that one, also '
-        'when its own provider is moved above it', () {
+    // Leaves an outer value and the inner one made from it both waiting, each
+    // for a listener of its own, and then lets the two providers change places.
+    void waitThenChangePlaces() {
       final outerMoves = GlobalValueKey<String>('outerMoves');
       Component over(int number, Component child) => Provider<int?>.value(
         value: number,
@@ -1297,15 +1298,114 @@ void main() {
       ]);
       owner.flush();
       expect(log, isEmpty);
+    }
+
+    // What the services log once both values have closed, the inner one first.
+    const innerFirst = ['a calls v1, closes=0', 'close a', 'close v1'];
+    // What they log after that is of the two values that the providers hold.
+    Iterable<String> closing() =>
+        log.where((line) => !line.startsWith('cleanup')).take(3);
+
+    test('a value that stood under a provider closes before that one, also '
+        'when its own provider is moved above it', () {
+      waitThenChangePlaces();
 
       showIn('shallow', []);
       showIn('far', []);
       owner.flush();
-      expect(log.where((line) => !line.startsWith('cleanup')), [
-        'a calls v1, closes=0',
-        'close a',
-        'close v1',
+      expect(closing(), innerFirst);
+    });
+
+    test('a value that stood under a provider closes before that one, also '
+        'when the tree is taken down after they changed places', () {
+      waitThenChangePlaces();
+      owner.unmountRoot();
+      expect(closing(), innerFirst);
+    });
+
+    test('a value that stood under a provider closes before that one, also '
+        'when both providers are dropped after they changed places', () {
+      waitThenChangePlaces();
+
+      showIn('deep', []);
+      owner.flush();
+      expect(log, isEmpty);
+
+      // The listener of the outer value alone: that value still waits.
+      showIn('shallow', []);
+      owner.flush();
+      expect(closing(), isEmpty);
+
+      showIn('far', []);
+      owner.flush();
+      expect(closing(), innerFirst);
+    });
+
+    test('two providers that changed places keep their first relation, with '
+        'what they are made from above both', () {
+      final outerMoves = GlobalValueKey<String>('outerMoves');
+      Component outerProvider(Component child) => ProxyProvider<int, _Outer>(
+        key: outerMoves,
+        update: (_, value, previous) =>
+            previous?.name == 'v$value' ? previous! : _Outer('v$value', log),
+        dispose: (s) => s.close(),
+        child: child,
+      );
+      Component from(int number, String name, Component child) =>
+          Provider<int?>.value(value: number, child: named(name, child));
+      final first = listener<_Outer>('outerListener');
+      final second = listener<_Inner>('innerListener');
+      mount({
+        'deep': [
+          from(
+            1,
+            'a',
+            outerProvider(
+              Node(
+                'o',
+                children: [
+                  first,
+                  moving(Node('p', children: [second])),
+                ],
+              ),
+            ),
+          ),
+        ],
+      });
+      fails.on = true;
+      showIn('shallow', [first]);
+      showIn('far', [second]);
+      showIn('p', []);
+      elementOf<Provider<int?>>().update(
+        from(
+          2,
+          'a',
+          outerProvider(Node('o', children: [moving(const Node('p'))])),
+        ),
+      );
+      owner.flush();
+      expect(reported(), [isStateError, isStateError]);
+      elementOf<Provider<String?>>().update(
+        named(
+          'b',
+          outerProvider(Node('o', children: [moving(const Node('p'))])),
+        ),
+      );
+      owner.flush();
+      expect(log, isEmpty);
+
+      showIn('deep', [
+        from(
+          2,
+          'b',
+          moving(Node('b', children: [outerProvider(const Node('none'))])),
+        ),
       ]);
+      owner.flush();
+      expect(log, isEmpty);
+
+      owner.unmountRoot();
+      expect(closing(), innerFirst);
     });
 
     // Two providers, each of which takes the other's service when it is
