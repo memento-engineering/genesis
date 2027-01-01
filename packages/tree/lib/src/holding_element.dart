@@ -151,9 +151,13 @@ mixin HoldingElementMixin on Element implements SettlesAfterMove {
     if (_owedFor == null) {
       final standIn = _standIn;
       if (standIn == null) return null;
-      final same = _standsBeneathStandIn(this)
-          ? standIn.answeredBy == null
-          : standsUnderRenderOwner(this, standIn.answeredBy);
+      // A stand-in above the render root took the whole tree along, renderer
+      // and all, so what that renderer answered stays.
+      final answeredBy = standIn.answeredBy;
+      final same = answeredBy == null
+          ? _standsBeneathStandIn(this) || renderOwnerAbove(this) == null
+          : !_standsBeneathStandIn(this, inRenderTree: true) &&
+                standsUnderRenderOwner(this, answeredBy);
       if (same) return null;
       _owedFor = standIn.details;
       _standIn = null;
@@ -194,10 +198,12 @@ mixin HoldingElementMixin on Element implements SettlesAfterMove {
 }
 
 // Whether an element above [element] holds a stand-in, which [element] is then
-// a part of.
-bool _standsBeneathStandIn(Element element) {
+// a part of. With [inRenderTree], only up to the root of the render tree that
+// [element] stands in.
+bool _standsBeneathStandIn(Element element, {bool inRenderTree = false}) {
   for (var above = parentOf(element); above != null; above = parentOf(above)) {
     if (above is HoldingElementMixin && above._standIn != null) return true;
+    if (inRenderTree && isRenderTreeRoot(above)) return false;
   }
   return false;
 }

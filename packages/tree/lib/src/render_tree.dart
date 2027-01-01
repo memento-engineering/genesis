@@ -412,6 +412,11 @@ RenderOwner? renderOwnerAbove(Element element) {
   return null;
 }
 
+/// Package-internal: whether [element] is the root of a render tree.
+@internal
+bool isRenderTreeRoot(Element element) =>
+    element is RenderElement && element._rootOwner != null;
+
 /// Package-internal: whether [owner] is the one [renderOwnerAbove] finds.
 @internal
 bool standsUnderRenderOwner(Element element, RenderOwner? owner) =>
