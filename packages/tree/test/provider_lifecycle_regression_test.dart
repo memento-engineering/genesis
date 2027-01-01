@@ -790,6 +790,40 @@ void main() {
       ]);
     });
 
+    test('a moved provider whose update threw lets go of the older service '
+        'when a later rebuild returns', () {
+      final first = _Outer('outer1', log);
+      final second = _Outer('outer2', log);
+      var throwing = false;
+      final provider = proxy(const Leaf('l'), updateThrows: () => throwing);
+      mount({
+        'shallow': [outer(second, const Node('q'))],
+        'deep': [
+          outer(first, Node('o', children: [provider])),
+        ],
+      });
+      throwing = true;
+      show({
+        'shallow': [
+          outer(second, Node('q', children: [provider])),
+        ],
+        'deep': [],
+      });
+      owner.flush();
+      expect(reported(), [isStateError]);
+      expect(log, isEmpty);
+
+      throwing = false;
+      elementOf<ProxyProvider<_Outer, _Inner>>().markNeedsRebuild();
+      owner.flush();
+      expect(log, [
+        'inner1 calls outer1, closes=0',
+        'close inner1',
+        'close outer1',
+      ]);
+      expect(owner.errors, isEmpty);
+    });
+
     // A provider of the number given, over a proxy that makes the service that
     // is named after it, over the listener.
     Component numbered(int? number, Component child, {int? throwsOnClose}) =>
@@ -1160,6 +1194,120 @@ void main() {
       expect(owner.needsFlush, isFalse);
     });
 
+    // A keyed inner provider that is made anew for another String, with what
+    // it reads from the outer one.
+    final movingKey = GlobalValueKey<String>('moving');
+    Component moving(Component child) => ProxyProvider<String, _Inner>(
+      key: movingKey,
+      update: (context, value, previous) => previous?.name == value
+          ? previous!
+          : _Inner(value, log, uses: [context.read<_Outer>()]),
+      dispose: (s) => s.close(),
+      child: child,
+    );
+    // Its String comes from above the outer provider, so that only the
+    // nesting connects the inner provider with that one.
+    Component named(String name, Component child) =>
+        Provider<String?>.value(value: name, child: child);
+
+    test('an outer provider dropped after an inner one was moved away waits '
+        'for the value that waited already', () {
+      final service = _Outer('outer', log);
+      final moved = listener<_Inner>('l');
+      Component under(String name) =>
+          named(name, outer(service, moving(const Node('p'))));
+      mount({
+        'deep': [
+          named('a', outer(service, moving(Node('p', children: [moved])))),
+        ],
+      });
+      fails.on = true;
+      showIn('shallow', [moved]);
+      showIn('p', []);
+      elementOf<Provider<String?>>().update(under('b'));
+      owner.flush();
+      expect(reported(), [isStateError]);
+      expect(log, isEmpty);
+
+      // The inner provider moves out of the outer one, which is dropped.
+      showIn('side', [named('b', moving(const Node('p')))]);
+      showIn('deep', []);
+      owner.flush();
+      expect(log, isEmpty);
+
+      showIn('shallow', []);
+      owner.flush();
+      expect(log, [
+        'cleanup l, closes=0',
+        'a calls outer, closes=0',
+        'close a',
+        'close outer',
+      ]);
+    });
+
+    test('a value that stood under a provider closes before that one, also '
+        'when its own provider is moved above it', () {
+      final outerMoves = GlobalValueKey<String>('outerMoves');
+      Component over(int number, Component child) => Provider<int?>.value(
+        value: number,
+        child: ProxyProvider<int, _Outer>(
+          key: outerMoves,
+          update: (_, value, previous) =>
+              previous?.name == 'v$value' ? previous! : _Outer('v$value', log),
+          dispose: (s) => s.close(),
+          child: child,
+        ),
+      );
+      final first = listener<_Outer>('outerListener');
+      final second = listener<_Inner>('innerListener');
+      mount({
+        'deep': [
+          over(
+            1,
+            Node(
+              'o',
+              children: [
+                first,
+                named('a', moving(Node('p', children: [second]))),
+              ],
+            ),
+          ),
+        ],
+      });
+      fails.on = true;
+      // Each listener leaves its provider, and then each value is replaced:
+      // the outer one first, so that it begins to wait first.
+      showIn('shallow', [first]);
+      showIn('far', [second]);
+      showIn('p', []);
+      elementOf<Provider<int?>>().update(
+        over(2, Node('o', children: [named('a', moving(const Node('p')))])),
+      );
+      owner.flush();
+      expect(reported(), [isStateError, isStateError]);
+      elementOf<Provider<String?>>().update(
+        named('b', moving(const Node('p'))),
+      );
+      owner.flush();
+      expect(log, isEmpty);
+
+      // The two providers change places.
+      showIn('deep', [
+        named('b', moving(Node('b', children: [over(2, const Node('none'))]))),
+      ]);
+      owner.flush();
+      expect(log, isEmpty);
+
+      showIn('shallow', []);
+      showIn('far', []);
+      owner.flush();
+      expect(log.where((line) => !line.startsWith('cleanup')), [
+        'a calls v1, closes=0',
+        'close a',
+        'close v1',
+      ]);
+    });
+
     // Two providers, each of which takes the other's service when it is
     // beneath it, and each of which keeps its value.
     final outerKey = GlobalValueKey<String>('outer');
@@ -1241,7 +1389,8 @@ void main() {
       crossAndDrop();
       expect(log, isEmpty);
       owner.flush();
-      expect(log, unorderedEquals(['close a', 'close b']));
+      // The one in the deeper slot is unmounted first, so it waits first.
+      expect(log, ['close a', 'close b']);
       owner.unmountRoot();
       expect(log, hasLength(2));
       expect(owner.errors, isEmpty);
@@ -1276,7 +1425,7 @@ void main() {
       leaveWaiting();
       crossAndDrop();
       owner.flush();
-      expect(log, unorderedEquals(['close a', 'close b']));
+      expect(log, ['close a', 'close b']);
 
       log.clear();
       show({'side': [], 'shallow': [], 'deep': []});

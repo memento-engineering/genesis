@@ -33,6 +33,11 @@ final class OwedDisposal {
   /// What keeps the value.
   final ValueKeepers keepers;
 
+  /// The keepers of the providers that stood above this value's provider when
+  /// it was moved, or dropped, while the value was owed. A move cuts the way up
+  /// to them, and the value may have been made from theirs.
+  final Set<ValueKeepers> stoodUnder = Set.identity();
+
   final void Function() _dispose;
 
   /// Whether it has run, also when it threw.
@@ -85,12 +90,21 @@ final class WaitingDisposals {
     for (final other in _waiting.followedBy(queued)) {
       if (!other.isDone &&
           !identical(other.keepers, disposal.keepers) &&
-          other.keepers._above().contains(disposal.keepers) &&
+          _isBeneath(other, disposal.keepers) &&
+          // A value does not wait for one of a provider it stood under, also
+          // when that provider has been moved beneath its own since.
+          !disposal.stoodUnder.contains(other.keepers) &&
           !_isOwedBefore(disposal, other)) {
         yield other;
       }
     }
   }
+
+  // Whether the value of [disposal] is of a provider that is beneath that of
+  // [keepers], or was while the value was owed.
+  bool _isBeneath(OwedDisposal disposal, ValueKeepers keepers) =>
+      disposal.stoodUnder.contains(keepers) ||
+      disposal.keepers._above().contains(keepers);
 
   // Whether [other] waits for [disposal] because a provider that let go of it
   // owed [disposal]. Then the value of [disposal] goes first, whichever of the

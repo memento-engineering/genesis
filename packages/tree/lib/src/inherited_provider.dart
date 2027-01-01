@@ -710,7 +710,13 @@ final class InheritedProviderElement<T> extends InheritedElementBase
 
   @override
   void deactivate() {
-    _leftFrom = _keepersAbove();
+    final above = _keepersAbove();
+    _leftFrom = above;
+    // For good: what is owed by now stays beneath these, wherever a key takes
+    // this element.
+    for (final disposal in _owedDisposals.values) {
+      disposal.stoodUnder.addAll(above);
+    }
     super.deactivate();
   }
 
