@@ -1279,7 +1279,10 @@ void main() {
     test('the doc of ErrorComponent', () {
       expect(
         _docAbove('lib/src/error_component.dart', 'class ErrorComponent'),
-        says(['buildErrorComponent'], not: ['under every renderer']),
+        says(
+          ['buildErrorComponent', 'moves that element under another renderer'],
+          not: ['under every renderer'],
+        ),
       );
     });
 
@@ -1293,7 +1296,12 @@ void main() {
       expect(
         _folded(section),
         says(
-          ['error-<n>', 'line of text', 'ErrorComponent'],
+          [
+            'error-<n>',
+            'line of text',
+            'ErrorComponent',
+            'failed part under another renderer',
+          ],
           not: ['under every renderer'],
         ),
       );

@@ -635,6 +635,10 @@ abstract class RenderOwner {
   /// can be told from an empty one.
   ///
   /// The component is dropped, and never updated, when the part builds again.
+  /// It is dropped too when a `GlobalKey` moves the part under another
+  /// renderer, whose owner is then asked with the same details unless the move
+  /// has the part built again. So an owner may be asked for a failure that was
+  /// reported before the part came to it.
   ///
   /// An error that an override throws is not held by the element that asked.
   /// It leaves that element as the error of a hook does, so the next element

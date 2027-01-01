@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fix: a failed part that a `GlobalKey` moves under another renderer is shown by that renderer, and no longer by the stand-in of the one it left. Two documents that each showed an `error-1` no longer clash when one failed part joins the other, and a failed part can move between a document and a stage of `genesis_typesetting`. Nothing is built or reported again for it: `RenderOwner.buildErrorComponent` of the new renderer is called with the details of the first report. A part that a move always builds again, such as a stateful one, a provider or one that looked up an inherited value, is built at its new place as before, and the renderer is asked only for what that build throws.
+
 ## 0.7.0-dev.3
 
 - Add `Each`, which builds one child for each item of a list and gives the same component again for an item that is equal to the last one with its key, so that its child is not built again. Experimental.

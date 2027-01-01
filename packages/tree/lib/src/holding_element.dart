@@ -19,6 +19,11 @@ import 'render_tree.dart';
 /// it again because of it. Its next ordinary rebuild drops the stand-in and
 /// mounts the child fresh.
 ///
+/// When a `GlobalKey` moves it under another renderer, it drops the stand-in
+/// and asks that renderer for one with the details it reported. It does not
+/// build again for that, and reports nothing. An element that the move marks
+/// for a rebuild leaves the answer to that rebuild.
+///
 /// A renderer that throws instead of returning a stand-in is not held here:
 /// that error leaves the element as the error of a hook does. So does the
 /// error of a stand-in that cannot mount, after at most one more was tried.
