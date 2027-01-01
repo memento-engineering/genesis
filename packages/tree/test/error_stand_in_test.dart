@@ -942,33 +942,35 @@ void main() {
       expect(builds, 1);
     });
 
-    test('inside a node with another one is asked for again for each, for the '
-        'outermost stand-in of both', () {
-      final one = failing('one', key: GlobalKey());
-      final two = failing('two', key: GlobalKey());
-      final first = _AnsweringOwner((_) => const Leaf('first'));
-      final second = _AnsweringOwner((_) => const Leaf('second'));
-      final carried = Group([one, two], key: GlobalKey());
-      Component scene({required bool hasMoved}) => Group([
-        _Surface(owner: first, child: Group([if (!hasMoved) carried])),
-        _Surface(owner: second, child: Group([if (hasMoved) carried])),
-      ]);
+    test(
+      'inside a node with another one has each of the two asked for again',
+      () {
+        final one = failing('one', key: GlobalKey());
+        final two = failing('two', key: GlobalKey());
+        final first = _AnsweringOwner((_) => const Leaf('first'));
+        final second = _AnsweringOwner((_) => const Leaf('second'));
+        final carried = Group([one, two], key: GlobalKey());
+        Component scene({required bool hasMoved}) => Group([
+          _Surface(owner: first, child: Group([if (!hasMoved) carried])),
+          _Surface(owner: second, child: Group([if (hasMoved) carried])),
+        ]);
 
-      attach(scene(hasMoved: false));
-      final reports = owner.takeErrors();
-      expect(reports, hasLength(2));
+        attach(scene(hasMoved: false));
+        final reports = owner.takeErrors();
+        expect(reports, hasLength(2));
 
-      show(scene(hasMoved: true));
-      expect(second.asked, reports);
-      for (final part in [one, two]) {
-        expect(
-          _childOf(elementWith(part)).component,
-          isA<Leaf>().having((leaf) => leaf.tag, 'tag', 'second'),
-        );
-      }
-      expect(owner.errors, isEmpty);
-      expect(builds, 2);
-    });
+        show(scene(hasMoved: true));
+        expect(second.asked, reports);
+        for (final part in [one, two]) {
+          expect(
+            _childOf(elementWith(part)).component,
+            isA<Leaf>().having((leaf) => leaf.tag, 'tag', 'second'),
+          );
+        }
+        expect(owner.errors, isEmpty);
+        expect(builds, 2);
+      },
+    );
 
     test('drops a stand-in that is never activated at the new place and is '
         'disposed when the flush ends', () {
@@ -1057,6 +1059,34 @@ void main() {
       expect(owner.takeErrors().single.exception, _stateError('other'));
       expect(_childOf(elementWith(moved)), same(standIn));
       expect(builds, 2);
+    });
+
+    test('with its whole document, beneath a stand-in of another renderer, '
+        'keeps what its own renderer answered', () {
+      final key = GlobalKey();
+      final part = failing('moved');
+      final document = Document(
+        painter: ChangePainter(),
+        key: key,
+        child: Node('root', children: [part]),
+      );
+      final other = _Part(() => _throw('other'));
+      final surface = _AnsweringOwner((_) => Group([document]));
+      Component scene({required bool hasMoved}) => Group([
+        Group([if (!hasMoved) document]),
+        _Surface(owner: surface, child: Group([if (hasMoved) other])),
+      ]);
+
+      attach(scene(hasMoved: false));
+      binding.pump();
+      expect(owner.takeErrors(), hasLength(1));
+      final standIn = _childOf(elementWith(part));
+
+      show(scene(hasMoved: true));
+      expect(takeExceptions(), [_stateError('other')]);
+      expect(_childOf(elementWith(part)), same(standIn));
+      expect((standIn.component as Node).name, 'error-1');
+      expect(builds, 1);
     });
 
     test('under a renderer whose answer throws has that error held above, and '
@@ -1299,32 +1329,6 @@ void main() {
       expect(_childOf(elementOf<_Part>()), same(standIn));
       expect(standIn.active, isTrue);
       expect(owner.errors, isEmpty);
-      expect(builds, 1);
-    });
-
-    test('with its whole document, taken beneath a stand-in', () {
-      final part = failing();
-      final document = Document(
-        painter: ChangePainter(),
-        key: GlobalKey(),
-        child: Node('root', children: [part]),
-      );
-      final other = _Part(() => _throw('other'));
-      final surface = _AnsweringOwner((_) => Group([document]));
-      Component scene({required bool hasMoved}) => Group([
-        Group([if (!hasMoved) document]),
-        _Surface(owner: surface, child: Group([if (hasMoved) other])),
-      ]);
-
-      attach(scene(hasMoved: false));
-      binding.pump();
-      expect(owner.takeErrors(), hasLength(1));
-      final standIn = _childOf(elementWith(part));
-
-      show(scene(hasMoved: true));
-      expect(takeExceptions(), [_stateError('other')]);
-      expect(_childOf(elementWith(part)), same(standIn));
-      expect((standIn.component as Node).name, 'error-1');
       expect(builds, 1);
     });
   });
