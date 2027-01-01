@@ -90,7 +90,8 @@ typedef ProviderDispose<T> = void Function(T value);
 /// itself.
 final class Provider<T> extends InheritedProvider<T> {
   /// A provider whose value the TREE creates and owns: [create] runs once per
-  /// mount and [dispose] (if any) runs at unmount with the created value.
+  /// mount and [dispose] (if any) runs at unmount with the created value, or
+  /// later while something that a [GlobalKey] moved away may still call it.
   ///
   /// Never pass a pre-built instance through [create] — that falsely assigns
   /// ownership to the tree; adopt it with

@@ -158,10 +158,12 @@ final class _ProxyState0<R> extends _ProxyState<R, ProxyProvider0<R>> {
 /// absent, is disposed when the flush has ended, after the states that the
 /// flush dropped: a descendant that kept it can still call it from
 /// `didChangeDependencies` and from `dispose`. The last one is disposed after
-/// the subtree is unmounted. A created value that the first [update] did not
-/// return is disposed at once. An [update] that returns the identical value
-/// rebuilds nobody and disposes nothing; any other value rebuilds everyone who
-/// watches, also an equal one. The callback is never given null.
+/// the subtree is unmounted. Either disposal waits while something that a
+/// [GlobalKey] moved away may still call the value. A created value that the
+/// first [update] did not return is disposed at once. An [update] that returns
+/// the identical value rebuilds nobody and disposes nothing; any other value
+/// rebuilds everyone who watches, also an equal one. The callback is never
+/// given null.
 ///
 /// There is deliberately no `.value` form: adoption remains [Provider.value].
 final class ProxyProvider<T, R> extends InheritedProvider<R> {
