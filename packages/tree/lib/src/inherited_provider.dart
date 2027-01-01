@@ -242,6 +242,15 @@ abstract class InheritedProviderState<T, P extends InheritedProvider<T>> {
   @protected
   void disposeValue(T value) {}
 
+  /// Package-internal: whether the state takes over the disposal of [value],
+  /// which is due now, because it has reserved that very value.
+  ///
+  /// Asked once, when the disposal queued for a value that is neither held nor
+  /// waiting is due. After true the queued disposal is dropped, and the state
+  /// disposes the value itself unless it provides it again.
+  @internal
+  bool takesOverDisposalOf(T value) => false;
+
   /// Called once, when the provider has left the tree for good and its whole
   /// subtree is unmounted. [value] can still be read, and [disposeValue] runs
   /// for it afterwards.
@@ -497,6 +506,7 @@ final class InheritedProviderElement<T> extends InheritedElementBase
     owner!.runAfterFinalize(() {
       if (!_owedDisposal.remove(value)) return;
       if (identical(value, _held) || identical(value, _waiting)) return;
+      if (_state.takesOverDisposalOf(value)) return;
       _state.disposeValue(value);
     });
   }
