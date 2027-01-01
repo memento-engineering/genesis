@@ -63,17 +63,20 @@ a provider still has to dispose, at the moment it has rebuilt or has unmounted,
 is disposed first: the value it held, and each that it replaced or lost.
 
 **D3. An outer value waits for the inner ones that wait.** The inner one may
-have been made from it with no dependency to show that. A value that was replaced
-or went absent stays an inner one of the providers it then stood beneath,
-wherever its provider is moved afterwards. One that is replaced in the first
-rebuild after a move stood where its provider was before the move. This is
-decided for each value: providers that have stood beneath each other in turn may
-have values of either order. An outer provider that is dropped also disposes its
-value after the inner ones that were replaced or went absent before the drop,
-whether anything keeps those or not. Otherwise the depth of whoever kept the
-inner one would decide the order. Where D2 says that the outer value goes first,
-D2 decides. A value that is an inner one only by where its provider stands now
-gives way to an order that D2 and those earlier relations already set.
+have been made from it with no dependency to show that. Which value is an inner
+one is judged by where its provider stood when it got the value, and not by where
+it stands when the value is replaced. A value that was replaced or went absent,
+or was still held by a provider that had been moved since, stays an inner one of
+the providers it was got beneath, wherever its provider is moved afterwards. This
+is decided for each value: providers that have stood beneath each other in turn
+may have values of either order. Where each of two values was got beneath the
+other's provider, one is inner only if it was got while the other was still
+held. An outer provider that is dropped also disposes its value after the inner
+ones that were replaced or went absent before the drop, whether anything keeps
+those or not. Otherwise the depth of whoever kept the inner one would decide the
+order. Where D2 says that the outer value goes first, D2 decides. A value that is
+an inner one only by where its provider stands now gives way to an order that D2
+and those earlier relations already set.
 
 **D4. Nothing else waits.** A value that nobody keeps is disposed when it was
 before. The state of a provider is disposed at its unmount, whether its values

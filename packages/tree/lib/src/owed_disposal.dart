@@ -23,21 +23,72 @@ final class ValueKeepers {
   final Set<OwedDisposal> disposals = Set.identity();
 }
 
+/// Package-internal: when and where a provider first got one of its values.
+/// The value may have been made from what was there then, and from nothing
+/// that came later.
+@internal
+final class ValueOrigin {
+  /// Notes a value that its provider gets now, beneath the providers of [above].
+  ValueOrigin(Iterable<ValueKeepers> above) : _got = _count++ {
+    this.above.addAll(above);
+  }
+
+  // Counts what happens to values, to tell which of two things came first.
+  static int _count = 0;
+
+  final int _got;
+
+  // When the provider stopped holding the value. Null while it has not.
+  int? _gone;
+
+  /// Notes that the provider holds the value no longer.
+  void end() => _gone = _count++;
+
+  /// Notes that the provider holds the value, or is to hold it, again.
+  void resume() => _gone = null;
+
+  // Whether [other] was got later than this one, while this one was still held.
+  bool _wasHeldWhenGot(ValueOrigin other) {
+    final gone = _gone;
+    return other._got > _got && (gone == null || gone > other._got);
+  }
+
+  /// The keepers of the providers that stood above. A later move of the
+  /// value's provider cuts the way up to them.
+  final Set<ValueKeepers> above = Set.identity();
+}
+
 /// Package-internal: the disposal of one value, which a provider owes.
 @internal
 final class OwedDisposal {
   /// Creates the disposal that [_dispose] runs, of a value that [keepers]
-  /// may keep.
-  OwedDisposal(this.keepers, this._dispose);
+  /// may keep. [_origin] is absent for a disposal of no provider's value.
+  OwedDisposal(this.keepers, this._dispose, [this._origin]);
 
   /// What keeps the value.
   final ValueKeepers keepers;
 
-  /// The keepers of the providers that this value stood beneath when it was
-  /// replaced or went absent. A later move of its provider cuts the way up to
-  /// them, and the value may have been made from theirs. The relation is one of
-  /// this value alone: another value of the same provider has its own.
+  final ValueOrigin? _origin;
+
+  /// The keepers of the providers that this value is held to have stood
+  /// beneath, as [standWhereGot] notes them. A later move of its provider cuts
+  /// the way up to them, and the value may have been made from theirs. The
+  /// relation is one of this value alone: another value of the same provider
+  /// has its own.
   final Set<ValueKeepers> stoodUnder = Set.identity();
+
+  /// Notes in [stoodUnder] the providers that stood above when the provider of
+  /// this value got it.
+  void standWhereGot() => stoodUnder.addAll(_origin?.above ?? const {});
+
+  // Whether this value is an inner one of [outer] by where the two stood: it
+  // stood beneath the provider of that one. When each stood beneath the
+  // provider of the other, only one that was got while the other was still held
+  // may have been made from it, and that one is the inner one.
+  bool _isInnerOf(OwedDisposal outer) =>
+      stoodUnder.contains(outer.keepers) &&
+      (!outer.stoodUnder.contains(keepers) ||
+          outer._origin!._wasHeldWhenGot(_origin!));
 
   final void Function() _dispose;
 
@@ -89,29 +140,23 @@ final class WaitingDisposals {
       if (!owed.isDone) yield owed;
     }
     for (final other in _waiting.followedBy(queued)) {
-      if (!other.isDone &&
-          !identical(other.keepers, disposal.keepers) &&
-          _isBeneath(other, disposal.keepers) &&
-          // A value does not wait for one of a provider it stood under, also
-          // when that provider has been moved beneath its own since.
+      if (other.isDone || identical(other.keepers, disposal.keepers)) continue;
+      final stoodInside = other._isInnerOf(disposal);
+      // Where the providers stand now says the least. A value does not wait for
+      // one of a provider it stood under, also when that provider has been
+      // moved beneath its own since.
+      final standsInside =
+          !stoodInside &&
           !disposal.stoodUnder.contains(other.keepers) &&
-          !_isOwedBefore(
-            disposal,
-            other,
-            // Where the providers stand now says the least: it also gives way
-            // to an order that runs through where others stood.
-            throughStanding: !other.stoodUnder.contains(disposal.keepers),
-          )) {
+          other.keepers._above().contains(disposal.keepers);
+      if ((stoodInside || standsInside) &&
+          // Where they stand now also gives way to an order that runs through
+          // where others stood.
+          !_isOwedBefore(disposal, other, throughStanding: standsInside)) {
         yield other;
       }
     }
   }
-
-  // Whether the value of [disposal] is of a provider that is beneath that of
-  // [keepers], or was when the value was replaced or went absent.
-  bool _isBeneath(OwedDisposal disposal, ValueKeepers keepers) =>
-      disposal.stoodUnder.contains(keepers) ||
-      disposal.keepers._above().contains(keepers);
 
   // Whether [other] waits for [disposal] because a provider that let go of it
   // owed [disposal]. Then the value of [disposal] goes first, whichever of the
@@ -125,11 +170,11 @@ final class WaitingDisposals {
     final seen = Set<OwedDisposal>.identity();
     final open = [other];
     while (open.isNotEmpty) {
-      final next = open.removeLast().keepers;
-      for (final owed in next.disposals.followedBy([
+      final next = open.removeLast();
+      for (final owed in next.keepers.disposals.followedBy([
         if (throughStanding)
           for (final inner in _waiting)
-            if (inner.stoodUnder.contains(next)) inner,
+            if (inner._isInnerOf(next)) inner,
       ])) {
         if (owed.isDone) continue;
         if (identical(owed, disposal)) return true;

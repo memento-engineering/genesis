@@ -1302,9 +1302,11 @@ void main() {
 
     // What the services log once both values have closed, the inner one first.
     const innerFirst = ['a calls v1, closes=0', 'close a', 'close v1'];
-    // What they log after that is of the two values that the providers hold.
-    Iterable<String> closing() =>
-        log.where((line) => !line.startsWith('cleanup')).take(3);
+    // What they log of those two, among the lines of the two values that the
+    // providers hold, which may come between.
+    Iterable<String> closing() => log.where(innerFirst.contains);
+    // The calls to a service that had closed already.
+    Iterable<String> late() => log.where((line) => line.endsWith('closes=1'));
     // The two values that waited and the two that the providers held.
     final eachOnce = unorderedEquals([
       'close a',
@@ -1322,6 +1324,7 @@ void main() {
       showIn('far', []);
       owner.flush();
       expect(closing(), innerFirst);
+      expect(late(), isEmpty);
       owner.unmountRoot();
       expect(closes(), eachOnce);
     });
@@ -1331,6 +1334,7 @@ void main() {
       waitThenChangePlaces();
       owner.unmountRoot();
       expect(closing(), innerFirst);
+      expect(late(), isEmpty);
       owner.unmountRoot();
       expect(closes(), eachOnce);
     });
@@ -1351,6 +1355,7 @@ void main() {
       showIn('far', []);
       owner.flush();
       expect(closing(), innerFirst);
+      expect(late(), isEmpty);
       owner.unmountRoot();
       expect(closes(), eachOnce);
     });
@@ -1420,6 +1425,7 @@ void main() {
 
       owner.unmountRoot();
       expect(closing(), innerFirst);
+      expect(late(), isEmpty);
       owner.unmountRoot();
       expect(closes(), eachOnce);
     });
@@ -1530,12 +1536,14 @@ void main() {
       log.clear();
       showIn('far', []);
       owner.flush();
+      // The first outer value goes last: the inner value that is held was got
+      // beneath it.
       expect(log, [
         'cleanup l3, closes=0',
-        'close v1',
         'v2 calls b, closes=0',
         'close v2',
         'close b',
+        'close v1',
       ]);
     });
 
@@ -1584,6 +1592,114 @@ void main() {
         'a calls outer1, closes=0',
         'close a',
         'close outer1',
+      ]);
+    });
+
+    test('a value held through a change of places and replaced later waits '
+        'for the inner value that was made from it', () {
+      final outerMoves = GlobalValueKey<String>('outerMoves');
+      Component over(int number, Component child) => Provider<int?>.value(
+        value: number,
+        child: ProxyProvider<int, _Outer>(
+          key: outerMoves,
+          update: (_, value, previous) =>
+              previous?.name == 'v$value' ? previous! : _Outer('v$value', log),
+          dispose: (s) => s.close(),
+          child: child,
+        ),
+      );
+      final moved = listener<_Inner>('l');
+      // The Strings are above both providers, so that only the nesting and
+      // what is read connect the two.
+      mount({
+        'deep': [
+          named(
+            'a',
+            over(
+              1,
+              Node(
+                'o',
+                children: [
+                  moving(Node('p', children: [moved])),
+                ],
+              ),
+            ),
+          ),
+        ],
+      });
+      fails.on = true;
+      showIn('shallow', [moved]);
+      showIn('p', []);
+      elementOf<Provider<String?>>().update(
+        named('b', over(1, Node('o', children: [moving(const Node('p'))]))),
+      );
+      owner.flush();
+      expect(reported(), [isStateError]);
+      expect(log, isEmpty);
+
+      // The two providers change places, and the former outer one keeps its
+      // value.
+      showIn('deep', [
+        named('b', moving(Node('b', children: [over(1, const Node('none'))]))),
+      ]);
+      owner.flush();
+      expect(log, isEmpty);
+
+      elementOf<Provider<int?>>().update(over(2, const Node('none')));
+      owner.flush();
+      expect(log, isEmpty);
+
+      showIn('shallow', []);
+      owner.flush();
+      expect(log, [
+        'cleanup l, closes=0',
+        'a calls v1, closes=0',
+        'close a',
+        'close v1',
+      ]);
+    });
+
+    test('a value held by a provider that is moved and dropped before it '
+        'rebuilds stays inner to the provider it was moved out of', () {
+      final service = _Outer('outer', log);
+      final moved = listener<_Inner>('l');
+      mount({
+        'side': [named('a', const Node('q'))],
+        'deep': [
+          named('a', outer(service, moving(Node('p', children: [moved])))),
+        ],
+      });
+      fails.on = true;
+      showIn('side', [
+        named(
+          'a',
+          Node(
+            'q',
+            children: [
+              moving(Node('p', children: [moved])),
+            ],
+          ),
+        ),
+      ]);
+      showIn('deep', [named('a', outer(service, const Node('none')))]);
+      showIn('shallow', [moved]);
+      showIn('p', []);
+      showIn('q', []);
+      owner.flush();
+      expect(reported(), [isStateError]);
+      expect(log, isEmpty);
+
+      showIn('deep', []);
+      owner.flush();
+      expect(log, isEmpty);
+
+      showIn('shallow', []);
+      owner.flush();
+      expect(log, [
+        'cleanup l, closes=0',
+        'a calls outer, closes=0',
+        'close a',
+        'close outer',
       ]);
     });
 

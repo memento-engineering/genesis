@@ -374,6 +374,9 @@ final class InheritedProviderElement<T> extends InheritedElementBase
   // replaced, and of values of this provider that something keeps.
   final Map<T, OwedDisposal> _owedDisposals = Map.identity();
 
+  // Where each value that is held, waits to be taken or is owed was first got.
+  final Map<T, ValueOrigin> _origins = Map.identity();
+
   // What keeps the values of this provider.
   late final ValueKeepers _keepers = ValueKeepers(
     () => _leftFrom ?? _keepersAbove(),
@@ -382,11 +385,6 @@ final class InheritedProviderElement<T> extends InheritedElementBase
   // Where this element stood when it was deactivated: its way up is cut when
   // it is dropped. Null while it is in the tree.
   List<ValueKeepers>? _leftFrom;
-
-  // Where the held value stood, while this element has been moved since and has
-  // not rebuilt at its new place. A value replaced in that rebuild was never
-  // one of the new place.
-  List<ValueKeepers>? _movedFrom;
 
   List<ValueKeepers> _keepersAbove() => [
     for (var above = parentOf(this); above != null; above = parentOf(above))
@@ -432,8 +430,8 @@ final class InheritedProviderElement<T> extends InheritedElementBase
         previous == null ||
         next == null ||
         _state.updateShouldNotify(previous, next);
-    final stoodUnder = _movedFrom;
-    _movedFrom = null;
+    if (previous != null) _origins[previous]?.end();
+    _noteOrigin(next);
     _held = next;
     _changeWaits = false;
     _waiting = null;
@@ -452,9 +450,7 @@ final class InheritedProviderElement<T> extends InheritedElementBase
       }
     }
 
-    if (previous != null) {
-      attempt(() => _oweDisposal(previous, stoodUnder ?? _keepersAbove()));
-    }
+    if (previous != null) attempt(() => _oweDisposal(previous));
     if (notify) {
       for (final dependent in List.of(_dependents)) {
         attempt(() {
@@ -492,6 +488,7 @@ final class InheritedProviderElement<T> extends InheritedElementBase
       _changeWaits = false;
       _waiting = null;
     } else {
+      _noteOrigin(next);
       _changeWaits = true;
       _waiting = next;
       _scheduleDelivery();
@@ -504,7 +501,16 @@ final class InheritedProviderElement<T> extends InheritedElementBase
         _owedDisposals.containsKey(superseded)) {
       return;
     }
+    _origins.remove(superseded);
     _state.disposeValue(superseded);
+  }
+
+  // Notes where [value] is first got, which is where it may have been made.
+  void _noteOrigin(T? value) {
+    if (value == null) return;
+    _origins
+        .putIfAbsent(value, () => ValueOrigin(_leftFrom ?? _keepersAbove()))
+        .resume();
   }
 
   void _scheduleDelivery() {
@@ -524,13 +530,13 @@ final class InheritedProviderElement<T> extends InheritedElementBase
     markNeedsRebuild();
   }
 
-  // Disposes [value], which stood beneath [stoodUnder], when the flush has
-  // ended. One disposal for each value, so that one disposal that throws does
-  // not stop another.
-  void _oweDisposal(T value, List<ValueKeepers> stoodUnder) {
+  // Disposes [value] when the flush has ended. One disposal for each value,
+  // so that one disposal that throws does not stop another. A value that is
+  // replaced or goes absent stays one of the place where it was got.
+  void _oweDisposal(T value) {
     final owed = _owedDisposals[value];
     final disposal = owed ?? _owedDisposalOf(value);
-    disposal.stoodUnder.addAll(stoodUnder);
+    disposal.standWhereGot();
     if (owed == null) owner!.disposeAfterFinalize(disposal);
   }
 
@@ -540,8 +546,9 @@ final class InheritedProviderElement<T> extends InheritedElementBase
     () => OwedDisposal(_keepers, () {
       _owedDisposals.remove(value);
       if (identical(value, _held) || identical(value, _waiting)) return;
+      _origins.remove(value);
       _state.disposeValue(value);
-    }),
+    }, _origins[value]),
   );
 
   // --- Lookup ---
@@ -673,8 +680,6 @@ final class InheritedProviderElement<T> extends InheritedElementBase
         // held here, like an error from beneath.
         _whileHooksRun(_runHooks);
         rebuildChild(() => _whileHooksRun(_describeChild));
-        // The held value is one of this place from here on.
-        if (!holdsOwnError) _movedFrom = null;
       },
     );
   }
@@ -724,10 +729,7 @@ final class InheritedProviderElement<T> extends InheritedElementBase
 
   @override
   void deactivate() {
-    final above = _keepersAbove();
-    _leftFrom = above;
-    // A second move before a rebuild keeps the place the value came from.
-    _movedFrom ??= above;
+    _leftFrom = _keepersAbove();
     super.deactivate();
   }
 
@@ -769,7 +771,18 @@ final class InheritedProviderElement<T> extends InheritedElementBase
   // keeps its place when it waits already.
   void _disposeAtUnmount(T? value) {
     if (value == null) return;
-    _reportErrorOf(() => owner!.disposeAtUnmount(_owedDisposalOf(value)));
+    final disposal = _owedDisposalOf(value);
+    // The value held by a provider that was moved since it got it was made
+    // where that was, not where the provider leaves the tree.
+    if (_hasMovedSince(_origins[value])) disposal.standWhereGot();
+    _reportErrorOf(() => owner!.disposeAtUnmount(disposal));
+  }
+
+  bool _hasMovedSince(ValueOrigin? origin) {
+    if (origin == null) return false;
+    final above = _leftFrom ?? _keepersAbove();
+    return above.length != origin.above.length ||
+        !above.every(origin.above.contains);
   }
 
   // Runs [work], one of the calls owed at unmount. What it throws is
