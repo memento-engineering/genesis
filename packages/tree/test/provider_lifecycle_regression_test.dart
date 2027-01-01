@@ -258,6 +258,107 @@ void main() {
     });
   });
 
+  group('a ProxyProvider whose create returns the lost value again and whose '
+      'update then throws', () {
+    late List<_V> made;
+    late List<_V?> previous;
+    _V? watched;
+    // What the update returns on 3, when it is not the previous value.
+    _V? onThree;
+
+    setUp(() {
+      made = [];
+      previous = [];
+      watched = null;
+      onThree = null;
+    });
+
+    // Takes the input through 1, null and 2 before one flush, and flushes.
+    (RecordingBuildOwner, void Function(int? input) show) failAtTwo(
+      _V Function() create,
+    ) {
+      Component tree(int? input) => Provider<int?>.value(
+        value: input,
+        child: ProxyProvider<int, _V>(
+          create: (_) {
+            final value = create();
+            made.add(value);
+            return value;
+          },
+          update: (_, input, last) {
+            previous.add(last);
+            if (input == 2) throw StateError('update');
+            return (input == 3 ? onThree : null) ?? last!;
+          },
+          dispose: (v) => v.kill(),
+          child: _Fn((context) {
+            watched = context.watch<_V?>();
+            return const Leaf('w');
+          }),
+        ),
+      );
+      final owner = RecordingBuildOwner();
+      final root = owner.mountRoot(tree(1));
+      root.update(tree(null));
+      root.update(tree(2));
+      owner.flush();
+      expect(owner.takeErrors().single.exception, isStateError);
+      expect(made, hasLength(2));
+      expect(previous, [same(made.first), same(made.last)]);
+      return (owner, (input) => root.update(tree(input)));
+    }
+
+    test('keeps it live across the flush, without a retry, for the next '
+        'update, and disposes it once at unmount', () {
+      final seed = _V('seed');
+      final (owner, show) = failAtTwo(() => seed);
+      expect(seed.kills, 0);
+      owner.flush();
+      expect(owner.errors, isEmpty);
+      expect(previous, hasLength(2));
+      expect(seed.kills, 0);
+      show(3);
+      expect(previous.last, same(seed));
+      expect(seed.kills, 0);
+      owner.flush();
+      expect(owner.errors, isEmpty);
+      expect(watched, same(seed));
+      expect(made, hasLength(2));
+      expect(seed.kills, 0);
+      owner.unmountRoot();
+      expect(seed.kills, 1);
+    });
+
+    test('disposes it once at an unmount right after that flush', () {
+      final seed = _V('seed');
+      final (owner, _) = failAtTwo(() => seed);
+      owner.unmountRoot();
+      expect(seed.kills, 1);
+    });
+
+    test('disposes it at once when the next update returns another value', () {
+      final seed = _V('seed');
+      final other = onThree = _V('other');
+      final (owner, show) = failAtTwo(() => seed);
+      expect(seed.kills, 0);
+      show(3);
+      expect(previous.last, same(seed));
+      expect(seed.kills, 1);
+      owner.flush();
+      expect(watched, same(other));
+      owner.unmountRoot();
+      expect([seed.kills, other.kills], [1, 1]);
+    });
+
+    test('disposes a lost value that create did not return again once, when '
+        'the flush has ended', () {
+      final (owner, _) = failAtTwo(() => _V('v${made.length + 1}'));
+      expect([for (final v in made) v.kills], [1, 0]);
+      owner.unmountRoot();
+      expect([for (final v in made) v.kills], [1, 1]);
+    });
+  });
+
   test('a State dropped in the flush that replaces a proxy value disposes '
       'with a live handle', () {
     var n = 0;
@@ -878,6 +979,42 @@ void main() {
         expect(log.where((line) => line == 'close v1'), hasLength(1));
       });
     }
+
+    test('a lost value that waited is left to the proxy whose create returned '
+        'it again and whose update then threw', () {
+      final seed = _Outer('seed', log);
+      final moved = listener<_Outer>('l');
+      Component provider(int? number, Component child) => Provider<int?>.value(
+        value: number,
+        child: ProxyProvider<int, _Outer>(
+          create: (_) => seed,
+          update: (_, value, previous) {
+            if (value == 2) throw StateError('update');
+            return previous!;
+          },
+          dispose: (s) => s.close(),
+          child: Node('p', children: [child]),
+        ),
+      );
+      mount({
+        'deep': [provider(1, moved)],
+      });
+      fails.on = true;
+      show({
+        'shallow': [moved],
+        'deep': [provider(null, const Node('none'))],
+      });
+      owner.flush();
+      expect(reported(), [isStateError]);
+      elementOf<Provider<int?>>().update(provider(2, const Node('none')));
+      owner.flush();
+      expect(reported(), [isStateError]);
+      showIn('shallow', []);
+      owner.flush();
+      expect(log, ['cleanup l, closes=0']);
+      owner.unmountRoot();
+      expect(log, ['cleanup l, closes=0', 'close seed']);
+    });
 
     // Replaces v1 by v2 and v2 by v3 before one flush, with the listener that
     // took v1 moved out and failing to refresh.

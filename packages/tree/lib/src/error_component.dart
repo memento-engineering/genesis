@@ -16,7 +16,8 @@ import 'error_details.dart';
 ///
 /// It is replaced at the next ordinary rebuild of the element above it: when
 /// that element is marked, or is given another component. Nothing rebuilds
-/// that element because its build failed.
+/// that element because its build failed. It is replaced too when a `GlobalKey`
+/// moves that element under another renderer, which then says what stands there.
 ///
 /// It has no child and shows nothing.
 class ErrorComponent extends Component {

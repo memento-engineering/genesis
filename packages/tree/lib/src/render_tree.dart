@@ -397,14 +397,36 @@ abstract class RenderElement extends Element {
   bool _hookOwed = false;
 }
 
-/// Package-internal: what the renderer above [element] puts in place of a
-/// subtree whose build threw, or null when there is no renderer to ask: no
-/// render element stands above, or the nearest one is in no render tree.
+/// Package-internal: the owner of the render tree that [element] stands in, or
+/// null when no root of one is above it.
+///
+/// It is read at the root element, so it is right also while the elements
+/// between are inactive, whose render objects are in no tree then.
 @internal
-Component? errorComponentFromAbove(Element element, TreeErrorDetails details) =>
-    RenderElement._nearestAbove(
-      element,
-    )?._renderObject?._owner?.buildErrorComponent(details);
+RenderOwner? renderOwnerAbove(Element element) {
+  for (var above = parentOf(element); above != null; above = parentOf(above)) {
+    if (above is RenderElement && above._rootOwner != null) {
+      return above._rootOwner;
+    }
+  }
+  return null;
+}
+
+/// Package-internal: whether [element] is the root of a render tree.
+@internal
+bool isRenderTreeRoot(Element element) =>
+    element is RenderElement && element._rootOwner != null;
+
+/// Package-internal: whether [owner] is the one [renderOwnerAbove] finds.
+@internal
+bool standsUnderRenderOwner(Element element, RenderOwner? owner) =>
+    identical(renderOwnerAbove(element), owner);
+
+/// Package-internal: what [owner] puts in place of the part whose failure
+/// [details] reports, or an [ErrorComponent] when there is no owner to ask.
+@internal
+Component errorComponentFrom(RenderOwner? owner, TreeErrorDetails details) =>
+    owner?.buildErrorComponent(details) ?? ErrorComponent(details);
 
 /// Package-internal: the element of the root of the render tree that [owner]
 /// holds, or null before that element has mounted and after it has unmounted.
@@ -618,6 +640,10 @@ abstract class RenderOwner {
   /// can be told from an empty one.
   ///
   /// The component is dropped, and never updated, when the part builds again.
+  /// It is dropped too when a `GlobalKey` moves the part under another
+  /// renderer, whose owner is then asked with the same details unless the move
+  /// has the part built again. So an owner may be asked for a failure that was
+  /// reported before the part came to it.
   ///
   /// An error that an override throws is not held by the element that asked.
   /// It leaves that element as the error of a hook does, so the next element

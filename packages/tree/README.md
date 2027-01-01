@@ -104,6 +104,12 @@ error to `BuildOwner.reportError`. The rest of the tree is built, and
   their state.
 - Nothing is retried. The stand-in is dropped at the next ordinary rebuild of
   the element above it, and what was beneath it is mounted fresh.
+- A stand-in belongs to the renderer that gave it. When a `GlobalKey` moves a
+  failed part under another renderer, that renderer says what stands there now,
+  from the first report. Nothing is built or reported again for that. A part
+  that a move always builds again, such as a stateful one, a provider or one
+  that looked up an inherited value, is built once there as ever. What that
+  build throws is a new error, and the renderer is asked for that one alone.
 - When a subtree that is dropped had taken a child from another parent by its
   `GlobalKey`, that parent has the child back, with its state, when the flush
   ends.

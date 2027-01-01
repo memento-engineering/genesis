@@ -19,6 +19,11 @@ import 'render_tree.dart';
 /// it again because of it. Its next ordinary rebuild drops the stand-in and
 /// mounts the child fresh.
 ///
+/// When a `GlobalKey` moves it under another renderer, it drops the stand-in
+/// and asks that renderer for one with the details it reported. It does not
+/// build again for that, and reports nothing. An element that the move marks
+/// for a rebuild leaves the answer to that rebuild.
+///
 /// A renderer that throws instead of returning a stand-in is not held here:
 /// that error leaves the element as the error of a hook does. So does the
 /// error of a stand-in that cannot mount, after at most one more was tried.
@@ -26,14 +31,20 @@ import 'render_tree.dart';
 /// What the element runs outside [rebuildChild] is not held here. The hooks
 /// of a state are such calls: their error leaves the element, for the nearest
 /// element above that holds.
-mixin HoldingElementMixin on Element {
+mixin HoldingElementMixin on Element implements SettlesAfterMove {
   Element? _child;
 
   // Whether the function that describes the child threw in the last rebuild.
   bool _describingFailed = false;
 
-  // Whether the child is a stand-in, also while it is being mounted.
-  bool _holdsStandIn = false;
+  // What the child stands for while it is a stand-in, also while it is being
+  // mounted: the report, and the render owner that answered, or null when none
+  // was asked.
+  ({TreeErrorDetails details, RenderOwner? answeredBy})? _standIn;
+
+  // The report a stand-in is owed for, from a move that let go of the last one
+  // until another is mounted.
+  TreeErrorDetails? _owedFor;
 
   /// The one child this element holds, or null when it has none.
   @internal
@@ -60,6 +71,7 @@ mixin HoldingElementMixin on Element {
     }
     Component built;
     _describingFailed = false;
+    _owedFor = null;
     try {
       built = describe();
     } catch (error, stackTrace) {
@@ -67,9 +79,9 @@ mixin HoldingElementMixin on Element {
       built = _standInFor(error, stackTrace);
     }
     try {
-      if (_holdsStandIn && !_describingFailed) {
+      if (_standIn != null && !_describingFailed) {
         // Dropped and never updated in place, whatever the child is now.
-        _holdsStandIn = false;
+        _standIn = null;
         final standIn = _child;
         _child = null;
         if (standIn != null) deactivateChild(standIn);
@@ -92,7 +104,7 @@ mixin HoldingElementMixin on Element {
   // [error], and returns the stand-in. What the renderer above throws when it
   // is asked for one is not caught.
   Component _standInFor(Object error, StackTrace stackTrace) {
-    _holdsStandIn = false;
+    _standIn = null;
     final chain = describeElementChain(this, parentOf(this));
     TreeErrorDetails report(Object error, StackTrace stackTrace) {
       final details = TreeErrorDetails(
@@ -121,13 +133,59 @@ mixin HoldingElementMixin on Element {
     if (announcing case (final error, final stackTrace)) {
       report(error, stackTrace);
     }
-    // Beneath a stand-in the renderer is not asked again: one whose answer
-    // always fails would be asked without end.
-    final standIn = _standsBeneathStandIn(this)
+    return _askForStandIn(details);
+  }
+
+  // Beneath a stand-in the renderer is not asked again: one whose answer
+  // always fails would be asked without end.
+  Component _askForStandIn(TreeErrorDetails details) {
+    final renderer = _standsBeneathStandIn(this)
         ? null
-        : errorComponentFromAbove(this, details);
-    _holdsStandIn = true;
-    return standIn ?? ErrorComponent(details);
+        : renderOwnerAbove(this);
+    final standIn = errorComponentFrom(renderer, details);
+    _standIn = (details: details, answeredBy: renderer);
+    return standIn;
+  }
+
+  /// Package-internal: lets go of a stand-in that another renderer gave than
+  /// the one this element stands under now, and returns what asks the new one.
+  @internal
+  @override
+  void Function()? placeTaken() {
+    if (_owedFor == null) {
+      final standIn = _standIn;
+      if (standIn == null) return null;
+      // A stand-in above the render root took the whole tree along, renderer
+      // and all, so what that renderer answered stays.
+      final answeredBy = standIn.answeredBy;
+      final same = answeredBy == null
+          ? _standsBeneathStandIn(this) || renderOwnerAbove(this) == null
+          : !_standsBeneathStandIn(this, inRenderTree: true) &&
+                standsUnderRenderOwner(this, answeredBy);
+      if (same) return null;
+      _owedFor = standIn.details;
+      _standIn = null;
+      final child = _child;
+      _child = null;
+      if (child != null) dropFailedChild(this, child);
+    }
+    return _settleOwedStandIn;
+  }
+
+  // A rebuild that came first has settled it, and one that is owed will: a
+  // state and a provider are always built again at a new place, and so is what
+  // read an inherited value. While this throws it stays owed, for the next
+  // parent that takes this element.
+  void _settleOwedStandIn() {
+    final details = _owedFor;
+    if (details == null || !active || dirty) return;
+    final standIn = _askForStandIn(details);
+    try {
+      _child = reconcileChild(null, standIn);
+    } catch (error, stackTrace) {
+      _child = updateChild(null, _standInFor(error, stackTrace), 0);
+    }
+    _owedFor = null;
   }
 
   @override
@@ -144,10 +202,12 @@ mixin HoldingElementMixin on Element {
 }
 
 // Whether an element above [element] holds a stand-in, which [element] is then
-// a part of.
-bool _standsBeneathStandIn(Element element) {
+// a part of. With [inRenderTree], only up to the root of the render tree that
+// [element] stands in.
+bool _standsBeneathStandIn(Element element, {bool inRenderTree = false}) {
   for (var above = parentOf(element); above != null; above = parentOf(above)) {
-    if (above is HoldingElementMixin && above._holdsStandIn) return true;
+    if (above is HoldingElementMixin && above._standIn != null) return true;
+    if (inRenderTree && isRenderTreeRoot(above)) return false;
   }
   return false;
 }

@@ -34,6 +34,7 @@ register:
     - "a-document-tells-its-painter-what-changed"
   obsoleted-by: null
   updated-by:
+    - a-stand-in-belongs-to-the-renderer-the-failed-part-stands-under
     - the-refusal-in-provider-dart-keeps-to-the-held-build-rule
     - the-renderer-says-what-stands-in-place-of-a-failed-subtree
   bead: "genesis-te0"
