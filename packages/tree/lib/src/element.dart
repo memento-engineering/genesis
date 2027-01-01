@@ -76,6 +76,10 @@ abstract class Element with Diagnosticable, DiagnosticableTree {
   // so keep its cost off elements that don't use it).
   Set<InheritedElementBase>? _dependencies;
 
+  // Providers this element depended on when it was deactivated, whose values
+  // it may still call. Lazily allocated, as [_dependencies] is.
+  Set<InheritedElementBase>? _displacedDependencies;
+
   /// Returns the nearest ancestor value provided via `InheritedComponent<T>` of
   /// exact type [T], registering this element as a dependent; null when no
   /// such ancestor exists.
@@ -224,7 +228,25 @@ abstract class Element with Diagnosticable, DiagnosticableTree {
       } finally {
         _rebuilding = enclosing;
       }
+      if (active && !holdsOwnError) _releaseDisplaced();
     }
+  }
+
+  /// Package-internal: whether the last rebuild returned only because this
+  /// element holds an error that its own build threw.
+  @internal
+  bool get holdsOwnError => false;
+
+  // Gives up the providers this element was moved away from: it has built at
+  // its new place, or it has unmounted.
+  void _releaseDisplaced() {
+    final displaced = _displacedDependencies;
+    if (displaced == null) return;
+    _displacedDependencies = null;
+    for (final provider in displaced) {
+      provider.displacedDependentReleased(this);
+    }
+    owner!.displacedReleased();
   }
 
   // True while [rebuild] runs [performRebuild] for this element.
@@ -414,6 +436,8 @@ abstract class Element with Diagnosticable, DiagnosticableTree {
       _hadDependencies = true;
       for (final dep in List.of(deps)) {
         dep.removeDependent(this);
+        (_displacedDependencies ??= {}).add(dep);
+        dep.dependentDisplaced(this);
       }
     }
     _lifecycle = _ElementLifecycle.inactive;
@@ -983,6 +1007,9 @@ void unmountRecursively(Element element, TeardownErrorCallback onError) {
   } catch (error, stackTrace) {
     onError(error, stackTrace, element, parent);
   }
+  // Here and not in Element.unmount: an override may do more after it calls
+  // super, or throw before it does.
+  element._releaseDisplaced();
 }
 
 // The most elements a report names.
@@ -1125,6 +1152,20 @@ abstract class InheritedElementBase extends Element {
   /// The dependency itself stays. Does nothing by default.
   @internal
   void dependentRebuilding(Element dependent) {}
+
+  /// Package-internal: [dependent] left the tree, or is moving in it, while it
+  /// depended on this element, and may still call what it took here.
+  ///
+  /// Does nothing by default.
+  @internal
+  void dependentDisplaced(Element dependent) {}
+
+  /// Package-internal: [dependent], which [dependentDisplaced] named, has
+  /// rebuilt at its new place or has unmounted. It must not throw.
+  ///
+  /// Does nothing by default.
+  @internal
+  void displacedDependentReleased(Element dependent) {}
 }
 
 /// Legacy name for [Element].

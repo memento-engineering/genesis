@@ -73,7 +73,9 @@ again, or `BuildOwner` unmounts it. So:
 through its context takes it with `watch` in `didChangeDependencies`, replaces
 what it stored when that runs again, and calls the stored handle from
 `dispose`. `read` is for a call made now. An element that has left the tree
-looks nothing up: a lookup from `dispose` throws a `StateError`.
+looks nothing up: a lookup from `dispose` throws a `StateError`. The stored
+handle is live in both calls, also after a `GlobalKey` has moved the state to
+another place.
 
 ## When a build throws
 
@@ -308,6 +310,13 @@ absent, is disposed when that flush ends, while the subtree is still mounted. Th
 last one is disposed after everything beneath the provider is unmounted. A value
 given to a `.value` constructor is never disposed.
 
+A value waits while something that a `GlobalKey` moved away from its provider
+may still call it. A `State` lets go of the value when it has rebuilt at its new
+place without an error, or when it is disposed. A value of another provider lets
+go when it is disposed itself. An outer value is disposed after the inner ones
+that wait, and after those that were replaced or went absent before the outer
+provider was dropped. Taking the tree down leaves nothing waiting.
+
 A `StateNotifier` given to a plain `Provider` is provided as a value, and
 nothing listens to it: a change of its state rebuilds nobody. Give it to a
 `StateNotifierProvider`.
@@ -390,7 +399,8 @@ final class _ConnectionProviderState
   `clearValue` leaves the provider with no value.
 - `disposeValue` runs for a replaced value when the flush has ended, after the
   states that the flush dropped, and for the last one after the subtree is
-  unmounted.
+  unmounted. While something that moved away may still call a value, it runs
+  later: possibly after the state's `dispose`, and in a later flush.
 - `updateShouldNotify` compares with `==` unless it is overridden. A state that
   disposes its values and whose values can be equal overrides it to return true,
   so that nobody keeps a value that is about to be disposed.

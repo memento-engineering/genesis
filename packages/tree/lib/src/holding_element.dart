@@ -57,6 +57,10 @@ mixin HoldingElementMixin on Element implements SettlesAfterMove {
   @protected
   bool get holdsFailures => true;
 
+  @override
+  @internal
+  bool get holdsOwnError => _describingFailed;
+
   /// Reconciles the child with the component that [describe] returns, and
   /// holds what either of the two throws.
   @protected
