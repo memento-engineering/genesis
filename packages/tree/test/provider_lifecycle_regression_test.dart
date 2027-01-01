@@ -1547,6 +1547,111 @@ void main() {
       ]);
     });
 
+    test('a value waits for a later one made from it, also when a third value '
+        'that is older than that one waits', () {
+      final oKey = GlobalValueKey<String>('o');
+      final wKey = GlobalValueKey<String>('w');
+      final dKey = GlobalValueKey<String>('d');
+      // The three read one another and watch none.
+      Component o(Component child) => ProxyProvider<int, _Outer>(
+        key: oKey,
+        update: (context, value, previous) => previous?.name == 'v$value'
+            ? previous!
+            : _Outer('v$value', log, uses: [?context.read<_Other?>()]),
+        dispose: (s) => s.close(),
+        child: child,
+      );
+      Component w(Component child) => ProxyProvider<String, _Inner>(
+        key: wKey,
+        update: (context, value, previous) => previous?.name == value
+            ? previous!
+            : _Inner(value, log, uses: [?context.read<_Outer?>()]),
+        dispose: (s) => s.close(),
+        child: child,
+      );
+      Component d(Component child) => Provider<_Other>(
+        key: dKey,
+        create: (_) => _Other('a', log),
+        dispose: (s) => s.close(),
+        child: child,
+      );
+      Component from(int number, String name, Component child) =>
+          Provider<int?>.value(value: number, child: named(name, child));
+      final outerFails = _Switch();
+      final ofW = listener<_Inner>('lw');
+      final ofV = listener<_Outer>('lv', switchedBy: outerFails);
+      mount({
+        'deep': [
+          from(
+            1,
+            'w1',
+            o(
+              Node(
+                'o',
+                children: [
+                  w(Node('p', children: [ofW])),
+                ],
+              ),
+            ),
+          ),
+        ],
+      });
+
+      // The first value of the middle one is replaced, and waits.
+      fails.on = true;
+      showIn('shallow', [ofW]);
+      showIn('p', []);
+      showIn('side', [from(1, 'w2', w(const Node('p')))]);
+      showIn('o', []);
+      owner.flush();
+      expect(reported(), [isStateError]);
+
+      // A third provider is mounted beneath it, and later moved away with its
+      // value, and the first one is moved beneath that and makes a value.
+      showIn('p', [d(const Node('q'))]);
+      owner.flush();
+      showIn('far', [
+        from(
+          2,
+          'w2',
+          d(
+            Node(
+              'd',
+              children: [
+                o(Node('x', children: [ofV])),
+              ],
+            ),
+          ),
+        ),
+      ]);
+      showIn('p', []);
+      showIn('deep', []);
+      owner.flush();
+      expect(log, ['took v2']);
+      log.clear();
+
+      outerFails.on = true;
+      showIn('deep', [ofV]);
+      showIn('x', []);
+      showIn('far', []);
+      owner.flush();
+      expect(reported(), [isStateError]);
+      expect(log, isEmpty);
+
+      // The held value may go on waiting. The third one does not go before it.
+      showIn('deep', []);
+      owner.flush();
+      expect(log.first, 'cleanup lv, closes=0');
+      expect(log, isNot(contains('close a')));
+
+      owner.unmountRoot();
+      expect(
+        log,
+        containsAllInOrder(['v2 calls a, closes=0', 'close v2', 'close a']),
+      );
+      expect(log.where((line) => line.endsWith('closes=1')), isEmpty);
+    });
+
     // Two providers change places, and the one that is then beneath makes a
     // value from the one that the other still holds. A listener of that value
     // is then moved out by a flush in which its refresh fails. That flush drops

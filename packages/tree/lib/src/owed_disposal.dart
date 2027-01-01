@@ -91,9 +91,16 @@ final class OwedDisposal {
     if (_wasGotBeneath(outer.keepers) && outer._wasGotBeneath(keepers)) {
       return (stoodUnder.contains(outer.keepers) ||
               outer.stoodUnder.contains(keepers)) &&
-          outer._origin!._wasHeldWhenGot(_origin!);
+          _wasGotWhileHeld(outer);
     }
     return stoodUnder.contains(outer.keepers);
+  }
+
+  // Whether this value was got while [outer] was held, so that it may have
+  // been made from that one.
+  bool _wasGotWhileHeld(OwedDisposal outer) {
+    final got = _origin;
+    return got != null && (outer._origin?._wasHeldWhenGot(got) ?? false);
   }
 
   bool _wasGotBeneath(ValueKeepers provider) =>
@@ -182,8 +189,10 @@ final class WaitingDisposals {
       final next = open.removeLast();
       for (final owed in next.keepers.disposals.followedBy([
         if (throughStanding)
+          // Taking a wait away asks for more than adding one: a value that
+          // cannot have been made from the next one is no way to it.
           for (final inner in _waiting)
-            if (inner._isInnerOf(next)) inner,
+            if (inner._isInnerOf(next) && inner._wasGotWhileHeld(next)) inner,
       ])) {
         if (owed.isDone) continue;
         if (identical(owed, disposal)) return true;
