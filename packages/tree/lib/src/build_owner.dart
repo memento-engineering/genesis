@@ -7,6 +7,7 @@ import 'component.dart';
 import 'element.dart';
 import 'error_details.dart';
 import 'key.dart';
+import 'owed_disposal.dart';
 import 'tree_lifecycle_phase.dart';
 
 /// Signature for argument-free callbacks.
@@ -160,8 +161,11 @@ class BuildOwner {
   // True while a failed mountRoot() takes down what it mounted.
   bool _unwinding = false;
 
-  // Work to do once the next finalize has unmounted what was dropped.
-  final List<VoidCallback> _afterFinalize = [];
+  // Disposals to run once the next finalize has unmounted what was dropped.
+  final List<OwedDisposal> _afterFinalize = [];
+
+  // Disposals that are due and that something keeps.
+  final WaitingDisposals _waitingDisposals = WaitingDisposals();
 
   Element? _root;
   int _nextId = 0;
@@ -493,9 +497,37 @@ class BuildOwner {
   /// a value it replaced only after the states that kept that value are
   /// disposed.
   @internal
-  void runAfterFinalize(VoidCallback callback) {
-    _afterFinalize.add(callback);
+  void runAfterFinalize(VoidCallback callback) =>
+      disposeAfterFinalize(OwedDisposal(ValueKeepers(), callback));
+
+  /// Package-internal: runs [disposal] as [runAfterFinalize] runs a callback,
+  /// or lets it wait from then on while something keeps it.
+  @internal
+  void disposeAfterFinalize(OwedDisposal disposal) {
+    _afterFinalize.add(disposal);
     if (!_flushing && !_finalizing) _announceFlushOwed();
+  }
+
+  /// Package-internal: runs [disposal] now, for a provider that unmounts, and
+  /// lets what it throws leave this call. While something keeps it, it waits
+  /// instead.
+  @internal
+  void disposeAtUnmount(OwedDisposal disposal) {
+    if (_waitingDisposals.keeps(disposal, queued: _afterFinalize)) {
+      _waitingDisposals.add(disposal);
+      return;
+    }
+    _waitingDisposals.remove(disposal);
+    disposal.run();
+  }
+
+  /// Package-internal: an element gave up the providers it was moved away
+  /// from, so a disposal that waits may be free to run.
+  @internal
+  void displacedReleased() {
+    // A finalize that runs, or is about to, takes what came free.
+    if (_flushing || _finalizing || _unwinding) return;
+    if (_waitingDisposals.ready.isNotEmpty) _announceFlushOwed();
   }
 
   /// Package-internal: [element] was taken by its [GlobalKey].
@@ -581,13 +613,20 @@ class BuildOwner {
   @internal
   bool isFiledForRebuild(Element element) => _dirtyElements.contains(element);
 
-  /// Whether a [flush] is owed: an element in the tree is dirty, or an
-  /// element that a reconcile dropped waits to be unmounted.
+  /// Whether a [flush] is owed: an element in the tree is dirty, an element
+  /// that a reconcile dropped waits to be unmounted, or the disposal of a
+  /// value is due and can run.
+  ///
+  /// The disposal of a value that something may still call owes no flush while
+  /// it waits for that.
   ///
   /// A driver reads it to learn whether the flush it just ran left work for
   /// another, and when it attaches to a tree it did not watch.
   bool get needsFlush =>
-      _buildsOwed || _inactiveElements.isNotEmpty || _afterFinalize.isNotEmpty;
+      _buildsOwed ||
+      _inactiveElements.isNotEmpty ||
+      _afterFinalize.isNotEmpty ||
+      _waitingDisposals.ready.isNotEmpty;
 
   // Throws when [member] is called while this owner is building or
   // unmounting: none of the three entry points can run inside another.
@@ -622,6 +661,10 @@ class BuildOwner {
   /// parents, so a `State.dispose` runs after those of the states beneath it.
   /// Every unmount that is owed runs even when one throws. Each error is
   /// delivered to [reportError] in a report of its own, and none is thrown.
+  ///
+  /// The value of a provider that something moved away from it may still call
+  /// is not disposed here: a later call of this, or a later [flush], disposes
+  /// it.
   ///
   /// [flush] does this after its build pass, so a tree driven by flushes
   /// never needs to call it. Call it after a reconcile made outside a flush
@@ -685,7 +728,7 @@ class BuildOwner {
     try {
       // An unmount is user code and may drop further elements or defer
       // further work; drain until none is left.
-      while (_inactiveElements.isNotEmpty || _afterFinalize.isNotEmpty) {
+      while (true) {
         final batch = _inactiveElements.toList()
           ..sort((a, b) => b.depth.compareTo(a.depth));
         _inactiveElements.clear();
@@ -703,16 +746,12 @@ class BuildOwner {
           );
         }
         if (_inactiveElements.isNotEmpty) continue;
-        final deferred = List.of(_afterFinalize);
-        _afterFinalize.clear();
-        // Last queued first: a value built from another was queued after it,
-        // and goes before it.
-        for (final callback in deferred.reversed) {
-          try {
-            callback();
-          } catch (error, stackTrace) {
+        void file(Object error, StackTrace stackTrace) =>
             _fileCaught(context, error, stackTrace);
-          }
+        if (_afterFinalize.isNotEmpty) {
+          _runQueued(0, file);
+        } else if (!_runReady(file)) {
+          break;
         }
       }
     } finally {
@@ -724,6 +763,53 @@ class BuildOwner {
     // Nothing is owed that this did not do, unless a disposal marked an
     // element dirty.
     if (!_buildsOwed) _flushAnnounced = false;
+  }
+
+  // Runs the disposals queued from [start] on, last queued first: a value
+  // built from another was queued after it, and goes before it. One that
+  // something keeps waits instead. What one throws goes to [onError], and the
+  // others still run.
+  void _runQueued(
+    int start,
+    void Function(Object error, StackTrace stackTrace) onError,
+  ) {
+    final queued = [
+      for (final disposal in _afterFinalize.sublist(start).reversed)
+        if (!disposal.isDone) disposal,
+    ];
+    _afterFinalize.removeRange(start, _afterFinalize.length);
+    // All that is kept waits before any runs: one may have to wait for another
+    // that comes after it here.
+    for (final disposal in queued) {
+      if (_waitingDisposals.keeps(disposal)) _waitingDisposals.add(disposal);
+    }
+    for (final disposal in queued) {
+      if (disposal.isDone || _waitingDisposals.contains(disposal)) continue;
+      if (_waitingDisposals.keeps(disposal)) {
+        _waitingDisposals.add(disposal);
+        continue;
+      }
+      try {
+        disposal.run();
+      } catch (error, stackTrace) {
+        onError(error, stackTrace);
+      }
+    }
+  }
+
+  // Runs the disposals that wait no longer, and says whether there was one.
+  bool _runReady(void Function(Object error, StackTrace stackTrace) onError) {
+    final ready = _waitingDisposals.ready;
+    // All out first: each is run here, also the ones after one that throws.
+    ready.forEach(_waitingDisposals.remove);
+    for (final disposal in ready) {
+      try {
+        disposal.run();
+      } catch (error, stackTrace) {
+        onError(error, stackTrace);
+      }
+    }
+    return ready.isNotEmpty;
   }
 
   // Settles what was recorded about keys that moved, and files one report for
@@ -1018,16 +1104,13 @@ class BuildOwner {
     _displaced.removeWhere((moved) => record.contains(moved.element));
     _globalKeyPlacements.removeWhere((_, parent) => record.contains(parent));
     // What the failed mount deferred to a finalize it will not reach: the
-    // values its providers replaced. Their subtree is down now.
+    // values its providers replaced, and those that waited. Their subtree is
+    // down now.
+    void dropError(Object _, StackTrace _) {}
     if (_afterFinalize.length > deferredBefore) {
-      final deferred = _afterFinalize.sublist(deferredBefore);
-      _afterFinalize.removeRange(deferredBefore, _afterFinalize.length);
-      for (final callback in deferred.reversed) {
-        try {
-          callback();
-        } catch (_) {}
-      }
+      _runQueued(deferredBefore, dropError);
     }
+    while (_runReady(dropError)) {}
     if (_dirtyElements.isEmpty &&
         _inactiveElements.isEmpty &&
         _afterFinalize.isEmpty) {
