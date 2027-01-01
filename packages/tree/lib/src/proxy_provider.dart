@@ -610,6 +610,16 @@ abstract class _ProxyState<R, P extends InheritedProvider<R>>
   @override
   bool updateShouldNotify(R previous, R current) => true;
 
+  /// True for what `create` returned and no `update` has taken. The flush that
+  /// dropped the states which might have kept it has ended, so from now on it
+  /// is a created value that nobody has read.
+  @override
+  bool takesOverDisposalOf(R value) {
+    if (!identical(value, _created)) return false;
+    _provided.remove(value);
+    return true;
+  }
+
   @override
   void disposeValue(R value) {
     _provided.remove(value);
