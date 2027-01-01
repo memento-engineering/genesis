@@ -2,7 +2,10 @@
 // main library does not export it, and no build can reach a render object.
 import 'dart:io';
 
+import 'package:genesis_tree/src/element.dart' show SettlesAfterMove;
 import 'package:test/test.dart';
+
+import 'src/fixtures.dart';
 
 String _source(String path) {
   final file = File(path);
@@ -48,6 +51,19 @@ void main() {
         reason: file,
       );
     }
+  });
+
+  test('Element has no step of its own for what a move unsettles', () {
+    expect(const Leaf('x').createElement(), isNot(isA<SettlesAfterMove>()));
+    expect(const Bomb().createElement(), isA<SettlesAfterMove>());
+    final hidden = RegExp(
+      r"export 'src/element\.dart'\s+hide\s+([^;]+);",
+    ).firstMatch(_source('lib/genesis_tree.dart'));
+    expect(hidden, isNotNull);
+    expect(
+      hidden![1]!.split(',').map((name) => name.trim()),
+      contains('SettlesAfterMove'),
+    );
   });
 
   test('only the binding, the holding element and the renderers import the '
