@@ -1,6 +1,7 @@
 // What a stage shows in place of a part whose build threw.
 import 'dart:io';
 
+import 'package:genesis_tree/data.dart';
 import 'package:genesis_tree/genesis_tree.dart';
 import 'package:genesis_typesetting/genesis_typesetting.dart';
 import 'package:test/test.dart';
@@ -9,7 +10,7 @@ import 'src/fixtures.dart';
 
 /// Builds what [describe] returns.
 class _Part extends StatelessComponent {
-  const _Part(this.describe);
+  const _Part(this.describe, {super.key});
   final Component Function(BuildContext context) describe;
   @override
   Component build(BuildContext context) => describe(context);
@@ -71,6 +72,71 @@ void main() {
     binding.pump();
     expect(_rows(stage), ['before', 'repaired', 'after']);
     expect(owner.errors, hasLength(1));
+  });
+
+  test('a failed part that a GlobalKey moves from a document to a stage is a '
+      'line of text there, beside healthy text', () {
+    var moved = false;
+    var builds = 0;
+    late BuildContext root;
+    final painter = ChangePainter();
+    final part = _Part((_) {
+      builds++;
+      throw StateError('no value');
+    }, key: GlobalKey());
+    binding.attachRoot(
+      _Part((context) {
+        root = context;
+        return Group(
+          children: [
+            Document(
+              painter: painter,
+              child: Node(
+                'root',
+                children: [const Field('good', 1), if (!moved) part],
+              ),
+            ),
+            Stage(
+              width: 60,
+              height: 4,
+              sink: RecordingSink(),
+              children: [const Text('healthy'), if (moved) part],
+            ),
+          ],
+        );
+      }),
+    );
+    binding.pump();
+    final report = owner.errors.single;
+    // The one element of the tree that satisfies [test].
+    Element elementWhere(bool Function(Element element) test) {
+      final found = <Element>[];
+      void walk(Element element) {
+        if (test(element)) found.add(element);
+        element.visitChildren(walk);
+      }
+
+      walk(binding.rootElement!);
+      return found.single;
+    }
+
+    Element documentElement() =>
+        elementWhere((element) => element.component is Document);
+    StageElement stageElement() =>
+        elementWhere((element) => element is StageElement) as StageElement;
+    final document = documentElement();
+    final stage = stageElement();
+
+    moved = true;
+    root.markNeedsRebuild();
+    binding.pump();
+    expect(owner.errors, [same(report)]);
+    expect(builds, 1);
+    expect(documentElement(), same(document));
+    expect(stageElement(), same(stage));
+    final data = painter.current! as NodeSnapshot;
+    expect(data.children.map((child) => child.name), ['good']);
+    expect(_rows(stage), ['healthy', '${report.context}: Bad state: no value']);
   });
 
   test('only the first line of an exception is shown', () {

@@ -619,10 +619,13 @@ abstract class Element with Diagnosticable, DiagnosticableTree {
       final taken = _takeByGlobalKey(key, newComponent);
       if (taken != null) {
         try {
-          _activateWithParent(taken, this);
+          final owed = _activateWithParent(taken, this);
           if (!identical(taken._component, newComponent) ||
               taken._buildFailed) {
             taken.update(newComponent);
+          }
+          for (final settle in owed) {
+            settle();
           }
         } catch (_) {
           // It keeps its state and its key until the finalize, so that the
@@ -1035,13 +1038,41 @@ StateError inactiveElementError(Element element, String member) {
   );
 }
 
+/// Package-internal: what an element implements that holds something which may
+/// not come along when a parent takes the subtree it is in by its [GlobalKey].
+///
+/// [Element] does not implement it and has no such step. The move calls it on
+/// the elements that do.
+@internal
+abstract interface class SettlesAfterMove {
+  /// Says that this element has its new place.
+  ///
+  /// Called parent before child, once the parents and the depths of the whole
+  /// subtree are set and before any of it is activated. What this element lets
+  /// go of here is not visited, is never activated, and is unmounted when the
+  /// flush ends. Returns what is still to do once the subtree is active and up
+  /// to date with its component, or null for nothing.
+  void Function()? placeTaken();
+}
+
 // Puts [element], just taken by its GlobalKey, under [parent]: sets the parent
-// and the depth of the whole subtree, then activates it parent before child.
-void _activateWithParent(Element element, Element parent) {
+// and the depth of the whole subtree, tells each element of it that settles
+// after a move, then activates it parent before child. Returns what those
+// elements have yet to do.
+List<void Function()> _activateWithParent(Element element, Element parent) {
   element._parent = parent;
   void setDepth(Element e, int depth) {
     e.depth = depth;
     e.visitChildren((child) => setDepth(child, depth + 1));
+  }
+
+  final owed = <void Function()>[];
+  void tell(Element e) {
+    if (e case final SettlesAfterMove settling) {
+      final settle = settling.placeTaken();
+      if (settle != null) owed.add(settle);
+    }
+    e.visitChildren(tell);
   }
 
   void activate(Element e) {
@@ -1050,7 +1081,9 @@ void _activateWithParent(Element element, Element parent) {
   }
 
   setDepth(element, parent.depth + 1);
+  tell(element);
   activate(element);
+  return owed;
 }
 
 /// Package-internal bridge. Defined alongside [Element] so that

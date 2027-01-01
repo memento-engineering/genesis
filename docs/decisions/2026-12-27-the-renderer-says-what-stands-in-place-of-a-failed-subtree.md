@@ -20,7 +20,8 @@ register:
     - "a-build-that-throws-is-held-at-its-element"
     - "a-binding-drives-the-frame-and-each-renderer-has-its-own-vocabulary"
   obsoleted-by: null
-  updated-by: []
+  updated-by:
+    - a-stand-in-belongs-to-the-renderer-the-failed-part-stands-under
   bead: "genesis-w75"
   legacy-id: null
 ---
