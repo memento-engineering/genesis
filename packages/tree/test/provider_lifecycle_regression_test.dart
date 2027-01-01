@@ -1547,6 +1547,98 @@ void main() {
       ]);
     });
 
+    // Two providers change places, and the one that is then beneath makes a
+    // value from the one that the other still holds. A listener of that value
+    // is then moved out by a flush in which its refresh fails. That flush drops
+    // both providers, or only the one beneath. Returns the tree of the latter
+    // for another String.
+    Component Function(String) makeAfterChangingPlaces({
+      required bool dropsBoth,
+    }) {
+      final outerMoves = GlobalValueKey<String>('outerMoves');
+      final innerMoves = GlobalValueKey<String>('innerMoves');
+      Component outerProvider(Component child) => ProxyProvider<int, _Outer>(
+        key: outerMoves,
+        update: (context, _, previous) {
+          final used = context.read<_Inner?>();
+          final name = used == null ? 'v1' : 'v2';
+          if (previous?.name == name) return previous!;
+          return _Outer(name, log, uses: [?used]);
+        },
+        dispose: (s) => s.close(),
+        child: child,
+      );
+      Component innerProvider(Component child) => ProxyProvider<String, _Inner>(
+        key: innerMoves,
+        update: (_, value, previous) =>
+            previous?.name == value ? previous! : _Inner(value, log),
+        dispose: (s) => s.close(),
+        child: child,
+      );
+      // What the two are made from stands above both.
+      Component from(String name, Component child) =>
+          Provider<int?>.value(value: 0, child: named(name, child));
+      Component changed(Component child) =>
+          innerProvider(Node('b', children: [outerProvider(child)]));
+      Component alone(String name) =>
+          from(name, innerProvider(const Node('b')));
+      final moved = listener<_Outer>('l');
+      mount({
+        'deep': [
+          from(
+            'a',
+            outerProvider(
+              Node('o', children: [innerProvider(const Node('p'))]),
+            ),
+          ),
+        ],
+      });
+      showIn('deep', [
+        from('a', changed(Node('x', children: [moved]))),
+      ]);
+      owner.flush();
+      expect(owner.errors, isEmpty);
+      log.clear();
+
+      fails.on = true;
+      showIn('shallow', [moved]);
+      showIn('x', []);
+      showIn('deep', dropsBoth ? [] : [alone('a')]);
+      owner.flush();
+      expect(reported(), [isStateError]);
+      expect(log, isEmpty);
+      return alone;
+    }
+
+    // What the listener and the services log once the listener is dropped.
+    const madeFirst = [
+      'cleanup l, closes=0',
+      'v2 calls a, closes=0',
+      'close v2',
+      'close a',
+    ];
+
+    test('a value that a provider still holds waits for one that was made '
+        'from it after the two changed places', () {
+      makeAfterChangingPlaces(dropsBoth: true);
+
+      showIn('shallow', []);
+      owner.flush();
+      expect(log, madeFirst);
+    });
+
+    test('a value replaced after the provider beneath it was dropped waits for '
+        'the one that was made from it', () {
+      final alone = makeAfterChangingPlaces(dropsBoth: false);
+      elementOf<Provider<int?>>().update(alone('b'));
+      owner.flush();
+      expect(log, isEmpty);
+
+      showIn('shallow', []);
+      owner.flush();
+      expect(log, madeFirst);
+    });
+
     test('a value replaced in the rebuild after a move stays inner to the '
         'provider it was moved out of', () {
       final first = _Outer('outer1', log);

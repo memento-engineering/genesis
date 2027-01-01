@@ -82,13 +82,22 @@ final class OwedDisposal {
   void standWhereGot() => stoodUnder.addAll(_origin?.above ?? const {});
 
   // Whether this value is an inner one of [outer] by where the two stood: it
-  // stood beneath the provider of that one. When each stood beneath the
+  // stood beneath the provider of that one. When each was got beneath the
   // provider of the other, only one that was got while the other was still held
-  // may have been made from it, and that one is the inner one.
-  bool _isInnerOf(OwedDisposal outer) =>
-      stoodUnder.contains(outer.keepers) &&
-      (!outer.stoodUnder.contains(keepers) ||
-          outer._origin!._wasHeldWhenGot(_origin!));
+  // may have been made from it, and that one is the inner one. It takes one of
+  // the two to have noted where it stood: the other may be held by a provider
+  // that has not moved since, which notes nothing.
+  bool _isInnerOf(OwedDisposal outer) {
+    if (_wasGotBeneath(outer.keepers) && outer._wasGotBeneath(keepers)) {
+      return (stoodUnder.contains(outer.keepers) ||
+              outer.stoodUnder.contains(keepers)) &&
+          outer._origin!._wasHeldWhenGot(_origin!);
+    }
+    return stoodUnder.contains(outer.keepers);
+  }
+
+  bool _wasGotBeneath(ValueKeepers provider) =>
+      _origin?.above.contains(provider) ?? false;
 
   final void Function() _dispose;
 
