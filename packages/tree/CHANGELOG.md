@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.0-dev.4
 
 - Fix a provider that disposed its value while a state or another provider's value that a `GlobalKey` had moved away could still call it. The value now waits until that state has rebuilt at its new place or is disposed, or until that other value is disposed. A refresh that throws keeps the old value alive until a later one succeeds or the state is disposed. An outer provider that is dropped disposes its value after the inner values that wait, and after those that were replaced or went absent before the drop. Taking the tree down leaves nothing waiting.
 - Fix: a failed part that a `GlobalKey` moves under another renderer is shown by that renderer, and no longer by the stand-in of the one it left. Two documents that each showed an `error-1` no longer clash when one failed part joins the other, and a failed part can move between a document and a stage of `genesis_typesetting`. Nothing is built or reported again for it: `RenderOwner.buildErrorComponent` of the new renderer is called with the details of the first report. A part that a move always builds again, such as a stateful one, a provider or one that looked up an inherited value, is built at its new place as before, and the renderer is asked only for what that build throws.
