@@ -21,9 +21,6 @@ final class ValueKeepers {
   /// The disposals that providers among such elements still owed when they let
   /// go of this one.
   final Set<OwedDisposal> disposals = Set.identity();
-
-  // The disposals of the provider's own values that have not run.
-  final Set<OwedDisposal> _owed = Set.identity();
 }
 
 /// Package-internal: the disposal of one value, which a provider owes.
@@ -31,30 +28,16 @@ final class ValueKeepers {
 final class OwedDisposal {
   /// Creates the disposal that [_dispose] runs, of a value that [keepers]
   /// may keep.
-  OwedDisposal(this.keepers, this._dispose) {
-    keepers._owed.add(this);
-  }
+  OwedDisposal(this.keepers, this._dispose);
 
   /// What keeps the value.
   final ValueKeepers keepers;
 
-  /// The keepers of the providers that stood above this value's provider when
-  /// it was moved, or dropped, while the value was owed. A move cuts the way up
-  /// to them, and the value may have been made from theirs.
+  /// The keepers of the providers that this value stood beneath when it was
+  /// replaced or went absent. A later move of its provider cuts the way up to
+  /// them, and the value may have been made from theirs. The relation is one of
+  /// this value alone: another value of the same provider has its own.
   final Set<ValueKeepers> stoodUnder = Set.identity();
-
-  /// Notes that the provider of this value stands under those of [above] as it
-  /// is moved or dropped.
-  ///
-  /// The first relation between two providers wins: one of which a value still
-  /// owed stood under this provider is not noted. It has only been moved above
-  /// since, and that value goes first.
-  void standUnder(Iterable<ValueKeepers> above) => stoodUnder.addAll(
-    above.where(
-      (provider) =>
-          !provider._owed.any((other) => other.stoodUnder.contains(keepers)),
-    ),
-  );
 
   final void Function() _dispose;
 
@@ -66,7 +49,6 @@ final class OwedDisposal {
   void run() {
     if (_isDone) return;
     _isDone = true;
-    keepers._owed.remove(this);
     _dispose();
   }
 }
@@ -126,7 +108,7 @@ final class WaitingDisposals {
   }
 
   // Whether the value of [disposal] is of a provider that is beneath that of
-  // [keepers], or was while the value was owed.
+  // [keepers], or was when the value was replaced or went absent.
   bool _isBeneath(OwedDisposal disposal, ValueKeepers keepers) =>
       disposal.stoodUnder.contains(keepers) ||
       disposal.keepers._above().contains(keepers);

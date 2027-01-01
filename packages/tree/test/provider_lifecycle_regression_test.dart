@@ -1305,6 +1305,14 @@ void main() {
     // What they log after that is of the two values that the providers hold.
     Iterable<String> closing() =>
         log.where((line) => !line.startsWith('cleanup')).take(3);
+    // The two values that waited and the two that the providers held.
+    final eachOnce = unorderedEquals([
+      'close a',
+      'close v1',
+      'close b',
+      'close v2',
+    ]);
+    Iterable<String> closes() => log.where((line) => line.startsWith('close '));
 
     test('a value that stood under a provider closes before that one, also '
         'when its own provider is moved above it', () {
@@ -1314,6 +1322,8 @@ void main() {
       showIn('far', []);
       owner.flush();
       expect(closing(), innerFirst);
+      owner.unmountRoot();
+      expect(closes(), eachOnce);
     });
 
     test('a value that stood under a provider closes before that one, also '
@@ -1321,6 +1331,8 @@ void main() {
       waitThenChangePlaces();
       owner.unmountRoot();
       expect(closing(), innerFirst);
+      owner.unmountRoot();
+      expect(closes(), eachOnce);
     });
 
     test('a value that stood under a provider closes before that one, also '
@@ -1339,6 +1351,8 @@ void main() {
       showIn('far', []);
       owner.flush();
       expect(closing(), innerFirst);
+      owner.unmountRoot();
+      expect(closes(), eachOnce);
     });
 
     test('two providers that changed places keep their first relation, with '
@@ -1406,6 +1420,171 @@ void main() {
 
       owner.unmountRoot();
       expect(closing(), innerFirst);
+      owner.unmountRoot();
+      expect(closes(), eachOnce);
+    });
+
+    test('a value that a provider made after it changed places closes before '
+        'the one it was made from, also when it is moved away again', () {
+      final outerMoves = GlobalValueKey<String>('outerMoves');
+      final innerMoves = GlobalValueKey<String>('innerMoves');
+      Component outerProvider(Component child) => ProxyProvider<int, _Outer>(
+        key: outerMoves,
+        update: (context, value, previous) => previous?.name == 'v$value'
+            ? previous!
+            : _Outer('v$value', log, uses: [?context.read<_Inner?>()]),
+        dispose: (s) => s.close(),
+        child: child,
+      );
+      Component innerProvider(Component child) => ProxyProvider<String, _Inner>(
+        key: innerMoves,
+        update: (_, value, previous) =>
+            previous?.name == value ? previous! : _Inner(value, log),
+        dispose: (s) => s.close(),
+        child: child,
+      );
+      Component from(int number, String name, Component child) =>
+          Provider<int?>.value(value: number, child: named(name, child));
+      final outerFails = _Switch();
+      final first = listener<_Inner>('l2');
+      final second = listener<_Outer>('l3', switchedBy: outerFails);
+      mount({
+        'deep': [
+          from(
+            1,
+            'a',
+            outerProvider(
+              Node(
+                'o',
+                children: [
+                  innerProvider(Node('p', children: [first])),
+                ],
+              ),
+            ),
+          ),
+        ],
+      });
+
+      // The inner value is replaced, and the first one waits.
+      fails.on = true;
+      showIn('shallow', [first]);
+      showIn('p', []);
+      elementOf<Provider<String?>>().update(
+        named(
+          'b',
+          outerProvider(Node('o', children: [innerProvider(const Node('p'))])),
+        ),
+      );
+      owner.flush();
+      expect(reported(), [isStateError]);
+
+      // The two providers change places, and the former outer one makes a value
+      // from the other's.
+      showIn('deep', [
+        from(
+          2,
+          'b',
+          innerProvider(
+            Node(
+              'b',
+              children: [
+                outerProvider(Node('x', children: [second])),
+              ],
+            ),
+          ),
+        ),
+      ]);
+      owner.flush();
+      // The first outer value waits for the inner one that stood beneath it.
+      expect(log, ['took v2']);
+      log.clear();
+
+      // That value is replaced, and waits.
+      outerFails.on = true;
+      showIn('far', [second]);
+      showIn('x', []);
+      elementOf<Provider<int?>>().update(
+        from(
+          3,
+          'b',
+          innerProvider(Node('b', children: [outerProvider(const Node('x'))])),
+        ),
+      );
+      owner.flush();
+      expect(reported(), [isStateError]);
+      expect(log, isEmpty);
+
+      // Its provider is moved out of the other one, which is dropped.
+      showIn('side', [
+        Provider<int?>.value(value: 3, child: outerProvider(const Node('x'))),
+      ]);
+      showIn('deep', []);
+      owner.flush();
+      expect(log, isEmpty);
+
+      showIn('shallow', []);
+      owner.flush();
+      // The inner value that is held waits for the one made from it.
+      expect(log, ['cleanup l2, closes=0', 'close a']);
+
+      log.clear();
+      showIn('far', []);
+      owner.flush();
+      expect(log, [
+        'cleanup l3, closes=0',
+        'close v1',
+        'v2 calls b, closes=0',
+        'close v2',
+        'close b',
+      ]);
+    });
+
+    test('a value replaced in the rebuild after a move stays inner to the '
+        'provider it was moved out of', () {
+      final first = _Outer('outer1', log);
+      final second = _Outer('outer2', log);
+      final moved = listener<_Inner>('l');
+      // The Strings are above the outer providers, so that only the nesting
+      // connects the inner provider with the one it is moved out of.
+      mount({
+        'side': [named('b', outer(second, const Node('q')))],
+        'deep': [
+          named(
+            'a',
+            outer(
+              first,
+              Node(
+                'o',
+                children: [
+                  moving(Node('p', children: [moved])),
+                ],
+              ),
+            ),
+          ),
+        ],
+      });
+      fails.on = true;
+      showIn('shallow', [moved]);
+      showIn('p', []);
+      showIn('side', [
+        named(
+          'b',
+          outer(second, Node('q', children: [moving(const Node('p'))])),
+        ),
+      ]);
+      showIn('deep', []);
+      owner.flush();
+      expect(reported(), [isStateError]);
+      expect(log, isEmpty);
+
+      showIn('shallow', []);
+      owner.flush();
+      expect(log, [
+        'cleanup l, closes=0',
+        'a calls outer1, closes=0',
+        'close a',
+        'close outer1',
+      ]);
     });
 
     // Two providers, each of which takes the other's service when it is
@@ -1635,7 +1814,7 @@ abstract class _Service {
 }
 
 class _Outer extends _Service {
-  _Outer(super.name, super.log, {super.throws});
+  _Outer(super.name, super.log, {super.uses, super.throws});
 }
 
 class _Inner extends _Service {

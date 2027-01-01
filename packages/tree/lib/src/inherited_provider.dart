@@ -383,6 +383,11 @@ final class InheritedProviderElement<T> extends InheritedElementBase
   // it is dropped. Null while it is in the tree.
   List<ValueKeepers>? _leftFrom;
 
+  // Where the held value stood, while this element has been moved since and has
+  // not rebuilt at its new place. A value replaced in that rebuild was never
+  // one of the new place.
+  List<ValueKeepers>? _movedFrom;
+
   List<ValueKeepers> _keepersAbove() => [
     for (var above = parentOf(this); above != null; above = parentOf(above))
       if (above is InheritedProviderElement<Object?>) above._keepers,
@@ -427,6 +432,8 @@ final class InheritedProviderElement<T> extends InheritedElementBase
         previous == null ||
         next == null ||
         _state.updateShouldNotify(previous, next);
+    final stoodUnder = _movedFrom;
+    _movedFrom = null;
     _held = next;
     _changeWaits = false;
     _waiting = null;
@@ -445,7 +452,9 @@ final class InheritedProviderElement<T> extends InheritedElementBase
       }
     }
 
-    if (previous != null) attempt(() => _oweDisposal(previous));
+    if (previous != null) {
+      attempt(() => _oweDisposal(previous, stoodUnder ?? _keepersAbove()));
+    }
     if (notify) {
       for (final dependent in List.of(_dependents)) {
         attempt(() {
@@ -515,11 +524,14 @@ final class InheritedProviderElement<T> extends InheritedElementBase
     markNeedsRebuild();
   }
 
-  // Disposes [value] when the flush has ended. One disposal for each value,
-  // so that one disposal that throws does not stop another.
-  void _oweDisposal(T value) {
-    if (_owedDisposals.containsKey(value)) return;
-    owner!.disposeAfterFinalize(_owedDisposalOf(value));
+  // Disposes [value], which stood beneath [stoodUnder], when the flush has
+  // ended. One disposal for each value, so that one disposal that throws does
+  // not stop another.
+  void _oweDisposal(T value, List<ValueKeepers> stoodUnder) {
+    final owed = _owedDisposals[value];
+    final disposal = owed ?? _owedDisposalOf(value);
+    disposal.stoodUnder.addAll(stoodUnder);
+    if (owed == null) owner!.disposeAfterFinalize(disposal);
   }
 
   // The one disposal owed for [value].
@@ -661,6 +673,8 @@ final class InheritedProviderElement<T> extends InheritedElementBase
         // held here, like an error from beneath.
         _whileHooksRun(_runHooks);
         rebuildChild(() => _whileHooksRun(_describeChild));
+        // The held value is one of this place from here on.
+        if (!holdsOwnError) _movedFrom = null;
       },
     );
   }
@@ -712,11 +726,8 @@ final class InheritedProviderElement<T> extends InheritedElementBase
   void deactivate() {
     final above = _keepersAbove();
     _leftFrom = above;
-    // For good: what is owed by now stays beneath these, wherever a key takes
-    // this element.
-    for (final disposal in _owedDisposals.values) {
-      disposal.standUnder(above);
-    }
+    // A second move before a rebuild keeps the place the value came from.
+    _movedFrom ??= above;
     super.deactivate();
   }
 
