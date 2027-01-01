@@ -555,8 +555,9 @@ final class InheritedProviderElement<T> extends InheritedElementBase
     () => OwedDisposal(_keepers, () {
       _owedDisposals.remove(value);
       if (identical(value, _held) || identical(value, _waiting)) return;
-      _origins.remove(value);
+      // One taken over may be provided again, and is still of where it was got.
       if (_state.takesOverDisposalOf(value)) return;
+      _origins.remove(value);
       _state.disposeValue(value);
     }, _origins[value]),
   );

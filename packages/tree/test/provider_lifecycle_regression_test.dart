@@ -1016,6 +1016,88 @@ void main() {
       expect(log, ['cleanup l, closes=0', 'close seed']);
     });
 
+    test('a lost value that a proxy took over stays an inner one of the outer '
+        'provider it was made beneath, wherever the proxy moved it', () {
+      final outerService = _Outer('outer', log);
+      final key = GlobalValueKey<String>('taking');
+      final moved = listener<_Inner>('l');
+      _Inner? seed;
+      Component taking() => ProxyProvider<int, _Inner>(
+        key: key,
+        create: (context) =>
+            seed ??= _Inner('seed', log, uses: [context.read<_Outer>()]),
+        update: (_, value, previous) {
+          if (value == 2) throw StateError('update');
+          return previous!;
+        },
+        dispose: (s) => s.close(),
+        child: Node('p', children: [moved]),
+      );
+      Component numberedAt(int? number, Component child) =>
+          Provider<int?>.value(value: number, child: child);
+      Component inside(int? number, List<Component> children) => numberedAt(
+        number,
+        outer(outerService, Node('o', children: children)),
+      );
+      mount({
+        'shallow': [numberedAt(3, const Node('q'))],
+        'deep': [
+          inside(1, [taking()]),
+        ],
+      });
+
+      // Lost, made again and thrown at before one flush, which takes it over.
+      show({
+        'deep': [
+          inside(null, [taking()]),
+        ],
+      });
+      show({
+        'deep': [
+          inside(2, [taking()]),
+        ],
+      });
+      owner.flush();
+      expect(reported(), [isStateError]);
+      expect(seed!.closes, 0);
+
+      // Provided again, where the outer provider is not above.
+      show({
+        'shallow': [
+          numberedAt(3, Node('q', children: [taking()])),
+        ],
+        'deep': [inside(2, [])],
+      });
+      owner.flush();
+      expect(owner.errors, isEmpty);
+      log.clear();
+
+      fails.on = true;
+      show({
+        'side': [moved],
+      });
+      show({
+        'shallow': [numberedAt(3, const Node('q'))],
+      });
+      owner.flush();
+      expect(reported(), [isStateError]);
+      expect(log, isEmpty);
+
+      showIn('deep', []);
+      owner.flush();
+      expect(log, isEmpty);
+
+      showIn('side', []);
+      owner.flush();
+      expect(log, [
+        'cleanup l, closes=0',
+        'seed calls outer, closes=0',
+        'close seed',
+        'close outer',
+      ]);
+      expect(owner.errors, isEmpty);
+    });
+
     // Replaces v1 by v2 and v2 by v3 before one flush, with the listener that
     // took v1 moved out and failing to refresh.
     void replaceTwice({int? throwsOnClose}) {
