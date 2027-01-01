@@ -1640,6 +1640,8 @@ void main() {
           'bool updateShouldNotify(T previous, T current)',
           'Component buildWithChild(BuildContext context, Component child)',
           'void disposeValue(T value)',
+          // Package-internal.
+          'bool takesOverDisposalOf(T value)',
           'void dispose()',
         ],
       );
